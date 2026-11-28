@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 修复（StartChange 浏览器验收等待竞态）
+
+- 浏览器断线重试场景在第二次点击前等待「可见且 enabled」的动作按钮，不再把过渡中的 disabled 按钮当成可点击；修复 master Ubuntu Chrome 只发出一次 `/start` 请求的假失败，完整 Chrome ALL PASS。产品行为未改变。
+
 ### 新增（PG 表组恢复：IDENTITY 与循环跨表依赖）
 
 - `pg.schema_snapshot_ddl` 现可捕获 plain `GENERATED ALWAYS/BY DEFAULT AS IDENTITY`（含 pg_dump 的 ADD/SET GENERATED 语句）；自定义 IDENTITY 序列选项仍 fail-closed，SERIAL 兼容不变。
