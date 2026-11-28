@@ -1287,11 +1287,18 @@ console.log('\n[7z] StartChange retries a lost acceptance with the same durable 
       return nativeSend.apply(this, arguments)
     }
   })
-  const clickButton = async (label) => page.evaluate((t) => {
-    const btn = [...document.querySelectorAll('button')].find((b) => (b.textContent || '').trim() === t)
-    if (!btn) throw new Error('the ' + t + ' button is not on the page')
-    btn.click()
-  }, label)
+  const clickButton = async (label) => {
+    await page.waitForFunction((t) =>
+      [...document.querySelectorAll('.detail__actions button')].some((b) =>
+        (b.textContent || '').trim() === t && !b.disabled && b.getClientRects().length > 0),
+    { timeout: SETTLE_DEADLINE_MS, polling: 60 }, label)
+    await page.evaluate((t) => {
+      const btn = [...document.querySelectorAll('.detail__actions button')].find((b) =>
+        (b.textContent || '').trim() === t && !b.disabled && b.getClientRects().length > 0)
+      if (!btn) throw new Error('the ' + t + ' button is not actionable')
+      btn.click()
+    }, label)
+  }
   const confirmStart = async () => {
     await page.waitForFunction(() => !!document.querySelector('.el-message-box'),
       { timeout: SETTLE_DEADLINE_MS, polling: 60 })
@@ -1305,10 +1312,10 @@ console.log('\n[7z] StartChange retries a lost acceptance with the same durable 
   const calls = async () => page.evaluate(() => window.__startCalls.map((raw) => JSON.parse(raw)))
   const hasStartButton = async () => page.evaluate(() =>
     [...document.querySelectorAll('.detail__actions button')].some((b) =>
-      (b.textContent || '').trim() === '开始执行' && b.getClientRects().length > 0))
+      (b.textContent || '').trim() === '开始执行' && !b.disabled && b.getClientRects().length > 0))
   const actionState = async () => page.evaluate(() => ({
     startVisible: [...document.querySelectorAll('.detail__actions button')].some((b) =>
-      (b.textContent || '').trim() === '开始执行' && b.getClientRects().length > 0),
+      (b.textContent || '').trim() === '开始执行' && !b.disabled && b.getClientRects().length > 0),
     text: (document.querySelector('.detail__actions')?.textContent || '').replace(/\s+/g, ' ').trim(),
     detailText: (document.querySelector('.detail')?.textContent || '').replace(/\s+/g, ' ').trim(),
   }))
