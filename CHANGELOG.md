@@ -11,6 +11,10 @@
 - `CHANGE MASTER TO` 不再硬编码 `rpl_user`，保留原复制用户、密码、端口和 TLS 选项；密码参数及非字符串凭据输入在拨号前拒绝。垂直 SHOW 查询保留字段名并兼容 Source/Replica 别名。
 - 新增 `scripts/replay_mysql_replica.py`：MySQL 8.0.46 三节点真实完成只读候选拒绝、relay backlog 排空、新主写入到达、凭据/TLS 继承、健康切换、只读幂等和分歧旧主拒绝，日志 `MYSQL_REPLICA_REPLAY PASS`。不声称自动选主、旧主隔离、双主防护或生产多机 HA。
 
+### 修复（趋势环境选择的浏览器驱动）
+
+- 趋势环境断言改为等待真实可见选项并用 Puppeteer 鼠标坐标点击，移除对 teleported 下拉不可靠的 `offsetParent` 判断；请求和 scope 等待不再吞错后继续。修复 Firefox/Linux 连续两次键盘筛选未选中 dev 的驱动问题，产品行为不变。
+
 ### 新增（PG 行数据与纯 DML 恢复）
 
 - 新增 `pg.schema_snapshot_full` 与 `levee.pg.full/v1`：同一 manifest 保存 schema、常量 INSERT 行和拥有序列的 setval；函数、表达式、子查询及未知语句在触达目标前拒绝，DDL/Rows/序列状态均要求重读一致。
