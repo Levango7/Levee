@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Levango7/Levee/contracts/ai-change/v1/recommendation-assessment.schema.json",
+  "title": "AI Recommendation Assessment v1",
+  "description": "Human assessment of a recommendation. It is separate from the deterministic change outcome and is never written by a model as authority.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "assessment_id",
+    "tenant_id",
+    "change_id",
+    "proposal_id",
+    "resolution_id",
+    "diagnosis_quality",
+    "adoption",
+    "assessed_by",
+    "assessed_at",
+    "learning_decision",
+    "notes"
+  ],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "assessment_id": { "$ref": "common.schema.json#/$defs/resource_id" },
+    "tenant_id": { "$ref": "common.schema.json#/$defs/tenant_id" },
+    "change_id": { "$ref": "common.schema.json#/$defs/resource_id" },
+    "proposal_id": { "$ref": "common.schema.json#/$defs/resource_id" },
+    "resolution_id": { "$ref": "common.schema.json#/$defs/resource_id" },
+    "diagnosis_quality": {
+      "type": "string",
+      "enum": ["correct", "partially_correct", "incorrect", "unknown"]
+    },
+    "adoption": {
+      "type": "string",
+      "enum": ["accepted_as_is", "accepted_with_edits", "rejected", "not_reviewed"]
+    },
+    "proposal_edit_distance": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 1
+    },
+    "assessed_by": { "$ref": "common.schema.json#/$defs/resource_id" },
+    "assessed_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "learning_decision": {
+      "type": "string",
+      "enum": ["candidate", "rejected", "not_evaluated"]
+    },
+    "notes": { "type": "string", "maxLength": 8000 }
+  }
+}

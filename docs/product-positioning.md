@@ -5,7 +5,7 @@
 | 文档类型 | 产品文档 |
 | 版本 | v1.3（v1.1 在 2026-09-25 重写为系统；v1.2 加入数据库变更楔子；v1.3 在 2026-11-29 明确 AI 提案与学习层边界） |
 | 适用范围 | README、所有面向用户的文档、UI 文案的统一参考 |
-| 关联文档 | [`docs/ui-blueprint.md`](ui-blueprint.md)、[`docs/product-roadmap.md`](product-roadmap.md)、`docs/leveelang-spec.md` 第 0 章、[`ADR-009`](adr/ADR-009-ai-assisted-change-governance.md) |
+| 关联文档 | [`docs/ui-blueprint.md`](ui-blueprint.md)、[`docs/product-roadmap.md`](product-roadmap.md)、`docs/leveelang-spec.md` 第 0 章、[`ADR-009`](adr/ADR-009-ai-assisted-change-governance.md)、[`ADR-010`](adr/ADR-010-ai-change-cross-product-contract.md)、[`contracts/ai-change/v1`](../contracts/ai-change/v1/README.md) |
 | 上游事件 | 2026-09-25 体量测量与产品结构检讨（见 `notes/levee-review-2026-09-17`，`2c97899`） |
 
 ---

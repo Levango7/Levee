@@ -1,0 +1,130 @@
+{
+  "schema_version": "ai-change/v1",
+  "proposal_id": "proposal-20261130-mysql-lag-01",
+  "revision": 1,
+  "tenant_id": "tenant-acme",
+  "source": {
+    "system": "opsmesh",
+    "alert_id": "alert-20261130-mysql-lag-01",
+    "incident_id": "incident-20261130-orders-db",
+    "created_at": "2026-11-30T08:00:00Z",
+    "requested_by": {
+      "principal_id": "opsmesh-ai-proposal-service",
+      "principal_type": "service",
+      "display_name": "OpsMesh AI proposal service"
+    }
+  },
+  "intent": {
+    "summary": "Repoint the orders replica to the already-promoted sibling primary after sustained replication lag and a fully applied relay backlog.",
+    "change_class": "database"
+  },
+  "target_scope": {
+    "environment": "prod",
+    "targets": [
+      {
+        "target_id": "db03.prod.internal",
+        "kind": "database",
+        "address": "db03.prod.internal:3306",
+        "environment": "prod",
+        "labels": {
+          "cluster": "orders-db",
+          "role": "replica"
+        }
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "evidence_id": "ev-metric-lag-20261130",
+      "source_system": "opsmesh",
+      "kind": "metric",
+      "resource": "metric://mysql/orders-db/db03/Seconds_Behind_Master?window=15m",
+      "observed_at": "2026-11-30T07:55:00Z",
+      "expires_at": "2026-11-30T08:10:00Z",
+      "digest": {
+        "alg": "sha256",
+        "value": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "trust": "machine_observed",
+      "classification": "internal"
+    },
+    {
+      "evidence_id": "ev-topology-orders-20261130",
+      "source_system": "opsmesh",
+      "kind": "topology",
+      "resource": "topology://cluster/orders-db",
+      "observed_at": "2026-11-30T07:56:00Z",
+      "expires_at": "2026-11-30T08:06:00Z",
+      "digest": {
+        "alg": "sha256",
+        "value": "2222222222222222222222222222222222222222222222222222222222222222"
+      },
+      "trust": "machine_observed",
+      "classification": "internal"
+    },
+    {
+      "evidence_id": "ev-change-history-orders-20261130",
+      "source_system": "levee",
+      "kind": "change_history",
+      "resource": "change-history://cluster/orders-db?limit=20",
+      "observed_at": "2026-11-30T07:57:00Z",
+      "expires_at": "2026-11-30T09:00:00Z",
+      "digest": {
+        "alg": "sha256",
+        "value": "3333333333333333333333333333333333333333333333333333333333333333"
+      },
+      "trust": "machine_observed",
+      "classification": "internal"
+    }
+  ],
+  "inference": {
+    "diagnosis": "The replica has a large applied-lag window while its sibling primary contains all target transactions. A human-approved repoint is a candidate recovery, but the old primary must remain fenced by the operator.",
+    "assumptions": [
+      "db02 is the intended promoted primary and remains writable.",
+      "The operator will not allow writes to the old primary after promotion.",
+      "The target keeps its existing replication credentials and TLS configuration."
+    ],
+    "model": {
+      "provider": "example-provider",
+      "model": "example-model",
+      "version": "2026-11-30",
+      "prompt_version": "replica-lag-v3",
+      "prompt_digest": {
+        "alg": "sha256",
+        "value": "4444444444444444444444444444444444444444444444444444444444444444"
+      },
+      "generated_at": "2026-11-30T07:58:00Z"
+    },
+    "confidence_source": "model_self_report",
+    "model_confidence": 0.72,
+    "generated_at": "2026-11-30T07:58:00Z"
+  },
+  "proposed_change": {
+    "workflow_draft": "name: recover-orders-replica-lag\nversion: \"1.0\"\ninput:\n  - name: new_primary\n    type: string\n    required: true\ntarget:\n  name: orders-replicas\n  type: mysql\n  query: \"role=replica AND cluster=orders-db\"\n  min_count: 1\n  max_count: 1\nwindow:\n  start: \"01:00\"\n  end: \"05:00\"\n  timezone: Asia/Shanghai\nbatches:\n  strategy: one-per-target\napproval:\n  level: high\n  approvers: [alice, bob]\nallow_irreversible:\n  - mysql.replica_switch\nsteps:\n  - name: switch-primary\n    action: mysql.replica_switch\n    args:\n      new_primary: \"{{input.new_primary}}\"\n      confirm: \"yes\"\n    irreversible: true\n    verify:\n      cmd:\n        run: \"mysql -e \\\"SHOW SLAVE STATUS\\\\G\\\" | grep -c 'Slave_IO_Running: Yes'\"\n        expect_exit: 0\nrollback:\n  on_failure: manual\n  verify_after: true\n",
+    "rollback_draft": "name: recover-orders-replica-lag-rollback\nversion: \"1.0\"\nsteps:\n  - name: operator-review\n    action: shell.exec\n    args:\n      cmd: \"echo manual rollback requires operator review\"\n"
+  },
+  "risk_hints": [
+    {
+      "code": "irreversible-replica-repoint",
+      "severity_hint": "high",
+      "rationale": "The action changes replication topology and does not automatically fail back to the old source."
+    },
+    {
+      "code": "data-freshness-window",
+      "severity_hint": "medium",
+      "rationale": "The evidence snapshot must remain fresh through approval and execution."
+    }
+  ],
+  "routing_context": {
+    "route": "levee",
+    "risk_floor": "high",
+    "policy_version": "opsmesh-ai-routing/2026-11-30",
+    "reason_codes": [
+      "ai-generated-production-action",
+      "irreversible-action",
+      "database-topology-change"
+    ]
+  },
+  "expires_at": "2026-11-30T09:00:00Z",
+  "idempotency_key": "proposal-20261130-mysql-lag-01-v1"
+}

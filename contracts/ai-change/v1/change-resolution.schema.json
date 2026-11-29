@@ -1,0 +1,169 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Levango7/Levee/contracts/ai-change/v1/change-resolution.schema.json",
+  "title": "AI Change Resolution v1",
+  "description": "The deterministic outcome of a governed change, emitted by LEVEE and mirrored by OpsMesh. Ack/silence are not resolutions.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "resolution_id",
+    "tenant_id",
+    "change_id",
+    "proposal_id",
+    "alert_id",
+    "source_system",
+    "sequence",
+    "final_state",
+    "alert_resolution",
+    "execution",
+    "verification",
+    "rollback",
+    "evidence_refs",
+    "audit",
+    "summary",
+    "started_at",
+    "completed_at",
+    "learning_eligible",
+    "content_digest",
+    "idempotency_key"
+  ],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "resolution_id": { "$ref": "common.schema.json#/$defs/resource_id" },
+    "tenant_id": { "$ref": "common.schema.json#/$defs/tenant_id" },
+    "change_id": { "$ref": "common.schema.json#/$defs/resource_id" },
+    "proposal_id": { "$ref": "common.schema.json#/$defs/resource_id" },
+    "alert_id": { "$ref": "common.schema.json#/$defs/resource_id" },
+    "source_system": { "type": "string", "const": "levee" },
+    "sequence": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Monotonic per change. A lower sequence must never overwrite a higher one."
+    },
+    "final_state": {
+      "type": "string",
+      "enum": ["succeeded", "failed", "partially_completed", "rolled_back", "cancelled"]
+    },
+    "alert_resolution": {
+      "type": "string",
+      "enum": ["resolved", "mitigated", "not_resolved", "unknown"]
+    },
+    "execution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "steps_total",
+        "steps_succeeded",
+        "steps_failed",
+        "targets_total",
+        "targets_succeeded",
+        "targets_failed",
+        "duration_seconds"
+      ],
+      "properties": {
+        "steps_total": { "type": "integer", "minimum": 0 },
+        "steps_succeeded": { "type": "integer", "minimum": 0 },
+        "steps_failed": { "type": "integer", "minimum": 0 },
+        "targets_total": { "type": "integer", "minimum": 0 },
+        "targets_succeeded": { "type": "integer", "minimum": 0 },
+        "targets_failed": { "type": "integer", "minimum": 0 },
+        "duration_seconds": { "type": "number", "minimum": 0 }
+      }
+    },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "checks"],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["passed", "failed", "not_run", "unknown"]
+        },
+        "checks": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "status"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1, "maxLength": 256 },
+              "status": { "type": "string", "enum": ["passed", "failed", "not_run", "unknown"] },
+              "observed": { "type": "string", "maxLength": 4000 },
+              "expected": { "type": "string", "maxLength": 4000 }
+            }
+          }
+        }
+      }
+    },
+    "rollback": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": { "type": "string", "enum": ["not_needed", "succeeded", "failed", "partial"] },
+        "summary": { "type": "string", "maxLength": 4000 },
+        "evidence_refs": {
+          "type": "array",
+          "maxItems": 100,
+          "items": { "$ref": "common.schema.json#/$defs/evidence_ref" }
+        }
+      }
+    },
+    "evidence_refs": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": { "$ref": "common.schema.json#/$defs/evidence_ref" }
+    },
+    "audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["chain_id", "record_hash", "verified"],
+      "properties": {
+        "chain_id": { "$ref": "common.schema.json#/$defs/resource_id" },
+        "record_hash": { "$ref": "common.schema.json#/$defs/sha256_hex" },
+        "verified": { "type": "boolean" }
+      }
+    },
+    "summary": { "type": "string", "minLength": 1, "maxLength": 8000 },
+    "error": { "$ref": "common.schema.json#/$defs/error_item" },
+    "started_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "completed_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "learning_eligible": { "type": "boolean" },
+    "content_digest": { "$ref": "common.schema.json#/$defs/digest" },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._:-]+$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "learning_eligible": { "const": true } },
+        "required": ["learning_eligible"]
+      },
+      "then": {
+        "properties": {
+          "final_state": { "const": "succeeded" },
+          "alert_resolution": { "const": "resolved" },
+          "verification": {
+            "properties": {
+              "status": { "const": "passed" },
+              "checks": { "minItems": 1 }
+            }
+          },
+          "rollback": {
+            "properties": { "status": { "const": "not_needed" } }
+          },
+          "audit": {
+            "properties": { "verified": { "const": true } }
+          }
+        }
+      }
+    }
+  ]
+}

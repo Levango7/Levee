@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Levango7/Levee/contracts/ai-change/v1/proposal-acceptance.schema.json",
+  "title": "AI Change Proposal Acceptance v1",
+  "description": "LEVEE's deterministic response to a proposal. Acceptance is not execution and does not imply approval.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "proposal_id",
+    "revision",
+    "tenant_id",
+    "proposal_digest",
+    "state",
+    "approval_state",
+    "errors",
+    "received_at"
+  ],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "proposal_id": { "$ref": "common.schema.json#/$defs/resource_id" },
+    "revision": { "type": "integer", "minimum": 1 },
+    "tenant_id": { "$ref": "common.schema.json#/$defs/tenant_id" },
+    "proposal_digest": { "$ref": "common.schema.json#/$defs/digest" },
+    "state": {
+      "type": "string",
+      "enum": [
+        "received",
+        "compiling",
+        "needs_repair",
+        "rejected",
+        "draft_created",
+        "awaiting_approval",
+        "approved",
+        "executing",
+        "completed",
+        "failed",
+        "cancelled",
+        "expired"
+      ]
+    },
+    "change_id": { "$ref": "common.schema.json#/$defs/resource_id" },
+    "plan_hash": { "$ref": "common.schema.json#/$defs/sha256_hex" },
+    "manifest_digest": { "$ref": "common.schema.json#/$defs/digest" },
+    "approval_state": {
+      "type": "string",
+      "enum": ["not_compiled", "pending", "approved", "rejected", "not_required"]
+    },
+    "errors": {
+      "type": "array",
+      "maxItems": 100,
+      "items": { "$ref": "common.schema.json#/$defs/error_item" }
+    },
+    "received_at": { "$ref": "common.schema.json#/$defs/timestamp" }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "state": { "enum": ["rejected", "needs_repair"] } },
+        "required": ["state"]
+      },
+      "then": {
+        "properties": { "errors": { "minItems": 1 } }
+      }
+    },
+    {
+      "if": { "required": ["manifest_digest"] },
+      "then": { "required": ["plan_hash", "change_id"] }
+    }
+  ]
+}

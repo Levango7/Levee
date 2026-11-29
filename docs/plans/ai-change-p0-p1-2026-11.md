@@ -1,0 +1,170 @@
+# AI 变更契约与治理：P0/P1 实施计划（2026-11-30）
+
+| 项目 | 内容 |
+| --- | --- |
+| 状态 | 规划稿，随 ADR-010 评审 |
+| 关联决策 | [`ADR-010`](../adr/ADR-010-ai-change-cross-product-contract.md)、[`ADR-009`](../adr/ADR-009-ai-assisted-change-governance.md) |
+| 契约 | [`contracts/ai-change/v1`](../../contracts/ai-change/v1/README.md) |
+| OpsMesh 对应计划 | OpsMesh 仓库 `docs/plans/ai-change-p0-p1-2026-11.md` |
+| 本计划边界 | 只规划 AI 变更治理与契约接线，不扩大通用 AI 功能，不开放 L3 |
+
+## 1. 目标与不变量
+
+P0 完成后，必须同时满足：
+
+1. **AI 无直接执行权**：任何 AI 生成的修复/变更都不能直接创建可领取任务；必须先成为 `ChangeProposal`。
+2. **审批绑定制品**：审批绑定 `ApprovalManifest`、计划哈希、目标快照、回滚和策略版本；内容变化自动失效。
+3. **结果不冒充**：只有验证通过、审计可验证的 `ChangeResolution` 才可进入学习；`ack`/`silence` 不是结果。
+4. **失败可解释**：AI/LEVEE/OpsMesh 任一不可用时，明确阻塞或降级，不回退到 `autoExecute`。
+5. **学习先策展**：单次成功不直接写正式知识；失败和回滚保留为负样本。
+6. **不共享运行时**：两仓通过版本化 HTTPS/JSON 契约交互，不共享数据库、消息总线或 Agent 进程。
+
+P1 只验证一个价值切片，不扩大场景数量。
+
+## 2. 当前事实（作为规划基线）
+
+### LEVEE
+
+- `internal/conversation/change_bridge.go` 已把模型草稿限制为 parse/validate 后的 draft；不执行。
+- `internal/diagnosis/llm_diag` 已标注模型自报置信度，并要求跨轮同假设收敛。
+- `internal/recommend/feedback/learner.go` 仍可能把一次成功直接合成为正式知识；必须改造。
+- `Resolution` 仍未成为闭环：旧集成设计中的 `/alerts/{id}/resolution` 在 OpsMesh 不存在，LEVEE 当前只能 404 warn。
+- 旧 `docs/opsmesh-integration-design.md` 的“自动诊断并自动修复”是过期愿景，已被 ADR-009/010 取代。
+
+### OpsMesh
+
+- `docs/ai-product-decision.md` 已确认 AI 提案层与 L2 上限；但代码仍存在 AI 直接下发路径。
+- `ExecuteRemediation` 只检查模型提供的 `Safety.RequiresConfirm`/`riskLevel` 与请求布尔 `AutoExecute`；创建任务时未强制 `ApprovalRequired`。
+- 自动化规则循环会以 `AutoExecute: true` 调用 AI 修复；这绕过了前端确认，也不具备 LEVEE 级计划/审批语义。
+- 任务审批状态机本身存在：`ApprovalRequired=true` → `pending_approval`，审批后才可领取。缺的是 AI 路径没有使用它。
+- `feat/alert-resolution` worktree 有一份未合并的 Resolution 端点实现草案；P0 应审计并收敛它，而不是重写第三套。
+
+## 3. P0 阶段
+
+### 3.1 P0-0：安全止血（先于契约实现完成）
+
+目的：在契约接线完成前，先消除已知的 AI 直接执行旁路。
+
+| ID | 仓库 | 任务 | 依赖 | 验收 |
+| --- | --- | --- | --- | --- |
+| OPS-AI-P0-01 | OpsMesh | AI 修复输出改为 `ChangeProposal`，不得创建可领取任务；旧执行入口返回明确拒绝/兼容迁移错误 | 无 | token/unit 证明 AI 路径不再调用 `CreateTask`；现有确定性任务路径不变 |
+| OPS-AI-P0-02 | OpsMesh | 自动化规则中的 AI `AutoExecute: true` 路径关闭或降级为仅提案/通知 | 无 | 规则命中时无新任务；提案/告警可见；无 `autoExecute` 授权旁路 |
+| OPS-AI-P0-03 | OpsMesh | 模型提供的 `riskLevel`/`requiresConfirm` 不再作为授权依据；先用确定性策略计算 `ApprovalRequired` | ADR-010 | 模型把 high 说成 low 不会降低审批；模型把 low 说成 high 可提高 |
+| LEV-API-P0-00 | LEVEE | 为提案接收端点预留 fail-closed 模式（未实现时拒绝，不是静默接受） | ADR-010 | 未完成接线前，OpsMesh 不会假装提交成功 |
+
+**P0-0 退出条件**：攻击性测试显示 AI 无法直接产生可领取任务；现有手工/确定性任务功能不回归。
+
+### 3.2 P0-1：契约与提案接线
+
+| ID | 仓库 | 任务 | 依赖 | 验收 |
+| --- | --- | --- | --- | --- |
+| LEV-CTC-P0-01 | LEVEE | 冻结 `contracts/ai-change/v1`：schema、样例、摘要算法、版本规则；生成/手写 Go 类型并严格校验 | ADR-010 | 合法样例通过，非法字段/枚举/版本被拒；两仓样例一致 |
+| LEV-API-P0-01 | LEVEE | 新增 `POST /api/v1/ai-change/proposals` 与状态读取；幂等、租户、过期、revision、摘要校验 | LEV-CTC-P0-01 | 重放同键同内容返回原结果；同键异内容 409；跨租户拒绝；数据库失败不产生半条 Change |
+| LEV-API-P0-02 | LEVEE | 提案经 parse/validate/compile 后只创建 draft Change；返回 `ProposalAcceptance` | LEV-API-P0-01 | 非法 workflow 不创建 Change；创建后不自动 plan/apply |
+| LEV-API-P0-03 | LEVEE | 预案/计划/回滚/目标/策略/证据摘要进入 `ApprovalManifest`；审批接口绑定 `manifest_digest` | LEV-API-P0-02 | 改目标/命令/回滚/关键证据后旧审批失效；GET manifest 可复核 |
+| OPS-OUT-P0-01 | OpsMesh | 向 LEVEE 提交提案的客户端与持久化 outbox：服务身份、幂等键、重试、退避、可观测 | LEV-API-P0-01 | LEVEE 成功前告警保持未解决；5xx/超时重试；4xx 不无限重试；重启不丢 |
+| JOINT-CTC-P0-01 | 两仓 | 双向契约测试：schema、样例、摘要、错误码、版本拒绝 | LEV-CTC-P0-01 | 两仓 CI 任一契约摘要漂移即红 |
+
+**P0-1 退出条件**：一条 AI 提案可从 OpsMesh 安全送达 LEVEE，形成 draft + manifest，且任何自动执行路径都不存在。
+
+### 3.3 P0-2：Resolution 与学习闭环
+
+| ID | 仓库 | 任务 | 依赖 | 验收 |
+| --- | --- | --- | --- | --- |
+| LEV-RES-P0-01 | LEVEE | 终态/验证/回滚/审计生成 `ChangeResolution`，计算 `content_digest`，进入 outbox | P0-1 | 成功/失败/部分/回滚/取消均可表达；验证失败不标成功 |
+| OPS-RES-P0-01 | OpsMesh | 收敛现有 alert-resolution 草案到 v1：独立记录、sequence、幂等、摘要校验、租户/审计；不改 ack/silence | ADR-010 / 草案审计 | 重复投递不重复写；旧 sequence 不覆盖；失败/回滚信息保留；GET 可对账 |
+| JOINT-RES-P0-01 | 两仓 | Resolution 重试与未知结果对账：LEVEE 本地结论不被投递失败改写；OpsMesh 显示待回传 | LEV-RES-P0-01, OPS-RES-P0-01 | LEVEE 停机后恢复可补投；OpsMesh 停机后告警仍显示未解决/待回传 |
+| LEV-KB-P0-01 | LEVEE | 学习器改为候选模式：候选知识、适用条件、负样本、人工策展、版本化发布/回退 | ADR-009 | 单次成功不进入正式知识；回滚/失败保留；未策展候选不参与自动推荐 |
+| JOINT-P0-EXIT | 两仓 | 失败矩阵：AI down / LEVEE down / OpsMesh down / 证据过期 / 重放 / 跨租户 / 摘要篡改 / 审计未验证 | P0-1, P0-2 | 每一项有自动化测试或明确人工演练证据 |
+
+**P0-2 退出条件**：变更结果可追溯、可重试、不可伪装成功；正式知识不会被一次成功自动污染。
+
+## 4. P1：MySQL 复制延迟闭环
+
+目的：证明 AI 诊断与确定性治理组合能缩短真实诊断时间、提高一次修复成功率，而不是只增加 AI 功能。
+
+场景：
+
+```text
+OpsMesh 观察到复制延迟/backlog
+→ EvidenceBundle（机器事实 + 拓扑 + 历史变更）
+→ AI Diagnosis + ChangeProposal（引用证据，标注不确定性）
+→ LEVEE 编译/校验/风险评估/ApprovalManifest
+→ 人工审批（L2，绝不自动切换）
+→ 执行（仅在 GTID 覆盖、候选可写、目标只读、relay 排空等前置通过时）
+→ 验证复制恢复
+→ ChangeResolution 回传 OpsMesh
+→ 人工 RecommendationAssessment
+→ 候选知识（不自动发布）
+```
+
+| ID | 仓库 | 任务 | 验收 |
+| --- | --- | --- | --- |
+| OPS-P1-01 | OpsMesh | MySQL 复制延迟证据包：延迟、IO/SQL 状态、relay backlog、拓扑和历史变更引用；不得只给模型一段裸日志 | 证据引用全覆盖；过期/缺失显式失败 |
+| LEV-P1-01 | LEVEE | MySQL 复制延迟提案模板与编译路径；复用安全 `replica_switch` 前置检查；人工审批 | 无证据不编译；候选/旧主/GTID/依赖不满足时拒绝或 `needs_repair` |
+| JOINT-P1-01 | 两仓 | 三节点实验室闭环：A 旧主、B 候选、C 目标；模拟 relay backlog；提案→审批→切换→验证→Resolution | 成功路径、证据过期、GTID 不覆盖、执行失败/回滚均有证据 |
+| OPS-P1-02 | OpsMesh | 告警详情展示证据、推断、提案、审批、Resolution；独立聊天只做追问 | 用户无需重贴上下文；模型置信度不伪装成系统事实 |
+| JOINT-P1-02 | 两仓 | 评估记录：诊断时长、采纳/编辑/拒绝、一次修复率、回滚率、证据覆盖、成本 | 预注册离线场景集全部执行；失败案例不剔除 |
+
+P1 必须包含的负例：
+
+1. 临时抖动，relay 自行追平 → 建议不执行；
+2. 候选新主缺少目标事务 → 拒绝；
+3. 证据过期 → 不进入审批或重新取证；
+4. 目标不是 super_read_only → 拒绝；
+5. 执行后验证失败 → 记录失败，禁止学习正样本；
+6. 回滚成功但业务未恢复 → `alert_resolution=not_resolved`，不得写成成功；
+7. LEVEE/Resolution 投递失败 → 告警不清除，待重试；
+8. 重放同一提案/Resolution → 不重复执行、不重复写入。
+
+## 5. 依赖顺序
+
+```text
+P0-0 安全止血（可并行）
+  ↓
+ADR-010 + contract v1 评审
+  ↓
+LEV-CTC + 两仓契约测试
+  ↓
+提案接入（LEV-API + OPS-OUT）──→ P0-1 exit
+  ↓
+Resolution（LEV-RES + OPS-RES）──→ P0-2 exit
+  ↓
+MySQL 复制延迟 P1
+```
+
+不允许跳过 P0-0 直接做 P1；不允许在契约未过评审前新增第二种提案/Resolution 格式。
+
+## 6. P0 验收总门
+
+P0 完成需同时满足：
+
+- 所有 AI 修复路径都没有直接任务创建；代码搜索与测试双重证明。
+- 所有跨产品 AI 提案都有同一 `proposal_id`/`revision`/`proposal_digest`。
+- 所有审批都绑定 `manifest_digest`；改任一执行相关字段后旧审批失败。
+- Resolution 只在验证通过且审计可验证时 `learning_eligible=true`。
+- OpsMesh 收到 Resolution 后不修改 LEVEE 的失败/回滚结论。
+- AI 不可用、LEVEE 不可用、OpsMesh 不可用三种情形都有自动化或演练证据。
+- 单次成功无法直接发布正式知识；候选策展可通过测试回退。
+- 契约样例在 LEVEE 与 OpsMesh 两侧 CI 都通过；契约摘要漂移会使 CI 红。
+
+## 7. 明确不做
+
+- 不在 P0 做跨产品共享 RAG、统一 Prompt 平台或共享知识库。
+- 不开放 L3、任意模型 shell、自动主库切换。
+- 不把 `ack`/`silence` 扩写成伪 Resolution。
+- 不重构 OpsMesh 全部 AI 模块，只收敛执行边界。
+- 不用共享数据库“简化”同步。
+- 不在本计划中发布新版 LEVEE 或 OpsMesh。
+
+## 8. 待拍板事项
+
+以下问题应在契约评审时一次决定，不再分散到实现 PR：
+
+1. LEVEE 提案接收端点是否沿用现有 gRPC/REST 服务模型，还是新建独立服务接口；
+2. OpsMesh 服务到 LEVEE 的认证形式（mTLS 或短期服务令牌）与密钥轮换；
+3. Resolutions 的 outbox 存储选型与保留期；
+4. `RecommendationAssessment` 的提交端点与权限角色；
+5. MySQL 延迟场景的证据保留与脱敏等级。
+
+除这些事项外，P0-0 安全止血可以立即开始。

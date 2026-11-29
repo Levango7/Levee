@@ -2,7 +2,7 @@
 
 - 日期：2026-11-29
 - 状态：已接受（产品治理边界）
-- 关联：`docs/product-positioning.md`、`docs/opsmesh-integration-design.md`、ADR-002（三级审批）、ADR-004（审计哈希链）
+- 关联：`docs/product-positioning.md`、ADR-002（三级审批）、ADR-004（审计哈希链）、[`ADR-010`](ADR-010-ai-change-cross-product-contract.md)（跨产品契约与权力边界）、[`contracts/ai-change/v1`](../../contracts/ai-change/v1/README.md)
 
 ## 1. 背景
 
