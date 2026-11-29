@@ -19,6 +19,7 @@ const maxSchemaSnapshotSetSize = 32
 type schemaPartitionOptions struct {
 	allowCrossTable   bool
 	deferCrossTable   bool
+	deferSelfForeign  bool
 	crossTableTargets map[string]bool
 }
 
@@ -55,7 +56,7 @@ func partitionSchemaRestoreScript(batch, table string, options schemaPartitionOp
 	base := make([]string, 0)
 	deferred := make([]string, 0)
 	for _, raw := range tree.GetStmts() {
-		reference, err := crossTableReference(raw, table)
+		reference, err := crossTableReference(raw, table, options)
 		if err != nil {
 			return "", nil, err
 		}
@@ -87,19 +88,23 @@ func partitionSchemaRestoreScript(batch, table string, options schemaPartitionOp
 	return baseBatch, deferred, nil
 }
 
-func crossTableReference(raw *pg_query.RawStmt, table string) (string, error) {
+func shouldDeferForeign(reference, table string, options schemaPartitionOptions) bool {
+	return reference != "" && (reference != table || options.deferSelfForeign)
+}
+
+func crossTableReference(raw *pg_query.RawStmt, table string, options schemaPartitionOptions) (string, error) {
 	switch stmt := raw.GetStmt().GetNode().(type) {
 	case *pg_query.Node_CreateStmt:
 		for _, node := range append(stmt.CreateStmt.GetTableElts(), stmt.CreateStmt.GetConstraints()...) {
 			switch item := node.GetNode().(type) {
 			case *pg_query.Node_ColumnDef:
 				for _, rawConstraint := range item.ColumnDef.GetConstraints() {
-					if reference := foreignReference(rawConstraint.GetConstraint(), table); reference != "" {
+					if reference := foreignReference(rawConstraint.GetConstraint()); shouldDeferForeign(reference, table, options) {
 						return "", fmt.Errorf("inline cross-table foreign keys on %q are not supported; grouped restore requires pg_dump's ALTER TABLE form", table)
 					}
 				}
 			case *pg_query.Node_Constraint:
-				if reference := foreignReference(item.Constraint, table); reference != "" {
+				if reference := foreignReference(item.Constraint); shouldDeferForeign(reference, table, options) {
 					return "", fmt.Errorf("inline cross-table foreign keys on %q are not supported; grouped restore requires pg_dump's ALTER TABLE form", table)
 				}
 			}
@@ -111,7 +116,7 @@ func crossTableReference(raw *pg_query.RawStmt, table string) (string, error) {
 			if cmd == nil || cmd.GetSubtype().String() != "AT_AddConstraint" {
 				continue
 			}
-			if reference := foreignReference(cmd.GetDef().GetConstraint(), table); reference != "" {
+			if reference := foreignReference(cmd.GetDef().GetConstraint()); shouldDeferForeign(reference, table, options) {
 				if len(cmds) != 1 {
 					return "", fmt.Errorf("cannot defer a compound ALTER TABLE on %q", table)
 				}
@@ -122,15 +127,11 @@ func crossTableReference(raw *pg_query.RawStmt, table string) (string, error) {
 	return "", nil
 }
 
-func foreignReference(constraint *pg_query.Constraint, table string) string {
+func foreignReference(constraint *pg_query.Constraint) string {
 	if constraint == nil || constraint.GetContype().String() != "CONSTR_FOREIGN" {
 		return ""
 	}
-	reference := relationName(constraint.GetPktable())
-	if reference == table {
-		return ""
-	}
-	return reference
+	return relationName(constraint.GetPktable())
 }
 
 func rawStatementText(batch string, raw *pg_query.RawStmt) (string, error) {
@@ -162,6 +163,9 @@ func (m *Module) schemaRestoreSet(ctx context.Context, input executor.ModuleInpu
 	}
 	if len(raws) == 0 || len(raws) > maxSchemaSnapshotSetSize {
 		return nil, fmt.Errorf("pg.schema_restore: snapshot set must contain 1..%d tables", maxSchemaSnapshotSetSize)
+	}
+	if isFullSnapshotManifest(raws[0]) {
+		return m.schemaRestoreFullSet(ctx, input, raws)
 	}
 	if err := refuseSnapshotPassword(input.Args, "pg.schema_restore"); err != nil {
 		return nil, err

@@ -37,6 +37,7 @@ type pgSchemaFake struct {
 
 type pgSchemaTable struct {
 	ddl    string
+	rows   string
 	exists bool
 }
 
@@ -100,6 +101,9 @@ func (f *pgSchemaFake) execSet(cmd string) (*channel.ExecResult, error) {
 		if row == nil || !row.exists {
 			return &channel.ExecResult{ExitCode: 1, Stderr: "relation does not exist"}, nil
 		}
+		if strings.Contains(cmd, "--data-only") {
+			return &channel.ExecResult{ExitCode: 0, Stdout: base64.StdEncoding.EncodeToString([]byte(row.rows))}, nil
+		}
 		return &channel.ExecResult{ExitCode: 0, Stdout: base64.StdEncoding.EncodeToString([]byte(row.ddl))}, nil
 	}
 	lines := strings.Split(cmd, "\n")
@@ -127,6 +131,8 @@ func (f *pgSchemaFake) execSet(cmd string) (*channel.ExecResult, error) {
 			}
 		}
 		return &channel.ExecResult{ExitCode: 0, Stdout: strings.Repeat("|", wantPipes) + "\n"}, nil
+	case strings.HasPrefix(sql, "SELECT 'trigger:'"):
+		return &channel.ExecResult{ExitCode: 0}, nil
 	case strings.HasPrefix(sql, "BEGIN;"):
 		for _, row := range f.tables {
 			row.exists = true
@@ -225,7 +231,7 @@ func TestPGSnapshotterCaptureRejectsMixedDMLAndLeavesNoRecord(t *testing.T) {
 
 	err := s.CaptureForStep(context.Background(), "run-apply", "web1", step)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "supports DDL only")
+	assert.Contains(t, err.Error(), "cannot mix DDL and DML")
 	snaps, listErr := s.mgr.Store().List(context.Background(), "chg-pg-schema", "web1")
 	require.NoError(t, listErr)
 	assert.Empty(t, snaps, "a failed capture must be deleted, not left as an audit-only baseline")
@@ -261,4 +267,40 @@ func TestPGSnapshotterRestoresCrossTableSetInOneTransaction(t *testing.T) {
 	require.NotEmpty(t, script, "multiple PG payloads must use one transaction")
 	assert.Less(t, strings.LastIndex(script, "CREATE TABLE"), strings.Index(script, "ADD CONSTRAINT"))
 	assert.Contains(t, script, "COMMIT;")
+}
+
+func TestPGSnapshotterCapturesAndRestoresRowsForDML(t *testing.T) {
+	ddl := "CREATE SEQUENCE public.rows_full_id_seq START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1;\n" +
+		"CREATE TABLE public.rows_full (id serial PRIMARY KEY, name text NOT NULL);\n" +
+		"ALTER SEQUENCE public.rows_full_id_seq OWNED BY public.rows_full.id;\n"
+	rows := "INSERT INTO public.rows_full (id, name) VALUES (1, 'alice');\n" +
+		"SELECT pg_catalog.setval('public.rows_full_id_seq', 1, true);\n"
+	fake := &pgSchemaFake{tables: map[string]*pgSchemaTable{
+		"public.rows_full": {ddl: ddl, rows: rows, exists: true},
+	}}
+	s := newPGSchemaSnapshotter(t, fake)
+	step := pgSchemaStep("UPDATE rows_full SET name = 'changed' WHERE id = 1")
+	require.NoError(t, s.CaptureForStep(context.Background(), "run-apply", "web1", step))
+
+	snaps, err := s.mgr.Store().List(context.Background(), "chg-pg-schema", "web1")
+	require.NoError(t, err)
+	require.Len(t, snaps, 1)
+	payloads, err := rollback.ReadSnapshotPayloads(snaps[0].Path)
+	require.NoError(t, err)
+	assert.Contains(t, payloads[pgFullPayloadPrefix+"public.rows_full"], "levee.pg.full/v1")
+	require.NoError(t, s.RestoreForStep(context.Background(), "run-rollback", "web1", step))
+
+	var script string
+	for _, sql := range fake.execs {
+		if strings.HasPrefix(sql, "BEGIN;") {
+			script = sql
+			break
+		}
+	}
+	require.NotEmpty(t, script)
+	assert.Contains(t, script, "DELETE FROM \"public\".\"rows_full\"")
+	assert.Contains(t, script, "INSERT INTO public.rows_full")
+	assert.Contains(t, script, "setval('public.rows_full_id_seq', 1, true)")
+	assert.NotContains(t, script, "CREATE TABLE")
+	assert.True(t, fake.tables["public.rows_full"].exists)
 }

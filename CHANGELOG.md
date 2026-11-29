@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 新增（PG 行数据与纯 DML 恢复）
+
+- 新增 `pg.schema_snapshot_full` 与 `levee.pg.full/v1`：同一 manifest 保存 schema、常量 INSERT 行和拥有序列的 setval；函数、表达式、子查询及未知语句在触达目标前拒绝，DDL/Rows/序列状态均要求重读一致。
+- 缺表恢复按基础 DDL→INSERT→setval→补全部 FK（含自引用）执行；现存表仅在 `allow_existing` 显式开启且当前 DDL 与基线完全一致时，先校验 schema，再按名称 drop/delete/insert/re-add 约束并回滚行数据，失败全事务回滚。
+- snapshotter 对纯 INSERT/UPDATE/DELETE 自动捕获 full payload 并开启 allow_existing；混合 DDL+DML、schema 不匹配、组外引用、用户触发器和入向 CASCADE/SET NULL/SET DEFAULT 副作用继续拒绝，避免父表恢复遗漏子表/触发表数据。真实 PostgreSQL 16.15 通过 NULL/JSONB/bytea/数组、序列、循环/自引用 FK、缺表、现存表 DML 回滚与真实级联拒绝，仍不含分区或生产 HA 证明。
+
 ### 新增（PG 表组恢复：IDENTITY 与循环跨表依赖）
 
 - `pg.schema_snapshot_ddl` 现可捕获 plain `GENERATED ALWAYS/BY DEFAULT AS IDENTITY`（含 pg_dump 的 ADD/SET GENERATED 语句）；自定义 IDENTITY 序列选项仍 fail-closed，SERIAL 兼容不变。
