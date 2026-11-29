@@ -1150,25 +1150,24 @@ console.log('\n[6] the day boundary follows the operator, not the server')
   // whose two branches were both undefined; checking only the API wrapper could
   // never catch that missing UI path.
   await page.click('[data-testid="trend-environment"] .el-select__wrapper')
-  // Drive the filter with real key events. A synthetic MouseEvent dispatched
-  // from page.evaluate selected the option in Chrome and Firefox/Windows but
-  // not Firefox/Linux; keyboard input follows the same accessible path in all
-  // four CI legs and still exercises the actual select, not its internals.
-  await page.keyboard.type('dev', { delay: 20 })
-  await page.waitForFunction(() =>
-    [...document.querySelectorAll('.el-select-dropdown__item')].some((el) =>
-      el.textContent?.trim() === 'dev' && el.offsetParent !== null),
-    { timeout: SETTLE_DEADLINE_MS, polling: 60 },
-  ).catch(() => null)
-  await page.keyboard.press('Enter')
+  // Wait for the real option and let Puppeteer own scrolling and click
+  // geometry. Typing a filter and pressing Enter left Firefox/Linux on the
+  // default environment twice, while a manual scrollIntoView can close the
+  // teleported dropdown before the click. This still drives the actual Element
+  // Plus select; no component state or synthetic MouseEvent is assigned.
+  const option = await page.waitForSelector('.el-select-dropdown__item::-p-text(dev)', {
+    timeout: SETTLE_DEADLINE_MS, visible: true,
+  })
+  if (!option) throw new Error('the dev trend option is not visible')
+  await option.click()
   await page.waitForFunction(() =>
     (window.__trendUrls || []).some((u) => /[?&]env=dev(?:&|$)/.test(u)),
     { timeout: SETTLE_DEADLINE_MS, polling: 60 },
-  ).catch(() => null)
+  )
   await page.waitForFunction(() =>
     document.querySelector('[data-testid="trend-scope"]')?.textContent?.includes('dev'),
     { timeout: SETTLE_DEADLINE_MS, polling: 60 },
-  ).catch(() => null)
+  )
   const selected = await page.evaluate(() => ({
     urls: window.__trendUrls || [],
     scope: document.querySelector('[data-testid="trend-scope"]')?.textContent || '',
