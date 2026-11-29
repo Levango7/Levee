@@ -13,7 +13,7 @@
 
 ### 修复（趋势环境选择的浏览器驱动）
 
-- 趋势环境断言改为等待真实可见选项并用 Puppeteer 鼠标坐标点击，移除对 teleported 下拉不可靠的 `offsetParent` 判断；请求和 scope 等待不再吞错后继续。修复 Firefox/Linux 连续两次键盘筛选未选中 dev 的驱动问题，产品行为不变。
+- 趋势环境断言直接聚焦 `.el-select__input` 后筛选，等待真实可见选项再 Enter；移除对 teleported 下拉不可靠的 `offsetParent` 判断，请求和 scope 等待不再吞错后继续。修复 Firefox/Linux 因 wrapper 未传递键盘焦点而连续未选中 dev 的驱动问题，产品行为不变。
 
 ### 新增（PG 行数据与纯 DML 恢复）
 
