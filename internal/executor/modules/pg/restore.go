@@ -29,6 +29,9 @@ func (m *Module) schemaRestore(ctx context.Context, input executor.ModuleInput) 
 	if err != nil {
 		return nil, fmt.Errorf("pg.schema_restore: %w", err)
 	}
+	if isFullSnapshotManifest(raw) {
+		return m.schemaRestoreFullSet(ctx, input, []string{raw})
+	}
 	manifest, err := decodeSchemaSnapshot(raw, tableArg)
 	if err != nil {
 		return nil, fmt.Errorf("pg.schema_restore: %w", err)

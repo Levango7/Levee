@@ -481,13 +481,23 @@ var actionSignatures = map[string]map[string]Type{
 		"port":     TypeString{},
 		"user":     TypeString{},
 	},
-	"pg.schema_restore": {
-		"table":    TypeString{},
-		"snapshot": TypeString{},
+	"pg.schema_snapshot_full": {
+		"tables":   TypeList{ElementType: TypeString{}},
+		"schema":   TypeString{},
 		"database": TypeString{},
 		"host":     TypeString{},
 		"port":     TypeString{},
 		"user":     TypeString{},
+	},
+	"pg.schema_restore": {
+		"table":          TypeString{},
+		"snapshot":       TypeString{},
+		"snapshots":      TypeString{},
+		"allow_existing": TypeBool{},
+		"database":       TypeString{},
+		"host":           TypeString{},
+		"port":           TypeString{},
+		"user":           TypeString{},
 	},
 	"pg.preflight": {
 		"tables":   TypeList{ElementType: TypeString{}},
