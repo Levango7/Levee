@@ -38,14 +38,15 @@ levee capabilities db01.prod --json
 
 - PG schema：`python scripts/replay_pg_schema.py`（PostgreSQL 16.15，REAL_PG_REPLAY + REAL_PG_SET_REPLAY + REAL_PG_FULL_REPLAY，含 IDENTITY、循环跨表 FK、行数据与 DML 回滚）。
 - MySQL schema：`python scripts/replay_mysql_schema.py`（MySQL 8.0.46，捕获→DROP→恢复→定义一致，MYSQL_SCHEMA_REPLAY）。
+- MySQL 副本改指向：`python scripts/replay_mysql_replica.py`（MySQL 8.0.46 三节点，真实 relay 排空、GTID 覆盖、凭据/TLS 继承、健康切换与幂等，MYSQL_REPLICA_REPLAY）。
 - apk：`python scripts/replay_pg_schema.py --suite pkg-alpine`（tree 安装、重装、升级、删除、重复删除，PKG_APK_REPLAY）。
 - 自诊断：`python scripts/replay_pg_schema.py --suite capabilities-alpine`（CAPABILITY_REPLAY）。
 
-这些入口共用一次性 SSH 容器、临时密钥和 strict known_hosts，结束后自动清理。它们证明真实单实例，不证明生产集群。
+这些入口共用一次性 SSH 容器、临时密钥和 strict known_hosts，结束后自动清理。它们证明真实实验环境（MySQL 切换为三容器拓扑），不证明生产多机或故障域。
 
 ## 4. 当前必须拒绝的误读
 
 - WinRM 通道存在，不代表 `file/pkg/svc/user/shell` 自动支持 Windows；JSON 中这些动作的 Windows 栏均为 `unsupported`。
 - apk 已有真实实现，不再只是注释；探测顺序仍为 apt→dnf→yum→apk。
 - PG DDL 与行恢复已有真实单实例证据；plain IDENTITY、表组跨表 FK、纯 DML 的整表基线恢复已覆盖。自定义 IDENTITY 序列选项、混合 DDL+DML、用户触发器/入向级联副作用、分区和生产 HA 仍不在范围。
-- MySQL `replica_switch` 需要真实主从拓扑，不能用客户端存在性判 supported。
+- MySQL `replica_switch` 已有三容器真实拓扑证据，但只覆盖已提升新主的默认 GTID 通道改指向；自动选主/提升、旧主 fencing、双主防护和生产 HA 仍未验证。

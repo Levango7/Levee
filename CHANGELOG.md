@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 修复（MySQL GTID 副本改指向安全链）
+
+- `mysql.replica_switch` 现在解析真实复制状态，只支持默认 GTID auto-position 通道；候选新主必须可写、UUID 不同且覆盖目标完整 `gtid_executed`，目标保持 `super_read_only`，分歧在任何 mutation 前拒绝。
+- 停 IO 后按需启动 SQL 线程，并以 performance_schema 的 received/executed 集合限时确认 relay 真正排空；排空后复核候选，再改指向、启动并核对 IO/SQL 健康。已健康指向时只读返回 `Changed=false`。
+- `CHANGE MASTER TO` 不再硬编码 `rpl_user`，保留原复制用户、密码、端口和 TLS 选项；密码参数及非字符串凭据输入在拨号前拒绝。垂直 SHOW 查询保留字段名并兼容 Source/Replica 别名。
+- 新增 `scripts/replay_mysql_replica.py`：MySQL 8.0.46 三节点真实完成只读候选拒绝、relay backlog 排空、新主写入到达、凭据/TLS 继承、健康切换、只读幂等和分歧旧主拒绝，日志 `MYSQL_REPLICA_REPLAY PASS`。不声称自动选主、旧主隔离、双主防护或生产多机 HA。
+
 ### 新增（PG 行数据与纯 DML 恢复）
 
 - 新增 `pg.schema_snapshot_full` 与 `levee.pg.full/v1`：同一 manifest 保存 schema、常量 INSERT 行和拥有序列的 setval；函数、表达式、子查询及未知语句在触达目标前拒绝，DDL/Rows/序列状态均要求重读一致。
