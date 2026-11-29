@@ -1312,9 +1312,9 @@ console.log('\n[7z] StartChange retries a lost acceptance with the same durable 
         (b.textContent || '').trim() === '开始执行' && !b.disabled && b.getClientRects().length > 0),
     { timeout: SETTLE_DEADLINE_MS, polling: 60 })
     await page.evaluate(() => {
-      // Message boxes stay mounted after closing. Click only the currently
-      // visible confirmation, never the previous dialog's hidden button.
-      const btn = [...document.querySelectorAll('.el-message-box button')].find((b) =>
+      // Message boxes stay mounted and the old one can remain visible during
+      // its closing transition. The newest confirmation is appended last.
+      const btn = [...document.querySelectorAll('.el-message-box button')].reverse().find((b) =>
         (b.textContent || '').trim() === '开始执行' && !b.disabled && b.getClientRects().length > 0)
       if (!btn) throw new Error('the visible StartChange confirmation is missing')
       btn.click()
