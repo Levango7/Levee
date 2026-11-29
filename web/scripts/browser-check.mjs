@@ -1299,12 +1299,16 @@ console.log('\n[7z] StartChange retries a lost acceptance with the same durable 
     }, label)
   }
   const confirmStart = async () => {
-    await page.waitForFunction(() => !!document.querySelector('.el-message-box'),
-      { timeout: SETTLE_DEADLINE_MS, polling: 60 })
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('.el-message-box button')].some((b) =>
+        (b.textContent || '').trim() === '开始执行' && !b.disabled && b.getClientRects().length > 0),
+    { timeout: SETTLE_DEADLINE_MS, polling: 60 })
     await page.evaluate(() => {
-      const box = document.querySelector('.el-message-box')
-      const btn = [...box.querySelectorAll('button')].find((b) => (b.textContent || '').trim() === '开始执行')
-      if (!btn) throw new Error('the StartChange confirmation is missing')
+      // Message boxes stay mounted after closing. Click only the currently
+      // visible confirmation, never the previous dialog's hidden button.
+      const btn = [...document.querySelectorAll('.el-message-box button')].find((b) =>
+        (b.textContent || '').trim() === '开始执行' && !b.disabled && b.getClientRects().length > 0)
+      if (!btn) throw new Error('the visible StartChange confirmation is missing')
       btn.click()
     })
   }
@@ -1316,6 +1320,7 @@ console.log('\n[7z] StartChange retries a lost acceptance with the same durable 
     startVisible: [...document.querySelectorAll('.detail__actions button')].some((b) =>
       (b.textContent || '').trim() === '开始执行' && !b.disabled && b.getClientRects().length > 0),
     text: (document.querySelector('.detail__actions')?.textContent || '').replace(/\s+/g, ' ').trim(),
+    statusText: (document.querySelector('.detail .el-descriptions')?.textContent || '').replace(/\s+/g, ' ').trim(),
     detailText: (document.querySelector('.detail')?.textContent || '').replace(/\s+/g, ' ').trim(),
   }))
 
@@ -1323,6 +1328,8 @@ console.log('\n[7z] StartChange retries a lost acceptance with the same durable 
   check('an approved run with a stored plan offers StartChange', await hasStartButton(), 'no 开始执行 button')
   await clickButton('开始执行')
   await confirmStart()
+  await page.waitForFunction(() => window.__startCalls.length === 1,
+    { timeout: SETTLE_DEADLINE_MS, polling: 60 })
   await waitForSettled(page, 'StartChange lost first response')
   const afterLoss = await calls()
   check('the lost acceptance was attempted once', afterLoss.length === 1, JSON.stringify(afterLoss))
@@ -1332,6 +1339,8 @@ console.log('\n[7z] StartChange retries a lost acceptance with the same durable 
 
   await clickButton('开始执行')
   await confirmStart()
+  await page.waitForFunction(() => window.__startCalls.length === 2,
+    { timeout: SETTLE_DEADLINE_MS, polling: 60 })
   await waitForSettled(page, 'StartChange same-key retry')
   const afterRetry = await calls()
   check('the retry uses exactly one more request', afterRetry.length === 2, JSON.stringify(afterRetry))
@@ -1342,7 +1351,7 @@ console.log('\n[7z] StartChange retries a lost acceptance with the same durable 
     afterRetry.every((call) => call.autoApprove === false), JSON.stringify(afterRetry))
   const acceptedState = await actionState()
   check('acceptance moves the detail to running, not a terminal verdict',
-    !acceptedState.startVisible && acceptedState.detailText.includes('执行中'), JSON.stringify(acceptedState))
+    !acceptedState.startVisible && acceptedState.statusText.includes('执行中'), JSON.stringify(acceptedState))
 
   await open(page, '/changes/run-1004')
   check('a running reload cannot submit another execution',
