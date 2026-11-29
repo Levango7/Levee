@@ -1150,16 +1150,24 @@ console.log('\n[6] the day boundary follows the operator, not the server')
   // whose two branches were both undefined; checking only the API wrapper could
   // never catch that missing UI path.
   await page.click('[data-testid="trend-environment"] .el-select__wrapper')
-  // Wait for the real option and let Puppeteer own scrolling and click
-  // geometry. Typing a filter and pressing Enter left Firefox/Linux on the
-  // default environment twice, while a manual scrollIntoView can close the
-  // teleported dropdown before the click. This still drives the actual Element
-  // Plus select; no component state or synthetic MouseEvent is assigned.
-  const option = await page.waitForSelector('.el-select-dropdown__item::-p-text(dev)', {
+  // Focus the filter input itself. Clicking the wrapper is not sufficient on
+  // Firefox/Linux: the dropdown may open without the input receiving keyboard
+  // focus, so typing never filters and Enter never chooses an option.
+  const input = await page.waitForSelector('[data-testid="trend-environment"] .el-select__input', {
     timeout: SETTLE_DEADLINE_MS, visible: true,
   })
-  if (!option) throw new Error('the dev trend option is not visible')
-  await option.click()
+  if (!input) throw new Error('the trend filter input is not visible')
+  await input.click()
+  await page.keyboard.down('Control')
+  await page.keyboard.press('A')
+  await page.keyboard.up('Control')
+  await page.keyboard.type('dev', { delay: 20 })
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('.el-select-dropdown__item')].some((el) =>
+      el.textContent?.trim() === 'dev' && el.getClientRects().length > 0),
+    { timeout: SETTLE_DEADLINE_MS, polling: 60 },
+  )
+  await page.keyboard.press('Enter')
   await page.waitForFunction(() =>
     (window.__trendUrls || []).some((u) => /[?&]env=dev(?:&|$)/.test(u)),
     { timeout: SETTLE_DEADLINE_MS, polling: 60 },
