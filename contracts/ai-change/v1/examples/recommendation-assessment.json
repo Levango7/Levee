@@ -1,0 +1,15 @@
+{
+  "schema_version": "ai-change/v1",
+  "assessment_id": "assessment-20261130-orders-01",
+  "tenant_id": "tenant-acme",
+  "change_id": "run-20261130-orders-01",
+  "proposal_id": "proposal-20261130-mysql-lag-01",
+  "resolution_id": "resolution-20261130-orders-01",
+  "diagnosis_quality": "correct",
+  "adoption": "accepted_with_edits",
+  "proposal_edit_distance": 0.12,
+  "assessed_by": "operator-alice",
+  "assessed_at": "2026-11-30T09:00:00Z",
+  "learning_decision": "candidate",
+  "notes": "The diagnosis matched the observed relay backlog. The operator added an old-primary fencing check before approval."
+}

@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 文档（AI 变更跨产品契约与权力边界）
+
+- 新增 ADR-010：AI 进入证据到提案的价值链，不进入审批/执行/审计信任链；明确 LEVEE 与 OpsMesh 的事实所有权、权力矩阵、风险单调升级、审批制品绑定和失败语义。
+- 新增 `contracts/ai-change/v1` 机器契约：`ChangeProposal`、`ProposalAcceptance`、`ApprovalManifest`、`ChangeResolution`、`RecommendationAssessment` 与错误响应均带封闭 schema、样例和摘要规则。
+- 新增 P0/P1 实施计划：P0 先收口 AI 直接执行旁路、契约接线、Resolution 回传和候选知识策展；P1 只做 MySQL 复制延迟 L2 闭环。旧 integration 设计标记为历史材料。
+
 ### 修复（MySQL GTID 副本改指向安全链）
 
 - `mysql.replica_switch` 现在解析真实复制状态，只支持默认 GTID auto-position 通道；候选新主必须可写、UUID 不同且覆盖目标完整 `gtid_executed`，目标保持 `super_read_only`，分歧在任何 mutation 前拒绝。

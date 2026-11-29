@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Levango7/Levee/contracts/ai-change/v1/common.schema.json",
+  "title": "AI Change contract v1 common definitions",
+  "description": "Closed, versioned primitives shared by proposal, approval, resolution and assessment objects.",
+  "$defs": {
+    "schema_version": {
+      "type": "string",
+      "const": "ai-change/v1"
+    },
+    "tenant_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "resource_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "sha256_hex": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "labels": {
+      "type": "object",
+      "maxProperties": 64,
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 256
+      }
+    },
+    "digest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["alg", "value"],
+      "properties": {
+        "alg": { "const": "sha256" },
+        "value": { "$ref": "#/$defs/sha256_hex" }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target_id", "kind", "environment"],
+      "properties": {
+        "target_id": { "$ref": "#/$defs/resource_id" },
+        "kind": {
+          "type": "string",
+          "enum": ["host", "database", "service", "cluster", "network_device", "other"]
+        },
+        "address": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "environment": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "labels": { "$ref": "#/$defs/labels" }
+      }
+    },
+    "evidence_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "evidence_id",
+        "source_system",
+        "kind",
+        "resource",
+        "observed_at",
+        "expires_at",
+        "digest",
+        "trust"
+      ],
+      "properties": {
+        "evidence_id": { "$ref": "#/$defs/resource_id" },
+        "source_system": {
+          "type": "string",
+          "enum": ["opsmesh", "levee", "human", "external"]
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["metric", "log", "topology", "alert", "change_history", "policy", "dry_run", "other"]
+        },
+        "resource": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "observed_at": { "$ref": "#/$defs/timestamp" },
+        "expires_at": { "$ref": "#/$defs/timestamp" },
+        "digest": { "$ref": "#/$defs/digest" },
+        "trust": {
+          "type": "string",
+          "enum": ["machine_observed", "human_confirmed", "external_document"]
+        },
+        "classification": {
+          "type": "string",
+          "enum": ["public", "internal", "confidential", "restricted"]
+        }
+      }
+    },
+    "model_info": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "model", "version", "prompt_version", "generated_at"],
+      "properties": {
+        "provider": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "model": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "version": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "prompt_version": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "prompt_digest": { "$ref": "#/$defs/digest" },
+        "generated_at": { "$ref": "#/$defs/timestamp" }
+      }
+    },
+    "confidence_source": {
+      "type": "string",
+      "enum": [
+        "model_self_report",
+        "rule",
+        "multi_round_consistency",
+        "historical_hit_rate",
+        "calibrated"
+      ]
+    },
+    "risk_hint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "severity_hint", "rationale"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "severity_hint": { "type": "string", "enum": ["info", "low", "medium", "high"] },
+        "rationale": { "type": "string", "minLength": 1, "maxLength": 2000 }
+      }
+    },
+    "operation_window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end", "timezone"],
+      "properties": {
+        "start": { "$ref": "#/$defs/timestamp" },
+        "end": { "$ref": "#/$defs/timestamp" },
+        "timezone": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "error_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message", "retryable"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "field": { "type": "string", "maxLength": 256 },
+        "retryable": { "type": "boolean" }
+      }
+    }
+  }
+}

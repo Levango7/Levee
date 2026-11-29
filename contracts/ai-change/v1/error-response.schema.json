@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Levango7/Levee/contracts/ai-change/v1/error-response.schema.json",
+  "title": "AI Change error response v1",
+  "description": "Stable error envelope for the cross-product AI change endpoints.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "error"],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "request_id": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "error": { "$ref": "common.schema.json#/$defs/error_item" }
+  }
+}

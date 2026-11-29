@@ -1,5 +1,12 @@
 # LEVEE × OpsMesh 智能运维闭环引擎 — 设计方案
 
+> **2026-11-30 状态：已被取代，仅保留为历史材料。**
+> 本文“LEVEE 自动诊断并自动修复、低危自动执行”的愿景不再作为实现依据。现行边界见
+> [`ADR-009`](adr/ADR-009-ai-assisted-change-governance.md)、
+> [`ADR-010`](adr/ADR-010-ai-change-cross-product-contract.md) 与
+> [`contracts/ai-change/v1`](../contracts/ai-change/v1/README.md)：AI 只能形成提案，
+> 审批后最高 L2；`autoExecute` 不是审批或 L3 证明。
+
 | 元信息项 | 内容 |
 | --- | --- |
 | 文档标题 | LEVEE × OpsMesh 智能运维闭环引擎设计 |
