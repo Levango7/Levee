@@ -24,6 +24,7 @@
 ### 修复（StartChange 浏览器验收等待竞态）
 
 - 浏览器断线重试场景在第二次点击前等待「可见且 enabled」的动作按钮，不再把过渡中的 disabled 按钮当成可点击；修复 master Ubuntu Chrome 只发出一次 `/start` 请求的假失败，完整 Chrome ALL PASS。产品行为未改变。
+- 同一确认框也排除已隐藏的上一实例，并分别等待第 1、2 个 `/start` 调用登记；running 断言改读状态描述而非静态执行日志，避免通用 settle 提前返回造成假阳性/假失败。
 
 ### 新增（PG 表组恢复：IDENTITY 与循环跨表依赖）
 
