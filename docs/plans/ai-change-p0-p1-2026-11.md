@@ -157,14 +157,14 @@ P0 完成需同时满足：
 - 不用共享数据库“简化”同步。
 - 不在本计划中发布新版 LEVEE 或 OpsMesh。
 
-## 8. 待拍板事项
+## 8. 实施默认决定（已定）
 
-以下问题应在契约评审时一次决定，不再分散到实现 PR：
+以下默认值与 ADR-010 §7A 一致，不再留待实现 PR 临时决定：
 
-1. LEVEE 提案接收端点是否沿用现有 gRPC/REST 服务模型，还是新建独立服务接口；
-2. OpsMesh 服务到 LEVEE 的认证形式（mTLS 或短期服务令牌）与密钥轮换；
-3. Resolutions 的 outbox 存储选型与保留期；
-4. `RecommendationAssessment` 的提交端点与权限角色；
-5. MySQL 延迟场景的证据保留与脱敏等级。
+1. **API**：复用现有 ChangeService 业务装配，新增提案接收/状态/审批清单 REST 路径；gRPC 仅作后续薄适配。
+2. **认证**：生产默认 mTLS；短期服务令牌仅作实验室替代，带租户 scope、过期与轮换，凭据只从环境变量或密钥服务读取。
+3. **Outbox**：沿用主 SQL 存储的 `ai_change_outbox`，`(tenant_id, kind, idempotency_key)` 唯一；状态变更与 outbox 写入同事务，fencing epoch 租约防重放；未投递/未知记录不删除。
+4. **权限**：`recommendation:assess` 只允许人工评估建议；`knowledge:curate` 只允许人工发布/回退候选知识；Provider service identity 不得代替人类作最终决定。
+5. **证据**：默认 `internal`，只传引用、摘要和有界脱敏片段；`restricted` 不出部署边界，`confidential` 需显式 allowlist 和脱敏规则。
 
 除这些事项外，P0-0 安全止血可以立即开始。

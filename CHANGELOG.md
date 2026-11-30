@@ -9,6 +9,7 @@
 - 新增 ADR-010：AI 进入证据到提案的价值链，不进入审批/执行/审计信任链；明确 LEVEE 与 OpsMesh 的事实所有权、权力矩阵、风险单调升级、审批制品绑定和失败语义。
 - 新增 `contracts/ai-change/v1` 机器契约：`ChangeProposal`、`ProposalAcceptance`、`ApprovalManifest`、`ChangeResolution`、`RecommendationAssessment` 与错误响应均带封闭 schema、样例和摘要规则。
 - 新增 P0/P1 实施计划：P0 先收口 AI 直接执行旁路、契约接线、Resolution 回传和候选知识策展；P1 只做 MySQL 复制延迟 L2 闭环。旧 integration 设计标记为历史材料。
+- 补齐实施默认值：复用 ChangeService REST、生产 mTLS、主 SQL `ai_change_outbox` + fencing epoch、人工 `recommendation:assess` / `knowledge:curate`、分级证据脱敏与出网规则；实现阶段不再保留待拍板分支。
 
 ### 修复（MySQL GTID 副本改指向安全链）
 

@@ -135,6 +135,46 @@ OpsMesh 的路由只回答“这个提案应归哪套治理”，不替 LEVEE �
 - 契约对象是封闭对象：未知字段拒绝。需要新增字段时先在两仓升级消费者并提升契约版本；不得静默忽略。
 - v1 不引入共享数据库、共享消息总线和共享 Agent 运行时。
 
+## 7A. 实施默认决定（2026-11-30）
+
+为避免实现阶段再次开一轮方案讨论，v1 固定以下默认值。若日后要偏离，必须先修订 ADR 和契约版本，不得在 PR 内临时改变。
+
+### 7A.1 API 承载
+
+- LEVEE 复用现有 ChangeService 的业务装配、授权、状态机和审计，不新建第二个 Change 服务。
+- REST 路径固定为 `POST /api/v1/ai-change/proposals`、`GET /api/v1/ai-change/proposals/{proposal_id}`、`GET /api/v1/changes/{change_id}/approval-manifest`。
+- v1 先实现 REST；gRPC 只有真实客户端需要时增加薄适配器，共用同一 schema 校验、幂等和状态转换，不复制业务逻辑。
+- OpsMesh 使用既有 `POST /api/v1/alerts/{alert_id}/resolution` 接收 Resolution。
+
+### 7A.2 跨服务认证
+
+- 生产默认 mTLS；租户由证书主体/映射的 service identity claim 推导。
+- 短期服务令牌只作为开发/实验室或暂时不能部署 mTLS 的替代，必须有过期时间、租户绑定、最小 scope 和可轮换的密钥来源。
+- 密钥、证书和令牌只从环境变量或密钥服务读取，不进入 schema、日志、Prompt、样例或提交物。
+- 请求体中的 `tenant_id` 只用于一致性核对，不用于提升或改变身份。
+
+### 7A.3 Outbox 存储
+
+- 沿用各自主 SQL 存储，不引入 Kafka/RabbitMQ/新数据库。开发可用 SQLite，生产用既有 PostgreSQL/MySQL。
+- 新增 `ai_change_outbox`：`tenant_id`、`kind`、`idempotency_key`、`payload`、`payload_digest`、`state`、`attempts`、`next_attempt_at`、`lease_owner`、`lease_until`、`fencing_epoch`、`created_at`、`updated_at`。
+- `(tenant_id, kind, idempotency_key)` 唯一；payload 更新不能改变既有 key 的语义，异内容同键返回冲突。
+- 状态变更与 outbox 写入在同一数据库事务；worker 使用带 fencing epoch 的租约领取，禁止双 worker 重放。
+- 只有确认投递完成且满足既有审计保留策略后才归档/清理；未投递、未知、重试中记录永不删除。
+
+### 7A.4 评估与策展权限
+
+- `recommendation:assess`：允许人工提交 `RecommendationAssessment`，不代表批准 Change。
+- `knowledge:curate`：允许把候选知识发布、回退或调整适用范围。
+- 两类权限都按租户和真实人类 principal 校验，不授予模型/Provider service identity；模型只能读候选和生成建议。
+- 审批人、评估人、策展人可以不同，审计中保留各自身份，不能互相冒名。
+
+### 7A.5 证据分级与出网
+
+- 证据等级固定为 `public`、`internal`、`confidential`、`restricted`，默认 `internal`。
+- `public` 仅允许公开资料；`internal` 仅可在脱敏后发送给批准的 Provider/推理服务；`confidential` 仅在显式部署 allowlist 与脱敏规则下出网；`restricted` 永不离开部署边界。
+- 默认只传证据引用、摘要、必要指标和有界脱敏片段，不传完整日志、Secret、连接串或未脱敏 Prompt。
+- Prompt、模型输出、证据快照、评估记录使用同一租户和保留策略；访问和转发均记审计。
+
 ## 8. 失败语义
 
 | 失败 | 必须发生 | 禁止发生 |
