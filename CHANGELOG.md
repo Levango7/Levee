@@ -117,6 +117,13 @@
 - `internal/tenant.TenantStore` 经 `state.Underlying(s.base)` 识别 capability：支持时 SQL 下推，另一租户的行不再被读入进程；不支持时保留既有内存过滤回退，旧 store 与测试双不受影响。
 - 测试：`internal/state` 新增 SQLite 与 PG 双后端等价/隔离/顺序回归（PG 腿沿用 `LEVEE_PG_TEST_DSN` 跳过模式，本机未设 DSN 时跳过）；`internal/tenant` 新增真实 SQLite 下推路径与不实现 capability 的 opaque store 回退路径红绿覆盖。
 - 同步 `docs/security-audit.md` 与 `CHANGELOG`：移除「基础方法签名不带 filter、内存过滤」的旧口径，改述为 capability 下推 + 回退。
+### 新增（gRPC 原生端口限流）
+
+- `internal/grpc` Server 新增 `WithRateLimit`/`WithRateLimiter` Option 与 REST 网关同口径的令牌桶语义：直连 `:9090` 的客户端此前可绕过 REST 网关限流，现在 `levee serve` 由 composition root 构造**同一个** `*rate.Limiter` 同时交给 REST 网关与 gRPC Server，`--rate-limit` 是一个进程级预算而不是两个入口各算各的。
+- unary/stream 限流拦截器挂在 tenant guard（认证）之后，认证失败的请求不消耗令牌；桶耗尽返回 `codes.ResourceExhausted "rate limit exceeded"`。健康检查仍走 skipAuth，但同样受限流保护。
+- 生产接线：`levee serve` 用 `grpc.NewRateLimiter(serveOptRateLimit, serveOptRateBurst)` 构造共享桶，传入 `buildServeServerOpts`（`grpc.WithRateLimiter`）与 REST 网关 `ServeGatewayConfig.RateLimiter`；`--rate-limit` 帮助文本从「仅 REST」改为覆盖两个入口。
+- 测试：`internal/grpc/server_rate_limit_test.go`（同包，覆盖 unary/stream 突发耗尽、恢复、负数禁用、显式 limiter 安装、网关与 gRPC 共享同一桶）与 `cmd/levee/serve_rate_limit_wiring_test.go`（生产接线守卫：把 `buildServeServerOpts` 的产物应用到真实 loopback server 并断言突发耗尽）。
+- 文档口径同步：`docs/cli-reference.md`、`docs/deployment.md`、`docs/security-audit.md`、`deploy/README.md` 中「gRPC 原生端口无内置限流」改为内置限流已覆盖（直连仍绕过网关认证面与可观测层，生产不应直接暴露）。
 
 ### 新增（Windows 插件沙箱 Job Object 资源限额）
 
