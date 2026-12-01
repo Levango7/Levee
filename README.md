@@ -24,9 +24,13 @@
 工作流（LEVEELang 文档）只是变更的**声明式定义**，
 计划（Plan）才是被 `plan_hash` 绑定、被审批、被执行的那份制品。
 
-按 `internal/` 的实际构成，与编排直接相关的包（dsl / plan / engine / wiring /
-executor / dispatch / batch / cluster）约占 **16%**（实测：8 个包共 15,256 行非测试
-代码 / `internal/` 非测试代码 96,358 行 = 15.8%），其余是支撑一套系统所需的
+按 `internal/` 的实际构成，与编排直接相关的包只是一部分：
+<!-- BEGIN GENERATED: code-scale -->
+<!-- 本块由 internal/docgen 实测 internal/ 下的 Go 源码生成，请勿手工编辑。 -->
+与编排直接相关的包（batch / cluster / dispatch / dsl / engine / executor / plan / wiring）共 **23263** 行非测试代码，
+`internal/` 非测试代码合计 **129034** 行 —— 编排占 **18.0%**。
+<!-- END GENERATED: code-scale -->
+其余是支撑一套系统所需的
 平台能力：身份与授权（auth / permission ABAC / credential 加密 / tenant）、
 生命周期（calendar / backup / cluster 故障转移 / takeover）、
 运维面（metrics / tracing / audit / notify / push / chatops）、
@@ -291,6 +295,6 @@ make cross-build  # 跨平台编译
 
 ## 版本
 
-当前版本 v1.25.0。MVP (3 个月) -> V1 (6 个月) -> V2 (12 个月)
+当前版本 v1.26.1。MVP (3 个月) -> V1 (6 个月) -> V2 (12 个月)
 
 详见 [docs/mvp-tasks.md](docs/mvp-tasks.md) 与 [CHANGELOG.md](CHANGELOG.md)。

@@ -34,7 +34,7 @@ func repoRootForTest(t *testing.T) string {
 // renderedList reads one generated `export const NAME = […] as const` array back
 // out of the renderer's output, in file order.
 //
-// It is used against renderWebVocabulary()'s own output, not against a source
+// It is used against renderWebVocabulary(".")'s own output, not against a source
 // file: the point is to compare what the generator emits with what each owner
 // exports, so the comparison stays data-to-data on both sides.
 func renderedList(t *testing.T, body, constName string) []string {
@@ -53,7 +53,7 @@ func renderedList(t *testing.T, body, constName string) []string {
 // TestWebVocabularyListsMatchTheirOwners is the direct equality check: every
 // generated array carries exactly its owner's values, in the owner's order.
 func TestWebVocabularyListsMatchTheirOwners(t *testing.T) {
-	body := renderWebVocabulary()
+	body := renderWebVocabulary(".")
 
 	for _, v := range webVocabularies() {
 		assert.Equalf(t, v.owner(), renderedList(t, body, v.constName),
@@ -89,7 +89,7 @@ func TestVocabularyTableCoversTheKnownOwners(t *testing.T) {
 
 	// Each entry must actually reach the file: a name in the table with an empty
 	// owner would render an array nobody notices.
-	body := renderWebVocabulary()
+	body := renderWebVocabulary(".")
 	for _, v := range webVocabularies() {
 		assert.NotEmptyf(t, v.owner(), "%s has an empty owner — the generated list would be `[]`", v.constName)
 		assert.Containsf(t, body, "export type "+v.typeName+" = (typeof "+v.constName+")[number]",
@@ -109,7 +109,7 @@ func TestWebVocabularyIsStaleWhenAnOwnerGainsAValue(t *testing.T) {
 	planted := append(append([]string(nil), original...), "zzz_planted_status")
 	runstatus.All = planted
 
-	fresh := renderWebVocabulary()
+	fresh := renderWebVocabulary(".")
 	require.Contains(t, fresh, "'zzz_planted_status'",
 		"the generator ignores a status added to its owner — it is not reading runstatus.All")
 
@@ -118,7 +118,7 @@ func TestWebVocabularyIsStaleWhenAnOwnerGainsAValue(t *testing.T) {
 		"the committed vocabulary already contains the planted status; this control proves nothing")
 
 	// And the check mode would actually catch it, not just the renderer.
-	updated, err := replaceBlockMarked(committed, block{"vocabulary", renderWebVocabulary}, tsBeginFmt, tsEndFmt)
+	updated, err := replaceBlockMarked(committed, block{"vocabulary", renderWebVocabulary}, tsBeginFmt, tsEndFmt, ".")
 	require.NoError(t, err)
 	assert.NotEqual(t, committed, updated,
 		"docgen would report the repository as up to date after a status was added")
@@ -128,7 +128,7 @@ func TestWebVocabularyIsStaleWhenAnOwnerGainsAValue(t *testing.T) {
 // from inside the test suite so a developer sees the same failure before push.
 func TestRenderedBlockEqualsTheCommittedFile(t *testing.T) {
 	committed := committedWebVocabulary(t)
-	updated, err := replaceBlockMarked(committed, block{"vocabulary", renderWebVocabulary}, tsBeginFmt, tsEndFmt)
+	updated, err := replaceBlockMarked(committed, block{"vocabulary", renderWebVocabulary}, tsBeginFmt, tsEndFmt, ".")
 	require.NoError(t, err)
 	assert.Equal(t, committed, updated,
 		"web/src/types/vocabulary.ts is stale — run: go run ./internal/docgen")
@@ -138,7 +138,7 @@ func TestRenderedBlockEqualsTheCommittedFile(t *testing.T) {
 // second copy of its own lists: exactly one `as const` array per vocabulary in the
 // table, and no inline union member list anywhere.
 func TestUnionsAreDerivedNotRepeated(t *testing.T) {
-	body := renderWebVocabulary()
+	body := renderWebVocabulary(".")
 
 	assert.Equal(t, len(webVocabularies()), strings.Count(body, "] as const"),
 		"expected exactly one as-const array per generated vocabulary")
@@ -155,11 +155,11 @@ func TestUnionsAreDerivedNotRepeated(t *testing.T) {
 // comments, and the same idempotence and missing-anchor properties hold.
 func TestReplaceBlockMarkedHandlesTsMarkers(t *testing.T) {
 	const doc = "// header\n\n// BEGIN GENERATED: x\nstale\n// END GENERATED: x\n\n// footer\n"
-	b := block{"x", func() string { return "fresh\n" }}
+	b := block{"x", func(string) string { return "fresh\n" }}
 
-	once, err := replaceBlockMarked(doc, b, tsBeginFmt, tsEndFmt)
+	once, err := replaceBlockMarked(doc, b, tsBeginFmt, tsEndFmt, ".")
 	require.NoError(t, err)
-	twice, err := replaceBlockMarked(once, b, tsBeginFmt, tsEndFmt)
+	twice, err := replaceBlockMarked(once, b, tsBeginFmt, tsEndFmt, ".")
 	require.NoError(t, err)
 
 	assert.Equal(t, once, twice, "running the generator twice must not change bytes")
@@ -170,7 +170,7 @@ func TestReplaceBlockMarkedHandlesTsMarkers(t *testing.T) {
 
 	// The HTML marker style must not be accepted for a TS target: silently
 	// writing `<!-- ... -->` into a .ts file yields a file that cannot compile.
-	_, err = replaceBlockMarked(doc, b, beginFmt, endFmt)
+	_, err = replaceBlockMarked(doc, b, beginFmt, endFmt, ".")
 	require.Error(t, err, "HTML markers must not match a TypeScript block")
 }
 
@@ -218,10 +218,16 @@ func TestTargetsCoverEveryManagedFile(t *testing.T) {
 
 	// Every block must render non-empty: an empty body would silently erase a
 	// managed section while -check still reported "up to date".
+	//
+	// The root is the repository root, not ".": most blocks read nothing
+	// from disk, but the code-scale census walks internal/, and a renderer
+	// handed a root without internal/ under it would fail rather than render.
+	root, err := filepath.Abs("../..")
+	require.NoError(t, err)
 	for _, tg := range targets() {
 		require.NotEmpty(t, tg.blocks, tg.name)
 		for _, b := range tg.blocks {
-			assert.NotEmpty(t, strings.TrimSpace(b.body()), "block %q renders nothing", b.name)
+			assert.NotEmpty(t, strings.TrimSpace(b.body(root)), "block %q renders nothing", b.name)
 		}
 	}
 }

@@ -81,9 +81,14 @@ const (
 
 // block is one managed region: a stable name and the function that renders its
 // body.
+//
+// The renderer receives the repository root because some blocks read the
+// tree (the code-scale census counts non-test Go lines under internal/). The
+// renderers that do not read the tree ignore it — passing the root keeps the
+// mechanism uniform instead of splitting blocks into two shapes.
 type block struct {
 	name string
-	body func() string
+	body func(root string) string
 }
 
 // target is one generated file: how to find it and prove it is the real thing,
@@ -133,6 +138,7 @@ func targets() []target {
 			endFmt:   endFmt,
 			blocks: []block{
 				{"proto-scale", renderProtoScale},
+				{"code-scale", renderCodeScale},
 			},
 		},
 		{
@@ -142,6 +148,7 @@ func targets() []target {
 			endFmt:   endFmt,
 			blocks: []block{
 				{"proto-scale", renderProtoScale},
+				{"code-scale", renderCodeScale},
 			},
 		},
 	}
@@ -165,7 +172,7 @@ func main() {
 
 		updated := string(original)
 		for _, b := range t.blocks {
-			next, rerr := replaceBlockMarked(updated, b, t.beginFmt, t.endFmt)
+			next, rerr := replaceBlockMarked(updated, b, t.beginFmt, t.endFmt, *root)
 			if rerr != nil {
 				fail("target %s block %q: %v", path, b.name, rerr)
 			}
@@ -337,7 +344,7 @@ func protoCensusFromDescriptors() protoCensus {
 // renderProtoScale renders the one-line census embedded in README.md and
 // docs/product-positioning.md. Both embed this exact body, so a change to the
 // proto can never leave the two documents saying different things.
-func renderProtoScale() string {
+func renderProtoScale(_ string) string {
 	c := protoCensusFromDescriptors()
 	return fmt.Sprintf(
 		"%d 个 gRPC RPC（`proto/levee.proto` %d 个 + `proto/levee_extra.proto` %d 个），其中 **%d 个**挂在 `ChangeService` 上，共 **%d 个**已注册服务。\n",
@@ -374,8 +381,8 @@ func fail(format string, args ...any) {
 
 // replaceBlock swaps the body of one managed block using the markdown marker
 // style. Kept as the narrow entry point the marker tests speak to.
-func replaceBlock(doc string, b block) (string, error) {
-	return replaceBlockMarked(doc, b, beginFmt, endFmt)
+func replaceBlock(doc string, b block, root string) (string, error) {
+	return replaceBlockMarked(doc, b, beginFmt, endFmt, root)
 }
 
 // replaceBlockMarked swaps the body of one managed block, leaving everything
@@ -387,7 +394,7 @@ func replaceBlock(doc string, b block) (string, error) {
 // silently reusing the HTML form in a .ts file would produce a file that no
 // longer compiles — a generator that breaks the build is worse than one that
 // writes a stale table.
-func replaceBlockMarked(doc string, b block, beginFmt, endFmt string) (string, error) {
+func replaceBlockMarked(doc string, b block, beginFmt, endFmt, root string) (string, error) {
 	begin := fmt.Sprintf(beginFmt, b.name)
 	end := fmt.Sprintf(endFmt, b.name)
 
@@ -408,7 +415,7 @@ func replaceBlockMarked(doc string, b block, beginFmt, endFmt string) (string, e
 		suffix = "\r\n"
 	}
 
-	return doc[:i] + begin + suffix + b.body() + end + tail, nil
+	return doc[:i] + begin + suffix + b.body(root) + end + tail, nil
 }
 
 // renderRunStatus renders the run status table from internal/runstatus.
@@ -417,7 +424,7 @@ func replaceBlockMarked(doc string, b block, beginFmt, endFmt string) (string, e
 // document cannot claim a status is retryable when the guard refuses it — the
 // exact confusion that made a clean rolled_back look like something you could
 // undo twice.
-func renderRunStatus() string {
+func renderRunStatus(_ string) string {
 	var b strings.Builder
 	b.WriteString("<!-- 本表由 internal/docgen 从 internal/runstatus 生成，请勿手工编辑。 -->\n")
 	b.WriteString("| 状态 | 含义 | 生命周期终态 | 可 RetryChange 再驱动 | 可 RollbackChange 撤销 |\n")
@@ -481,7 +488,7 @@ func yn(b bool) string {
 
 // renderBatchStrategy renders the batch strategy table from
 // dsl.BatchStrategies — the list both the parser and the plan generator use.
-func renderBatchStrategy() string {
+func renderBatchStrategy(_ string) string {
 	var b strings.Builder
 	b.WriteString("<!-- 本表由 internal/docgen 从 internal/dsl.BatchStrategies 生成，请勿手工编辑。 -->\n")
 	b.WriteString("| 策略 | steps 类型 | 语义 |\n")
@@ -527,7 +534,7 @@ func batchSemantics(strategy string) string {
 // ESCALATES to emergency). SetConfig has no production caller, so the defaults
 // are the behaviour — an operator following the old table would wait for a
 // rejection that never arrives.
-func renderApprovalLevels() string {
+func renderApprovalLevels(_ string) string {
 	mgr := approval.NewLevelManager()
 	var b strings.Builder
 	b.WriteString("<!-- 本表由 internal/docgen 从 internal/approval.NewLevelManager 生成，请勿手工编辑。 -->\n")

@@ -148,7 +148,7 @@ func webVocabularies() []tsVocabulary {
 // wizard renders the dropdown straight from this array. The other lists are
 // lifecycle/dispatch order for the same reason — sorting or alphabetising here
 // would fork the display order away from the owner.
-func renderWebVocabulary() string {
+func renderWebVocabulary(_ string) string {
 	var b strings.Builder
 	b.WriteString("// 本节由 internal/docgen 生成，请勿手工编辑，也不要在这里追加手写声明。\n")
 	b.WriteString("// 重新生成：go run ./internal/docgen\n")
