@@ -100,6 +100,27 @@ func renderCodeScale(root string) string {
 	return b.String()
 }
 
+// blockBody returns the text between the BEGIN and END markers of the named
+// managed block.
+//
+// It is the read-only counterpart of replaceBlockMarked: it says what a
+// document currently carries, without touching it.
+func blockBody(doc string, name string) (string, error) {
+	begin := fmt.Sprintf(beginFmt, name)
+	end := fmt.Sprintf(endFmt, name)
+
+	i := strings.Index(doc, begin)
+	if i < 0 {
+		return "", fmt.Errorf("missing %s marker", begin)
+	}
+	j := strings.Index(doc[i:], end)
+	if j < 0 {
+		return "", fmt.Errorf("missing %s marker after %s", end, begin)
+	}
+	j += i
+	return doc[i+len(begin) : j], nil
+}
+
 // measureCodeScale counts non-blank, non-test Go lines under internal/ and
 // the orchestration subset.
 //

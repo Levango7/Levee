@@ -14,6 +14,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -85,21 +87,76 @@ func TestCodeScaleCountsPhysicalLines(t *testing.T) {
 		"countLines must count physical lines, blank ones included")
 }
 
-// TestCommittedCodeScaleBlocksMatchTheRenderer: the committed blocks must
-// equal what the generator would write right now. The CI docs-regenerate job
-// proves this too, but asserting it here names the offending file.
-func TestCommittedCodeScaleBlocksMatchTheRenderer(t *testing.T) {
-	b := block{"code-scale", renderCodeScale}
-	root := repoRoot(t)
+// TestCodeScaleBlocksAgreeAcrossDocuments is the property that matters for
+// this block, and it is deliberately NOT "the committed block equals what the
+// renderer would write now".
+//
+// Why not: this block measures the tree, so it changes whenever internal/
+// changes. Asserting "committed == current tree" would make every pull
+// request that touches internal/ fail as soon as master moves underneath it —
+// a false alarm the author cannot fix, because they cannot know what master
+// will contain when the merge commit is built. (The proto-scale block does not
+// have this problem: it only changes when a .proto file changes, which is
+// always part of the change under review.)
+//
+// What the block must guarantee is that the two documents never disagree:
+// both are rendered by the same function, and this test pins that they carry
+// the same text. The numbers themselves are a measurement snapshot — the CI
+// docs-regenerate job rewrites them on every run, so the committed copy is
+// refreshed without any pull request having to carry the diff.
+func TestCodeScaleBlocksAgreeAcrossDocuments(t *testing.T) {
+	bodies := make([]string, 0, 2)
 	for _, locate := range []func(string) (genPath, error){locateReadme, locatePositioning} {
-		p, err := locate(root)
+		p, err := locate(repoRoot(t))
 		require.NoError(t, err)
 		data, err := os.ReadFile(p.path)
 		require.NoError(t, err)
-		updated, err := replaceBlock(string(data), b, root)
-		require.NoError(t, err)
-		assert.Equal(t, string(data), updated,
-			"%s: committed code-scale block is stale — run `go run ./internal/docgen`", p.path)
+		body, err := blockBody(string(data), "code-scale")
+		require.NoError(t, err, "%s must carry a code-scale block", p.path)
+		bodies = append(bodies, body)
+	}
+
+	assert.Equal(t, bodies[0], bodies[1],
+		"the two documents must carry the SAME code-scale text: they are rendered "+
+			"by one function, so a difference means one of them was hand-edited")
+}
+
+// TestCodeScaleBlockIsSelfConsistent checks the block says what it claims,
+// without tying it to the current tree: the numbers must be present, the
+// share must be a proper fraction, and the two counts must actually produce
+// the stated share.
+func TestCodeScaleBlockIsSelfConsistent(t *testing.T) {
+	p, err := locateReadme(repoRoot(t))
+	require.NoError(t, err)
+	data, err := os.ReadFile(p.path)
+	require.NoError(t, err)
+	body, err := blockBody(string(data), "code-scale")
+	require.NoError(t, err)
+
+	orch := regexp.MustCompile(`共 \*\*(\d+)\*\* 行非测试代码`).FindStringSubmatch(body)
+	total := regexp.MustCompile(`合计 \*\*(\d+)\*\* 行`).FindStringSubmatch(body)
+	share := regexp.MustCompile(`编排占 \*\*([\d.]+)%\*\*`).FindStringSubmatch(body)
+	require.Len(t, orch, 2, "the block must state the orchestration line count")
+	require.Len(t, total, 2, "the block must state the internal/ line count")
+	require.Len(t, share, 2, "the block must state the share")
+
+	o, err := strconv.Atoi(orch[1])
+	require.NoError(t, err)
+	tot, err := strconv.Atoi(total[1])
+	require.NoError(t, err)
+	stated, err := strconv.ParseFloat(share[1], 64)
+	require.NoError(t, err)
+
+	assert.Greater(t, o, 0, "the orchestration packages must contribute lines")
+	assert.Greater(t, tot, o, "internal/ must be larger than the orchestration subset")
+	assert.InDelta(t, float64(o)/float64(tot)*100, stated, 0.05,
+		"the stated share must follow from the two stated counts")
+
+	// The package list is part of the claim: a reader must be able to check
+	// which packages were counted.
+	for _, pkg := range orchestrationPackages {
+		assert.Contains(t, body, pkg,
+			"the block must name %s among the counted packages", pkg)
 	}
 }
 
