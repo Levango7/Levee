@@ -41,6 +41,7 @@ import (
 	"github.com/nexus/levee/internal/inventory"
 	"github.com/nexus/levee/internal/permission"
 	"github.com/nexus/levee/internal/state"
+	"github.com/nexus/levee/internal/tenant"
 )
 
 // targetEnvLabelKey is the label a target uses to state which environment it
@@ -67,24 +68,26 @@ const targetEnvLabelKey = "env"
 // an unregistered address into whichever environment happens to be the default,
 // which is the wrong answer in both directions.
 //
-// "Known" means known TO THIS STORE, which is the caller's decision and not a
-// detail of this function: `levee serve` hands it the tenant-wrapped store, so a
-// host belonging to another tenant resolves as unknown and is refused. That is
-// the safe reading (the matrix has no tenancy input, so resolving the real
-// environment would let a dev-`apply` caller diagnose across tenants), at the
-// price of a refusal that says "not in the inventory" where the narrower truth
-// is "not yours".
+// "Known" means known TO THIS STORE. In single-tenant mode the registry may
+// answer for a host whose inventory import has not landed yet. In multi-tenant
+// mode that shortcut is unsafe: the registry is global and keyed only by
+// hostname, so it cannot prove that the host belongs to the caller's tenant.
+// There the scoped inventory must prove membership first, and the registry is
+// consulted only for the environment of a row that is already known.
 func TargetEnvResolver(store state.Store, ownership *inventory.OwnershipRegistry) func(ctx context.Context, target string) (string, bool) {
 	return func(ctx context.Context, target string) (string, bool) {
 		t := strings.TrimSpace(target)
 		if t == "" || store == nil {
 			return "", false
 		}
-		// The platform's own fact wins before any lookup that could be shaped by
-		// a request. Checked on the raw target too: a hostname-spelled request
-		// hits the registry directly without needing the row beneath it.
-		if env, ok := ownership.Lookup(t); ok {
-			return env, true
+		tenantScoped := false
+		if scoped, ok := store.(*tenant.TenantStore); ok {
+			tenantScoped = scoped.Resolver().Enabled()
+		}
+		if !tenantScoped {
+			if env, ok := ownership.Lookup(t); ok {
+				return env, true
+			}
 		}
 		if row, err := store.GetTarget(ctx, t); err == nil && row != nil {
 			if env, ok := ownership.Lookup(row.Hostname); ok {

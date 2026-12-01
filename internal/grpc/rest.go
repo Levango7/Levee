@@ -42,7 +42,9 @@ import (
 	"github.com/nexus/levee/internal/conversation"
 	"github.com/nexus/levee/internal/grpc/pb"
 	"github.com/nexus/levee/internal/permission"
+	"github.com/nexus/levee/internal/push"
 	"github.com/nexus/levee/internal/state"
+	"github.com/nexus/levee/internal/tenant"
 )
 
 // Default gateway rate-limit values. The limiter is a global token
@@ -82,7 +84,8 @@ type ServeGatewayConfig struct {
 	// login endpoints. When nil while GitHub is enabled, NewGateway
 	// substitutes an ephemeral per-process manager (single-node only;
 	// cluster deployments must share a configured session_secret).
-	Sessions *auth.SessionManager
+	Sessions    *auth.SessionManager
+	TenantGuard *TenantGuard
 	// MetricsPublic, when true, leaves operational extra routes (e.g.
 	// /metrics) reachable without a bearer token. By default (false) those
 	// routes require authentication whenever any token is configured, so
@@ -190,6 +193,7 @@ type extraRoute struct {
 type mobileApprovalHandler interface {
 	ApproveViaDeepLink(ctx context.Context, token string) (string, error)
 	RejectViaDeepLink(ctx context.Context, token string) (string, error)
+	DeeplinkBinding(ctx context.Context, token string) (push.Binding, bool, error)
 	// DeeplinkState reports what has already happened to the approval a
 	// deep-link token points at, consuming nothing. ok is false when the
 	// token is not one this server issued: the caller must then disclose
@@ -254,6 +258,34 @@ func (gw *Gateway) SetMobileApproval(m mobileApprovalHandler) {
 // SetStore sets the backend store the gateway queries directly for endpoints
 // that do not map to a gRPC service (e.g. cluster status).
 func (gw *Gateway) SetStore(s state.Store) { gw.store = s }
+
+// AdmitPublicRun binds a self-authenticated public command to the run's
+// persisted tenant and checks that tenant before the command reads or mutates
+// approval state. Missing runs are refused like any other unavailable tenant.
+func (gw *Gateway) AdmitPublicRun(ctx context.Context, runID string) (context.Context, error) {
+	if gw.cfg.TenantGuard == nil || gw.cfg.TenantGuard.manager == nil {
+		return ctx, nil
+	}
+	if gw.store == nil || runID == "" {
+		return nil, status.Error(grpccodes.PermissionDenied, "tenant is not operational")
+	}
+	base := gw.store
+	if scoped, ok := gw.store.(interface{ Base() state.Store }); ok {
+		base = scoped.Base()
+	}
+	run, err := base.GetRun(ctx, runID)
+	if err != nil {
+		return nil, status.Error(grpccodes.Internal, "tenant state unavailable")
+	}
+	if run == nil || run.TenantID == "" {
+		return nil, status.Error(grpccodes.PermissionDenied, "tenant is not operational")
+	}
+	ctx = tenant.ContextWithTenant(ctx, run.TenantID)
+	if err := gw.cfg.TenantGuard.Check(ctx); err != nil {
+		return nil, err
+	}
+	return ctx, nil
+}
 
 // ClusterEnabled reports what this gateway announces on
 // /system/cluster-status about cluster coordination.
@@ -1291,7 +1323,10 @@ func (gw *Gateway) handleDeeplinkApprove(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, http.StatusBadRequest, "token is required")
 		return
 	}
-	ctx := metadata.NewOutgoingContext(r.Context(), extractAuth(r))
+	ctx, admitted := gw.admitDeeplink(w, r, body.Token)
+	if !admitted {
+		return
+	}
 	runID, err := gw.mobileApproval.ApproveViaDeepLink(ctx, body.Token)
 	if err != nil {
 		gw.writeDeeplinkFailure(w, ctx, body.Token)
@@ -1325,7 +1360,10 @@ func (gw *Gateway) handleDeeplinkReject(w http.ResponseWriter, r *http.Request) 
 		writeJSONError(w, http.StatusBadRequest, "token is required")
 		return
 	}
-	ctx := metadata.NewOutgoingContext(r.Context(), extractAuth(r))
+	ctx, admitted := gw.admitDeeplink(w, r, body.Token)
+	if !admitted {
+		return
+	}
 	runID, err := gw.mobileApproval.RejectViaDeepLink(ctx, body.Token)
 	if err != nil {
 		gw.writeDeeplinkFailure(w, ctx, body.Token)
@@ -1339,6 +1377,47 @@ func (gw *Gateway) handleDeeplinkReject(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	writeJSON(w, map[string]string{"status": "rejected"})
+}
+
+// admitDeeplink resolves the token's run before spending it, binds that run's
+// verified tenant to the request, and applies the same lifecycle gate as the
+// authenticated API. A refused tap must leave the one-time token unspent.
+func (gw *Gateway) admitDeeplink(w http.ResponseWriter, r *http.Request, token string) (context.Context, bool) {
+	ctx := metadata.NewOutgoingContext(r.Context(), extractAuth(r))
+	if gw.cfg.TenantGuard == nil || gw.cfg.TenantGuard.manager == nil {
+		return ctx, true
+	}
+	binding, ok, err := gw.mobileApproval.DeeplinkBinding(r.Context(), token)
+	if err != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "mobile approval service unavailable")
+		return nil, false
+	}
+	if !ok || binding.RunID == "" {
+		writeJSONError(w, http.StatusUnauthorized, "invalid or expired deeplink token")
+		return nil, false
+	}
+	if gw.store == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "tenant is not operational")
+		return nil, false
+	}
+	base := gw.store
+	if scoped, ok := gw.store.(interface{ Base() state.Store }); ok {
+		base = scoped.Base()
+	}
+	run, err := base.GetRun(ctx, binding.RunID)
+	if err != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "tenant is not operational")
+		return nil, false
+	}
+	if run == nil || run.TenantID == "" {
+		writeJSONError(w, http.StatusUnauthorized, "invalid or expired deeplink token")
+		return nil, false
+	}
+	ctx = tenant.ContextWithTenant(ctx, run.TenantID)
+	if !gw.cfg.TenantGuard.checkHTTP(w, r.WithContext(ctx)) {
+		return nil, false
+	}
+	return ctx, true
 }
 
 // writeDeeplinkFailure answers a one-tap whose token can no longer be
@@ -3181,13 +3260,10 @@ func (gw *Gateway) dispatchConversation(w http.ResponseWriter, r *http.Request, 
 }
 
 // conversationPrincipal resolves the user identity that owns conversation
-// sessions (P2-2). An authenticated subject — named token / OIDC / web
-// session, injected by authMiddleware under actorKey — always wins over any
-// client-asserted user_id. The asserted value is the fallback for
-// development mode and legacy static-token callers, which carry no verified
-// subject (same trust model as actorFromCtx).
+// sessions. Only a verified subject may override the asserted user_id;
+// actorKey is an audit label and can be client-supplied by legacy token callers.
 func conversationPrincipal(r *http.Request, asserted string) string {
-	if v, ok := r.Context().Value(actorKey{}).(string); ok && v != "" {
+	if v := SubjectFromContext(r.Context()); v != "" {
 		return v
 	}
 	return strings.TrimSpace(asserted)
@@ -3552,6 +3628,9 @@ func (gw *Gateway) authMiddleware(h http.Handler) http.Handler {
 			// governance subject (see admitAssertedIdentity).
 			r = r.WithContext(admitAssertedIdentity(
 				r.Context(), sanitizeHeaderValue(r.Header.Get(actingAsHeaderName))))
+			if !gw.cfg.TenantGuard.checkHTTP(w, r) {
+				return
+			}
 			h.ServeHTTP(w, r)
 			return
 		}
@@ -3586,8 +3665,9 @@ func (gw *Gateway) authMiddleware(h http.Handler) http.Handler {
 			writeJSONError(w, http.StatusUnauthorized, "invalid token")
 			return
 		}
-		if id.Subject != "" || len(id.Roles) > 0 {
-			r = r.WithContext(withResolvedIdentity(r.Context(), id))
+		r = r.WithContext(withResolvedIdentity(r.Context(), id))
+		if !gw.cfg.TenantGuard.checkHTTP(w, r) {
+			return
 		}
 		h.ServeHTTP(w, r)
 	})

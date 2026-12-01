@@ -174,12 +174,10 @@ func (u *Usage) ValueFor(r ResourceType) (int, error) {
 	}
 }
 
-// QuotaManager tracks per-tenant quotas and current usage. It is safe for
-// concurrent use; all operations are guarded by a sync.RWMutex. A
-// QuotaManager is the single source of truth for quota enforcement: before
-// performing a resource-consuming operation, callers should call
-// CheckAndReserve, and after the operation completes (or fails) they
-// should call Release to return the reserved capacity.
+// QuotaManager tracks per-tenant quotas and process-local usage. Concurrent
+// change admission is enforced atomically by the state store against persisted
+// running rows; the in-memory counters serve other resource types and usage
+// reporting.
 type QuotaManager struct {
 	mu     sync.RWMutex
 	quotas map[string]*Quota
@@ -224,6 +222,34 @@ func (qm *QuotaManager) SetQuota(tenantID string, q Quota) error {
 	if _, ok := qm.usage[tenantID]; !ok {
 		qm.usage[tenantID] = &Usage{TenantID: tenantID}
 	}
+	return nil
+}
+
+func (qm *QuotaManager) Replace(quotas map[string]Quota) error {
+	now := time.Now().UTC()
+	next := make(map[string]*Quota, len(quotas))
+	for tenantID, q := range quotas {
+		if tenantID == "" {
+			return fmt.Errorf("%w: empty tenant id", ErrInvalidQuota)
+		}
+		q.TenantID = tenantID
+		if err := q.Validate(); err != nil {
+			return err
+		}
+		q.CreatedAt = now
+		q.UpdatedAt = now
+		qCopy := q
+		next[tenantID] = &qCopy
+	}
+
+	qm.mu.Lock()
+	defer qm.mu.Unlock()
+	for tenantID, replacement := range next {
+		if q, ok := qm.quotas[tenantID]; ok {
+			replacement.CreatedAt = q.CreatedAt
+		}
+	}
+	qm.quotas = next
 	return nil
 }
 

@@ -63,6 +63,7 @@ import (
 	"github.com/nexus/levee/internal/runstatus"
 	"github.com/nexus/levee/internal/sqlreview"
 	"github.com/nexus/levee/internal/state"
+	"github.com/nexus/levee/internal/tenant"
 
 	grpcpkg "google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -1331,6 +1332,9 @@ func (s *ChangeService) prepareApplyWithTransition(ctx context.Context, req *pb.
 	if errors.Is(err, errApplyAlreadyClaimed) {
 		return nil, err
 	}
+	if errors.Is(err, tenant.ErrQuotaExceeded) {
+		return nil, status.Errorf(codes.ResourceExhausted, "concurrent change quota exceeded: %v", err)
+	}
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "update run to running: %v", err)
 	}
@@ -2381,6 +2385,9 @@ func (s *ChangeService) RetryChange(ctx context.Context, req *pb.RetryRequest) (
 			// executing anything. Report it as FailedPrecondition so the
 			// operator is told to approve the new plan (REST: 412) instead
 			// of seeing an opaque 500.
+			if errors.Is(err, tenant.ErrQuotaExceeded) {
+				return nil, status.Errorf(codes.ResourceExhausted, "concurrent change quota exceeded: %v", err)
+			}
 			if errors.Is(err, ErrReplanNeedsApproval) {
 				return nil, status.Errorf(codes.FailedPrecondition, "%v", err)
 			}

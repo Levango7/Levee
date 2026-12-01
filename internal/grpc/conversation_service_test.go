@@ -17,6 +17,7 @@ import (
 	ggrpc "google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
@@ -129,7 +130,7 @@ func TestSendMessage_AuthenticatedSubjectOverridesUserID(t *testing.T) {
 	engine := newTestConversationEngine()
 	svc := NewConversationService(engine, nil)
 
-	ctx := context.WithValue(context.Background(), actorKey{}, "alice")
+	ctx := ContextWithSubject(context.Background(), "alice")
 	resp, err := svc.SendMessage(ctx, &pb.SendMessageRequest{
 		UserId: "mallory", // ignored: the authenticated subject wins
 		Text:   "/help",
@@ -152,7 +153,7 @@ func TestSendMessage_CrossUserDenied(t *testing.T) {
 	sess, err := engine.NewSession("alice")
 	require.NoError(t, err)
 
-	ctx := context.WithValue(context.Background(), actorKey{}, "bob")
+	ctx := ContextWithSubject(context.Background(), "bob")
 	_, err = svc.SendMessage(ctx, &pb.SendMessageRequest{
 		SessionId: sess.ID,
 		UserId:    "alice", // asserted; overridden by the verified subject
@@ -175,7 +176,10 @@ func TestSubscribeConversation_ReceivesReply(t *testing.T) {
 	// Start an in-process gRPC server.
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	srv := ggrpc.NewServer()
+	srv := ggrpc.NewServer(
+		ggrpc.UnaryInterceptor(AuthInterceptorFor(AuthTokens{})),
+		ggrpc.StreamInterceptor(AuthStreamInterceptorFor(AuthTokens{})),
+	)
 	pb.RegisterConversationServiceServer(srv, svc)
 	go func() { _ = srv.Serve(lis) }()
 	t.Cleanup(srv.Stop)
@@ -190,8 +194,9 @@ func TestSubscribeConversation_ReceivesReply(t *testing.T) {
 	require.NoError(t, err)
 
 	// Open the subscription stream filtered to this session.
-	ctx, cancel := context.WithCancel(context.Background())
+	baseCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	ctx := metadata.AppendToOutgoingContext(baseCtx, "x-actor", "user-2")
 	streamDesc := &ggrpc.StreamDesc{
 		StreamName:    "SubscribeConversation",
 		ServerStreams: true,
@@ -207,8 +212,9 @@ func TestSubscribeConversation_ReceivesReply(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 
 	// Send a message via the client.
-	invokeCtx, invokeCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	invokeBase, invokeCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer invokeCancel()
+	invokeCtx := metadata.AppendToOutgoingContext(invokeBase, "x-actor", "user-2")
 	var resp pb.ReplyMessage
 	err = conn.Invoke(invokeCtx, "/levee.ConversationService/SendMessage",
 		&pb.SendMessageRequest{
