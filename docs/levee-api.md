@@ -1225,6 +1225,8 @@ Token-based 认证，三种模式：
 | `GET /templates`（`handleTemplateList`） | `nameContains`、`pageSize`、`pageToken` |
 | `GET /system/config`（`handleSystemConfig`） | `section`、`redactSecrets` |
 
+**审计 ID 格式校验（2026-11-28 起）**：AuditService 的 `changeId` / `runId` 以及 `ListAuditTraces` 的每个 `runIds` 元素在查询前统一校验。可选参数留空表示不按该维度过滤；非空值最长 **128 bytes**，首字符必须是 ASCII 字母或数字，后续仅允许 ASCII 字母、数字、`-`、`_`、`.`。SQL 片段、路径穿越、NUL、空白和超长值属于畸形输入：gRPC 返回 `InvalidArgument`，REST 的 `/audit/log`、`/audit/traces`、`/audit/verify` 及 gRPC 兼容端点返回 **HTTP 400**。格式合法但库中不存在的 ID 仍按各端点既有未找到语义处理：列表查询返回空结果，单 run 报告返回 `NotFound`，不用 400 冒充资源不存在。该校验不收紧为某一种生成器形状，以兼容既有 ID 前缀。
+
 **`GET /audit/verify` 的响应**：顶层字段来自 `VerifyHashChainResponse`（`valid`、`entriesVerified`、`brokenEntryId`、`brokenReason`、`runs`），描述的是**按 run 的 trace 链**。响应额外携带一个 `auditChain` 成员，描述**全局 audit 链**：
 
 ```json

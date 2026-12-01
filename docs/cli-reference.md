@@ -2580,6 +2580,8 @@ levee agent remove agent-web-01 --remote --force
 
 管理多租户隔离与资源配额，支持租户创建、暂停/恢复、配额管理、使用量查询，以及删除后回收其可删数据（`tenant purge`）。
 
+启用多租户后，`serve` 会在鉴权与租户身份解析之后检查租户状态：`suspended` / `deleted` 或未知租户拒绝业务请求；标准 gRPC health 检查保持公开。CLI 对 `tenants.yaml` 的更新会在后续请求中原子重载，注册表损坏时保留最后有效状态并返回服务不可用。暂停只阻止新请求，已启动的后台执行与接管仍可写入终态和审计证据。
+
 ### 21.1 tenant create
 
 创建新租户。
@@ -2764,7 +2766,7 @@ levee tenant purge t-001 --yes
 查看或设置租户资源配额。
 
 ```text
-levee tenant quota <tenant-id> [--max-targets <n>] [--max-changes <n>] [--max-storage <bytes>]
+levee tenant quota <tenant-id> [--max-targets <n>] [--max-changes <n>] [--max-storage <bytes>] [--max-api-rate <n>]
 ```
 
 **参数**
@@ -2780,11 +2782,13 @@ levee tenant quota <tenant-id> [--max-targets <n>] [--max-changes <n>] [--max-st
 | `--max-targets` | | 最大目标机数（不设置则不修改） |
 | `--max-changes` | | 最大并发变更数 |
 | `--max-storage` | | 最大存储空间（字节） |
+| `--max-api-rate` | | 每分钟最大 API 请求数（不设置则不修改） |
 
 **说明**
 
 - 不带任何选项时仅显示当前配额
 - 带选项时更新对应配额项，未设置的项保留原值
+- `--max-changes` 以数据库中该租户持久化的 `running` 行为准，进入 running 时原子准入；草稿、待审批、已批准与 paused 不占并发槽，终态转换立即释放槽，进程重启后仍按数据库计算。
 
 **示例**
 
@@ -2811,7 +2815,7 @@ levee tenant usage <tenant-id>
 
 **输出**
 
-包含已用目标机数、当前并发变更数、已用存储空间与对应配额上限的对比。
+包含已用目标机数、当前并发变更数、已用存储空间与对应配额上限的对比。当前并发变更数直接读取配置数据库中的 `running` 行，与并发准入使用同一判据；其他资源计数仍为 CLI 进程内的即时统计。
 
 **示例**
 

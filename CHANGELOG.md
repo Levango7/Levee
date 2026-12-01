@@ -57,6 +57,20 @@
 - `pg.schema_restore` 新增可选 `snapshots` 表组输入：组内所有关系先检查不存在，基础表创建后统一补跨表 FOREIGN KEY，单个 `BEGIN/COMMIT + ON_ERROR_STOP` 事务处理循环依赖；内联跨表 FK、组外引用、重复表和复合 ALTER 继续拒绝，单表输入路径不变。
 - snapshotter 在多份 PG 负载时改用表组恢复，单表不变；`COALESCE(to_regclass(...),'')` 修复 NULL 拼接导致的全缺失误判。真实 PostgreSQL 16.15 通过 IDENTITY + 循环 FK 的捕获→同时 DROP→单事务恢复→目录/身份核验，现存关系和有效组外篡改拒绝；延迟 FK 类型不兼容时两张基础表均回滚为零。仍不含行数据、分区或生产 HA 证明。
 
+### 修复（租户请求边界与持久化并发配额）
+
+- 多租户 `serve` 在鉴权后、业务处理前统一执行租户生命周期检查：暂停、删除、未知租户或注册表重载失败分别拒绝新请求，标准 gRPC health 保持公开；CLI 原子更新 `tenants.yaml` 后由运行中的服务按文件内容重载同一状态，同大小且时间戳不变的重写也不会漏载，解析失败保留最后有效状态。
+- 暂停不冻结后台执行与接管：已启动任务仍可写入终态和审计。移动端深链在消费一次性令牌前检查租户，签名 ChatOps 审批/拒绝/状态回调在读写审批前检查租户，拒绝时不消耗令牌、不记录决定。
+- SQLite 与 PostgreSQL 的并发变更准入改为事务内统计该租户持久化 `running` 行；进入 running、通用 `UpdateRun` 旁路与 `StartChange` 幂等认领共用原子判据，配额拒绝或状态 CAS 失败均回滚新幂等键。所有配额 CAS 同时匹配持久化 `tenant_id`，避免变更 ID 删除复用后的在途写入误改其他租户新行。生产事件装饰器完整转发配额与幂等能力，后端不具备原子准入能力时拒绝进入 running，不再静默旁路。公开 `ApplyChange` / `StartChange` / `RetryChange` 返回 `ResourceExhausted`，拒绝时不启动执行。
+- `tenant usage` 的并发变更数改读配置数据库，与准入判据一致；补充 SQLite/真实 PostgreSQL 16 的租户隔离、12 路并发准入、终态释放与幂等回滚回归。
+
+### 修复（插件、SSH 配置与审计输入边界收口）
+
+- 插件子进程在创建管道和启动前拒绝已取消的 context，并只在 `Start` 成功发布 `Process` 后启动 deadline watcher，消除取消信号与进程启动之间的竞态；确定性覆盖启动前已取消、`Start` 期间取消两种窗口，后一用例在恢复旧 watcher 顺序时确实失败。
+- SSH `key_path` 与 `pool_size` 已接入生产配置桥接：显式凭据密钥优先，全局密钥仅在凭据无密钥且认证方式允许时回退；显式池上限优先，未设置时读取全局值，全局 `0` 保留池历史默认 `5`。配置接线守卫从 13 个字段全部核对，不再有过期豁免。
+- 审计脱敏从字段名扩展到字符串值中的赋值，覆盖 `password=...`、JSON 片段、query string 与自定义敏感字段，保留 JSON/字符串引号并避免把 `passwordless`、`sort_key`、`monkey` 等普通词误删；`TraceRecord.Error` 在写入哈希链前也经过同一脱敏，真实持久化回归覆盖赋值、转义引号与 query string。
+- `GetAuditLog`、`ListAuditTraces`、`VerifyHashChain`、`GetRunReport` 的 change/run ID 统一校验可移植 ID 信封；畸形输入在 gRPC 返回 `InvalidArgument`、REST 返回 400，格式合法但不存在的 ID 仍按各端点既有语义处理（列表为空，单 run 报告为 `NotFound`）。
+
 ### 新增（Web 详情页 StartChange 与断线同键重试）
 
 - 已批准且存在存量计划的变更详情页新增「开始执行」，调用 `StartChange` 且固定 `autoApprove=false`，不为草稿或待审批提供绕过入口。接受后刷新为 running 并引导实时监控，不把 202 当成执行成功。

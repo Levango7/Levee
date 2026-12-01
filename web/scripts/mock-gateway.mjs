@@ -776,13 +776,13 @@ const server = http.createServer(async (req, res) => {
     } })
   }
 
-  // --- alerts: the per-alert status RPC (protojson path, snake_case fields) --
+  // --- alerts: the per-alert status RPC (protojson: camelCase, int64 strings) --
   if (u === '/api/v1/AlertService/GetAlertStatus' && req.method === 'POST') {
     let body = {}
     try { body = await readJsonBody(req) } catch { body = {} }
     return send(res, {
       id: body?.id || 'alert-mock', status: 'firing',
-      starts_at: new Date(Date.now() - 3600000).toISOString(), ends_at: '',
+      startsAt: String(Math.floor(Date.now() / 1000) - 3600),
       severity: 'warning',
     })
   }

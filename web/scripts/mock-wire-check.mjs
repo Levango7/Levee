@@ -99,6 +99,8 @@ function fieldsOf(name) {
 const ENDPOINTS = [
   { name: 'system-status', url: '/api/v1/system/status', dto: 'SystemStatus' },
   { name: 'system-version', url: '/api/v1/system/version', dto: 'VersionInfo' },
+  { name: 'alert-status', url: '/api/v1/AlertService/GetAlertStatus', method: 'POST',
+    body: { id: 'alert-mock' }, dto: 'AlertStatusReply' },
   { name: 'changes', url: '/api/v1/changes', row: 'changes', rowDto: 'Change',
     envelope: ['changes', 'totalSize', 'nextPageToken'] },
   { name: 'change', url: '/api/v1/changes/run-1000', dto: 'Change',
@@ -170,8 +172,12 @@ function valueAt(body, path) {
   return path.split('.').reduce((value, key) => value?.[key], body)
 }
 
-async function fetchJson(port, url) {
-  const res = await fetch(`http://127.0.0.1:${port}${url}`)
+async function fetchJson(port, url, method = 'GET', body) {
+  const res = await fetch(`http://127.0.0.1:${port}${url}`, {
+    method,
+    headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
   if (res.status !== 200) return { __status: res.status, body: await res.text() }
   return { __status: 200, body: await res.json() }
 }
@@ -193,7 +199,7 @@ async function main() {
     for (const ep of ENDPOINTS) {
       const w = wire[ep.name]
       if (!w) { record(false, ep.name, 'no wire.json entry — cannot check'); continue }
-      const { __status, body } = await fetchJson(port, ep.url)
+      const { __status, body } = await fetchJson(port, ep.url, ep.method, ep.body)
       if (__status !== 200) { record(false, ep.name, `mock answered HTTP ${__status}: ${JSON.stringify(body).slice(0, 80)}`); continue }
       const serverOnly = []
       const extra = ep.extraProto ?? {}

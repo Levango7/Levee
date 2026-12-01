@@ -617,6 +617,8 @@ console.log('\n[1d] the system page renders the wire values, not blank cells')
   check('运行时长 is rendered, not blank', (kv['运行时长'] || '').length > 0 && kv['运行时长'] !== '未知', `运行时长="${kv['运行时长']}"`)
   check('提交 shows the git commit', (kv['提交'] || '').length > 0, `提交="${kv['提交']}"`)
   check('工具链 shows the go version', (kv['工具链'] || '').length > 0, `工具链="${kv['工具链']}"`)
+  check('known empty active runs renders zero', kv['活跃执行'] === '0', `活跃执行="${kv['活跃执行']}"`)
+  check('known empty paused runs renders zero', kv['暂停执行'] === '0', `暂停执行="${kv['暂停执行']}"`)
   await page.close()
 }
 
