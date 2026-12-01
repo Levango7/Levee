@@ -27,6 +27,24 @@
       "RegisteredAtUnix"
     ]
   },
+  "alert-status": {
+    "method": "POST",
+    "path": "/AlertService/GetAlertStatus",
+    "keys": [
+      "endsAt",
+      "id",
+      "severity",
+      "startsAt",
+      "status"
+    ],
+    "forbid": [
+      "Id",
+      "Status",
+      "StartsAt",
+      "EndsAt",
+      "Severity"
+    ]
+  },
   "audit-log": {
     "method": "GET",
     "path": "/audit/log",

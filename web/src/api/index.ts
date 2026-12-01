@@ -464,8 +464,10 @@ export interface AlertRecord {
 export interface AlertStatusReply {
   id: string
   status: string
-  starts_at: string
-  ends_at: string
+  /** Unix seconds, encoded as a string by protojson. */
+  startsAt: string
+  /** Unix seconds; omitted while the alert is firing. */
+  endsAt?: string
   severity: string
 }
 
@@ -587,7 +589,13 @@ export const auditApi = {
 
 export const systemApi = {
   version: (): Promise<VersionInfo> => get<VersionInfo>('/system/version'),
-  status: (): Promise<SystemStatus> => get<SystemStatus>('/system/status'),
+  status: (): Promise<SystemStatus> => get<SystemStatus>('/system/status').then((status) => {
+    if (status.controlPlaneReachable !== false && status.runCountsAvailable !== false) {
+      status.activeRuns ??= 0
+      status.pausedRuns ??= 0
+    }
+    return status
+  }),
   config: (params?: { redactSecrets?: boolean; section?: string }): Promise<{
     format: string
     content: string

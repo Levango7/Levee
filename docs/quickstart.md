@@ -507,6 +507,8 @@ levee tenant suspend <tenant-id> --reason "合规审查"
 levee tenant resume <tenant-id>
 ```
 
+暂停或删除会阻止该租户新的 gRPC / REST 业务请求，并在后续请求中重载 CLI 写入的注册表；已启动的后台执行仍可完成并落审计。`--max-changes` 只统计数据库中持久化的 `running` 变更，进入执行时原子占用槽位，终态后释放。
+
 ## 配置漂移检测 (F10)
 
 检测和管理配置漂移，定期巡检目标机配置一致性：
