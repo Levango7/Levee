@@ -54,8 +54,10 @@ proto 描述符生成，计数不再手工回填。）
 该比例由实测生成，与 README 同源：
 <!-- BEGIN GENERATED: code-scale -->
 <!-- 本块由 internal/docgen 实测 internal/ 下的 Go 源码生成，请勿手工编辑。 -->
-与编排直接相关的包（batch / cluster / dispatch / dsl / engine / executor / plan / wiring）共 **23263** 行非测试代码，
-`internal/` 非测试代码合计 **129034** 行 —— 编排占 **18.0%**。
+<!-- 口径：internal/ 下全部 .go 文件（含子包），排除 _test.go，物理行含空行。 -->
+<!-- 刷新：go run ./internal/docgen -->
+与编排直接相关的包（batch / cluster / dispatch / dsl / engine / executor / plan / wiring）共 **23364** 行非测试代码，
+`internal/` 非测试代码合计 **130163** 行 —— 编排占 **17.9%**。
 <!-- END GENERATED: code-scale -->
 
 ## 4. 角色与核心场景

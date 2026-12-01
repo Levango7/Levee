@@ -11,7 +11,8 @@
 - **README 当前版本修正为 v1.26.1**（原先写 v1.25.0，而已发布的最新 tag 是 v1.26.1）。
 - **新增版本门禁规则 5**：`scripts/check_release_versions.py` 现在校验 README 的"当前版本"行必须等于**远端最新已发布 tag**，版本漂移即 CI 红。原先 README 的版本号是全仓唯一无人校验的版本声称——它漂移了两次都没人发现。
 - **仓库元信息同步当前定位**：GitHub 仓库描述由 2026-08 的旧口径"服务器自动运维工作流"改为高危变更治理定位（并保留"对外首面是数据库变更发布与治理核"）；补 12 个 topics（`change-management` / `sql-review` / `database` / `mysql` / `postgresql` / `sre` / `devops` / `audit` / `rollback` / `approval` / `compliance` / `infrastructure`），此前 topics 为空、描述与 README 首屏的定位不一致。
-- **配套改动**：`internal/docgen` 的块渲染器改为接收仓库根（新增的 code-scale 块需要读盘统计），既有渲染器签名同步调整；新增 `internal/docgen/codescale_test.go`（6 个用例：普查非空、统计子包、只算物理行、提交块与渲染器一致、渲染内容含占比与两个来源数）。
+- **配套改动**：`internal/docgen` 的块渲染器改为接收仓库根（新增的 code-scale 块需要读盘统计），既有渲染器签名同步调整；新增 `internal/docgen/codescale_test.go`。
+- **守卫的性质**：code-scale 块**不断言「提交态 == 当前树」**。它测量的是 `internal/` 的规模，因此任何触及 `internal/` 的 PR 都会让它与当前树不一致；若按此断言，master 一旦并入他人提交，PR 就会红，而作者无法预知 merge commit 的树内容——这是一个作者修不了的假警报（本次实测踩到：master 并入 4 个提交后该断言转红）。守卫改为断言真正要保证的两件事：**两份文档携带的 code-scale 文本完全相同**（同一渲染器，同源，不可能矛盾）与**块内容自洽**（占比由两个来源数算出、编排包名单在正文里）。数字本身是测量快照：CI 的 docs-regenerate 作业每次运行都会重写它，块内也写明了刷新命令。
 
 ### 修复（旧库升级：2026-08-25 前的部署升不到 schema v6）
 
