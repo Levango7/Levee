@@ -390,8 +390,14 @@ type OpsMeshClient struct {
     httpClient *http.Client
 }
 
-// ReportResult 回传修复结果给 OpsMesh
+// ReportResult 旧客户端兼容入口；只产生不可学习的降级回执
 func (c *OpsMeshClient) ReportResult(ctx context.Context, alertID string, result *FixResult) error
+
+// ReportResolution 发送经 schema、语义与 JCS 摘要校验的 ai-change/v1 结果
+func (c *OpsMeshClient) ReportResolution(ctx context.Context, alertID string, resolution *aichange.ChangeResolution) error
+
+// ReportResolutionReceipt 额外返回 accepted/stale/duplicate 与当前最高 sequence
+func (c *OpsMeshClient) ReportResolutionReceipt(ctx context.Context, alertID string, resolution *aichange.ChangeResolution) (*ResolutionReportResponse, error)
 
 // GetTopology 从 OpsMesh 获取服务拓扑
 func (c *OpsMeshClient) GetTopology(ctx context.Context, service string) (*Topology, error)
@@ -560,20 +566,20 @@ Authorization: Bearer <token>
 
 ### 6.2 LEVEE → OpsMesh（结果回传）
 
-```http
-POST /opsmesh/api/v1/alerts/{alert_id}/resolution
-Content-Type: application/json
-Authorization: Bearer <token>
+当前实现以 [`contracts/ai-change/v1`](../contracts/ai-change/v1/README.md) 为唯一 v1 正本：
 
-{
-  "status": "resolved",
-  "resolution": "auto-fixed",
-  "workflow_id": "run-abc123",
-  "summary": "重启 Java 服务，CPU 降至 23%",
-  "audit_report_url": "https://levee/audit/run-abc123",
-  "duration_seconds": 92
-}
+```http
+POST /api/v1/alerts/{alert_id}/resolution
+Content-Type: application/json
+Authorization: Bearer <service-token>
+X-Tenant-ID: <与 service token 和 payload 一致的 tenant>
 ```
+
+请求体为完整 `ChangeResolution`，官方可执行样例见 `contracts/ai-change/v1/examples/change-resolution.json`。LEVEE 在发送前校验封闭 schema、执行/验证/回滚/学习不变量和 RFC 8785 `content_digest`；OpsMesh 独立重算，不信任发送方自报。
+
+`ChangeService` 只对带真实 `proposal_id` 的 Run 生成 v1。执行完成不等于业务验证通过：没有独立验证结论时使用 `verification=unknown`、`alert_resolution=unknown` 和 `learning_eligible=false`。证据引用只覆盖稳定 Run/Step 标识、状态、计划摘要与耗时，不携带 Params、stdout、stderr 或凭据。`audit.verified` 只有真实审计链验证成功才为 true。
+
+无 `proposal_id` 的旧 Run 继续使用 `ReportResult` 兼容入口，OpsMesh 将其映射为不可学习的降级回执。v1 客户端保留任意 2xx 兼容；204 无回执体与 200 JSON 回执分别处理，200 回执中的 `resolution_id` 与摘要必须与发送内容一致。投递失败只记录告警，不改写 LEVEE 已落定的 Run 或审计结论。
 
 ### 6.3 LEVEE → OpsMesh（拓扑查询）
 

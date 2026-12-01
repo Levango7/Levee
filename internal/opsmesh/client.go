@@ -23,6 +23,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	aichange "github.com/nexus/levee/contracts/ai-change/v1"
 )
 
 // --- Sentinel errors --------------------------------------------------------
@@ -168,6 +170,77 @@ func (c *OpsMeshClient) ReportResult(ctx context.Context, alertID string, result
 	return nil
 }
 
+// ResolutionReportResponse is OpsMesh's stable receipt for a v1 report.
+// Current may be newer than Resolution when a stale result is received.
+type ResolutionReportResponse struct {
+	Resolution    *aichange.ChangeResolution `json:"resolution"`
+	Current       *aichange.ChangeResolution `json:"current,omitempty"`
+	Accepted      bool                       `json:"accepted"`
+	Stale         bool                       `json:"stale"`
+	Duplicate     bool                       `json:"duplicate"`
+	Compatibility string                     `json:"compatibility,omitempty"`
+	bodyPresent   bool
+}
+
+func (*ResolutionReportResponse) emptyJSONResponseOK() {}
+
+func (r *ResolutionReportResponse) UnmarshalJSON(data []byte) error {
+	type plain ResolutionReportResponse
+	var decoded plain
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*r = ResolutionReportResponse(decoded)
+	r.bodyPresent = true
+	return nil
+}
+
+// ReportResolution preserves the original error-only client API.
+func (c *OpsMeshClient) ReportResolution(ctx context.Context, alertID string, resolution *aichange.ChangeResolution) error {
+	_, err := c.ReportResolutionReceipt(ctx, alertID, resolution)
+	return err
+}
+
+// ReportResolutionReceipt posts ai-change/v1 and, when OpsMesh returns a body,
+// verifies that the acknowledged resolution is the one just sent. A 204 remains
+// a valid success with a nil receipt. A v1 404 is not misclassified as a missing
+// endpoint because it can also mean that the alert does not exist.
+func (c *OpsMeshClient) ReportResolutionReceipt(ctx context.Context, alertID string, resolution *aichange.ChangeResolution) (*ResolutionReportResponse, error) {
+	if alertID == "" {
+		return nil, fmt.Errorf("opsmesh: report resolution: %w", ErrEmptyAlertID)
+	}
+	if resolution == nil {
+		return nil, fmt.Errorf("opsmesh: report resolution: %w", ErrNilResult)
+	}
+	if resolution.AlertID != alertID {
+		return nil, fmt.Errorf("opsmesh: report resolution: alert_id does not match path")
+	}
+	if err := resolution.Validate(); err != nil {
+		return nil, fmt.Errorf("opsmesh: report resolution: %w", err)
+	}
+	path := fmt.Sprintf("%s/alerts/%s/resolution", apiPrefix, url.PathEscape(alertID))
+	var receipt ResolutionReportResponse
+	if err := c.doPostDecodingTenant(ctx, path, resolution, &receipt, resolution.TenantID); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if !receipt.bodyPresent {
+		return nil, nil
+	}
+	if receipt.Resolution == nil {
+		return nil, fmt.Errorf("opsmesh: report resolution: empty receipt")
+	}
+	if err := receipt.Resolution.Validate(); err != nil {
+		return nil, fmt.Errorf("opsmesh: report resolution: invalid receipt: %w", err)
+	}
+	if receipt.Resolution.ResolutionID != resolution.ResolutionID || receipt.Resolution.ContentDigest != resolution.ContentDigest {
+		return nil, fmt.Errorf("opsmesh: report resolution: receipt identity or digest mismatch")
+	}
+	return &receipt, nil
+}
+
 // GetTopology fetches the platform's asset/service catalog graph for a
 // tenant: GET /api/v1/catalog/topology?tenantID={tenantID} (the platform's
 // real endpoint — the `service`-keyed sketch in the integration design was
@@ -288,6 +361,10 @@ func (c *OpsMeshClient) doGet(ctx context.Context, path string, out any) error {
 // body (the Prometheus proxy). It marshals body, performs the request and
 // decodes the response into out on a 2xx.
 func (c *OpsMeshClient) doPostDecoding(ctx context.Context, path string, body any, out any) error {
+	return c.doPostDecodingTenant(ctx, path, body, out, "")
+}
+
+func (c *OpsMeshClient) doPostDecodingTenant(ctx context.Context, path string, body any, out any, tenantID string) error {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("opsmesh: marshal: %w", err)
@@ -295,6 +372,9 @@ func (c *OpsMeshClient) doPostDecoding(ctx context.Context, path string, body an
 	req, err := c.newRequest(ctx, http.MethodPost, path, bytes.NewReader(payload))
 	if err != nil {
 		return err
+	}
+	if tenantID != "" {
+		req.Header.Set("X-Tenant-ID", tenantID)
 	}
 	return c.send(req, path, out)
 }
@@ -353,8 +433,15 @@ func (c *OpsMeshClient) send(req *http.Request, path string, out ...any) error {
 		return &statusError{method: method, path: path, code: resp.StatusCode, body: strings.TrimSpace(string(raw))}
 	}
 
-	// Only decode when a target was supplied.
+	// Only decode when a target was supplied. Response types that explicitly
+	// allow an empty 2xx body (for example 204 resolution receipts) opt in;
+	// every other endpoint keeps its existing malformed-empty-response error.
 	if len(out) > 0 && out[0] != nil {
+		if len(bytes.TrimSpace(raw)) == 0 {
+			if _, ok := out[0].(interface{ emptyJSONResponseOK() }); ok {
+				return nil
+			}
+		}
 		if err := json.Unmarshal(raw, out[0]); err != nil {
 			return fmt.Errorf("opsmesh: %s %s: unmarshal: %w", method, path, err)
 		}
