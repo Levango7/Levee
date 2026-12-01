@@ -379,12 +379,6 @@ func fail(format string, args ...any) {
 	os.Exit(1)
 }
 
-// replaceBlock swaps the body of one managed block using the markdown marker
-// style. Kept as the narrow entry point the marker tests speak to.
-func replaceBlock(doc string, b block, root string) (string, error) {
-	return replaceBlockMarked(doc, b, beginFmt, endFmt, root)
-}
-
 // replaceBlockMarked swaps the body of one managed block, leaving everything
 // else byte-identical, for a target that declares its own marker syntax.
 //
