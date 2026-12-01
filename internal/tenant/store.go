@@ -968,15 +968,22 @@ func (s *TenantStore) UpdateCredential(ctx context.Context, c *state.Credential)
 	return s.base.UpdateCredential(ctx, c)
 }
 
-// ListCredentials filters in memory. The base method takes no filter struct,
-// so there is nowhere to put a SQL predicate without changing the Store
-// interface and every implementation and caller of it. The rows are AES-GCM
-// ciphertext, so nothing sensitive leaves the process during the scan; the
-// filter is applied before any caller sees a pointer.
+// ListCredentials scopes the read to the calling tenant. The base
+// method takes no filter struct, so a SQL predicate has no home there;
+// when the underlying store volunteers the TenantScopedListStore
+// capability (SQLite and PostgreSQL do) the list is pushed down into
+// SQL and another tenant's rows never leave the database. When it does
+// not, the read-everything-then-filter-in-memory fallback below keeps
+// the old behaviour. The rows are AES-GCM ciphertext either way, so
+// nothing sensitive leaves the process during the scan; the filter is
+// applied before any caller sees a pointer.
 func (s *TenantStore) ListCredentials(ctx context.Context) ([]*state.Credential, error) {
 	_, tid, err := s.scope(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if scoped, ok := state.Underlying(s.base).(state.TenantScopedListStore); ok {
+		return scoped.ListCredentialsForTenant(ctx, tid)
 	}
 	all, err := s.base.ListCredentials(ctx)
 	if err != nil {
@@ -1304,12 +1311,18 @@ func (s *TenantStore) GetInventoryGroupByName(ctx context.Context, name string) 
 	return g, nil
 }
 
-// ListInventoryGroups filters in memory for the same reason as
-// ListCredentials: the base method takes no filter struct.
+// ListInventoryGroups scopes the read to the calling tenant. Like
+// ListCredentials, the base method takes no filter struct, so the
+// predicate is pushed into SQL via the TenantScopedListStore
+// capability when the underlying store supports it and otherwise
+// falls back to the previous in-memory filter.
 func (s *TenantStore) ListInventoryGroups(ctx context.Context) ([]*state.InventoryGroup, error) {
 	_, tid, err := s.scope(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if scoped, ok := state.Underlying(s.base).(state.TenantScopedListStore); ok {
+		return scoped.ListInventoryGroupsForTenant(ctx, tid)
 	}
 	all, err := s.base.ListInventoryGroups(ctx)
 	if err != nil {

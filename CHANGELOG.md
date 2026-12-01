@@ -111,6 +111,12 @@
 - SSH `key_path` 与 `pool_size` 已接入生产配置桥接：显式凭据密钥优先，全局密钥仅在凭据无密钥且认证方式允许时回退；显式池上限优先，未设置时读取全局值，全局 `0` 保留池历史默认 `5`。配置接线守卫从 13 个字段全部核对，不再有过期豁免。
 - 审计脱敏从字段名扩展到字符串值中的赋值，覆盖 `password=...`、JSON 片段、query string 与自定义敏感字段，保留 JSON/字符串引号并避免把 `passwordless`、`sort_key`、`monkey` 等普通词误删；`TraceRecord.Error` 在写入哈希链前也经过同一脱敏，真实持久化回归覆盖赋值、转义引号与 query string。
 - `GetAuditLog`、`ListAuditTraces`、`VerifyHashChain`、`GetRunReport` 的 change/run ID 统一校验可移植 ID 信封；畸形输入在 gRPC 返回 `InvalidArgument`、REST 返回 400，格式合法但不存在的 ID 仍按各端点既有语义处理（列表为空，单 run 报告为 `NotFound`）。
+### 新增（租户列表 SQL 下推）
+
+- `internal/state` 新增可选 capability `TenantScopedListStore`（`ListCredentialsForTenant` / `ListInventoryGroupsForTenant`），SQLite 与 PG 后端以 `WHERE tenant_id = ?/$1 ORDER BY name` 实现；`Store` 基础接口签名不变。
+- `internal/tenant.TenantStore` 经 `state.Underlying(s.base)` 识别 capability：支持时 SQL 下推，另一租户的行不再被读入进程；不支持时保留既有内存过滤回退，旧 store 与测试双不受影响。
+- 测试：`internal/state` 新增 SQLite 与 PG 双后端等价/隔离/顺序回归（PG 腿沿用 `LEVEE_PG_TEST_DSN` 跳过模式，本机未设 DSN 时跳过）；`internal/tenant` 新增真实 SQLite 下推路径与不实现 capability 的 opaque store 回退路径红绿覆盖。
+- 同步 `docs/security-audit.md` 与 `CHANGELOG`：移除「基础方法签名不带 filter、内存过滤」的旧口径，改述为 capability 下推 + 回退。
 
 ### 新增（Web 详情页 StartChange 与断线同键重试）
 
