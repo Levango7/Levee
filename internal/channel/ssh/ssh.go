@@ -84,6 +84,12 @@ type Config struct {
 	// CredentialRef fields (key when KeyPath is set, password otherwise).
 	AuthMethod string
 
+	// KeyPath is the fallback private-key path used only when the resolved
+	// credential has no key and either key auth is explicitly requested or
+	// the credential carries no other authentication material. An explicit
+	// CredentialRef.KeyPath always wins.
+	KeyPath string
+
 	// BecomeMethod selects privilege escalation for Exec. The empty string
 	// (the default) disables escalation: commands run as the connecting user.
 	// Only BecomeMethodSudo ("sudo") is supported today; any other non-empty
@@ -148,6 +154,14 @@ var (
 	// defaultConnectTimeout mirrors channel.ssh.connect_timeout. Zero means
 	// "unset": NewConfig falls back to DefaultConnectTimeout.
 	defaultConnectTimeout time.Duration
+
+	// defaultKeyPath mirrors channel.ssh.key_path. It is a fallback, never an
+	// override for a key carried by the resolved target credential.
+	defaultKeyPath string
+
+	// defaultPoolSize mirrors channel.ssh.pool_size. Zero leaves the pool's
+	// historical DefaultMaxPerTarget in force.
+	defaultPoolSize int
 )
 
 // SetDefaultConfig overrides the process-wide SSH defaults used by NewConfig
@@ -188,6 +202,32 @@ func SetDefaultConfig(strictHostCheck bool, knownHostsPath, becomeMethod, become
 	defaultConnectTimeout = connectTimeout
 }
 
+// SetDefaultKeyPath installs the fallback private-key path from
+// channel.ssh.key_path. A key explicitly carried by a target credential takes
+// precedence. It must be called before any channel is created.
+func SetDefaultKeyPath(keyPath string) {
+	defaultsMu.Lock()
+	defer defaultsMu.Unlock()
+	defaultKeyPath = keyPath
+}
+
+// SetDefaultPoolSize installs the fallback per-target SSH pool concurrency
+// from channel.ssh.pool_size. Zero keeps DefaultMaxPerTarget; an explicit
+// PoolConfig.MaxPerTarget takes precedence.
+func SetDefaultPoolSize(poolSize int) {
+	defaultsMu.Lock()
+	defer defaultsMu.Unlock()
+	defaultPoolSize = poolSize
+}
+
+// DefaultPoolSize returns the configured fallback pool size, or zero when
+// channel.ssh.pool_size is unset.
+func DefaultPoolSize() int {
+	defaultsMu.RLock()
+	defer defaultsMu.RUnlock()
+	return defaultPoolSize
+}
+
 // sshDefaults snapshots the process-wide SSH defaults.
 type sshDefaults struct {
 	strict         bool
@@ -197,6 +237,8 @@ type sshDefaults struct {
 	authMethod     string
 	port           int
 	connectTimeout time.Duration
+	keyPath        string
+	poolSize       int
 }
 
 // currentDefaults returns the current process-wide defaults. Used by NewConfig
@@ -212,6 +254,8 @@ func currentDefaults() sshDefaults {
 		authMethod:     defaultAuthMethod,
 		port:           defaultPort,
 		connectTimeout: defaultConnectTimeout,
+		keyPath:        defaultKeyPath,
+		poolSize:       defaultPoolSize,
 	}
 }
 
@@ -255,6 +299,7 @@ func NewConfig() *Config {
 		BecomeMethod:    d.becomeMethod,
 		BecomeUser:      d.becomeUser,
 		AuthMethod:      d.authMethod,
+		KeyPath:         d.keyPath,
 		Port:            d.port,
 	}
 }
@@ -493,8 +538,12 @@ func buildExecCommand(raw string, cfg *Config) (string, error) {
 // according to Config.AuthMethod (with sensible inference when empty).
 func (c *SSHChannel) buildAuthMethods(cred channel.CredentialRef) ([]ssh.AuthMethod, error) {
 	method := c.cfg.AuthMethod
+	keyPath := cred.KeyPath
+	if keyPath == "" {
+		keyPath = c.cfg.KeyPath
+	}
 	if method == "" {
-		if cred.KeyPath != "" {
+		if cred.KeyPath != "" || (cred.Password == "" && keyPath != "") {
 			method = "key"
 		} else {
 			method = "password"
@@ -509,6 +558,10 @@ func (c *SSHChannel) buildAuthMethods(cred channel.CredentialRef) ([]ssh.AuthMet
 		}
 		methods = append(methods, ssh.Password(cred.Password))
 	case "key", "publickey":
+		if keyPath == "" {
+			return nil, fmt.Errorf("ssh: key auth requested but no key path provided")
+		}
+		cred.KeyPath = keyPath
 		am, err := loadKeyAuthMethod(cred)
 		if err != nil {
 			return nil, err
@@ -517,7 +570,8 @@ func (c *SSHChannel) buildAuthMethods(cred channel.CredentialRef) ([]ssh.AuthMet
 	case "key+password", "password+key":
 		// Try key first, fall back to password. Useful when a host accepts
 		// either but the operator wants both attempted.
-		if cred.KeyPath != "" {
+		if keyPath != "" {
+			cred.KeyPath = keyPath
 			if am, err := loadKeyAuthMethod(cred); err == nil {
 				methods = append(methods, am)
 			}

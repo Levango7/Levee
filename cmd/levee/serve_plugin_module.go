@@ -12,7 +12,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
 
 	"github.com/nexus/levee/internal/config"
 	"github.com/nexus/levee/internal/executor"
@@ -31,12 +30,15 @@ import (
 // named and the escape hatch printed — an operator-enabled capability must
 // not silently stop existing.
 func installPluginModules(ctx context.Context, cfg *config.Config) error {
-	regPath := pluginRegistryPath(cfg)
-	if _, err := os.Stat(regPath); err != nil {
+	exists, err := pluginRegistryExists(cfg)
+	if err != nil {
+		return fmt.Errorf("serve: module plugin registry: %w", err)
+	}
+	if !exists {
 		return nil
 	}
 
-	registry, err := plugin.NewRegistry(ctx, regPath)
+	registry, err := plugin.NewRegistry(ctx, pluginRegistryPath(cfg))
 	if err != nil {
 		return fmt.Errorf("serve: open plugin registry: %w", err)
 	}

@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -16,6 +17,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/nexus/levee/internal/log"
 )
 
 // newTestWebhook builds a WebhookNotifier pointing at srv.URL with fast retry
@@ -310,6 +313,29 @@ func TestWebhookSend_Timeout(t *testing.T) {
 	require.Error(t, err)
 	// http.Client.Timeout surfaces as context.DeadlineExceeded.
 	assert.True(t, errors.Is(err, context.DeadlineExceeded), "want DeadlineExceeded, got %v", err)
+}
+
+func TestWebhookSend_TimeoutDoesNotExposeWebhookURL(t *testing.T) {
+	const token = "whsec-REDACTED-FAKE-CREDENTIAL"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		drainBody(r)
+		time.Sleep(100 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	var logs bytes.Buffer
+	log.InitLoggerWithWriter("warn", "text", &logs)
+	t.Cleanup(func() { log.InitLoggerWithWriter("info", "text", io.Discard) })
+
+	wh := newTestWebhook(t, "timeout", srv.URL+"/hook/"+token+"?credential="+token, "", -1, 0, 20*time.Millisecond)
+	err := wh.Send(context.Background(), validMessage())
+	require.Error(t, err)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.NotContains(t, err.Error(), token)
+	assert.NotContains(t, err.Error(), wh.url)
+	assert.NotContains(t, logs.String(), token)
+	assert.NotContains(t, logs.String(), wh.url)
 }
 
 // --- Integration with NotificationManager -----------------------------------

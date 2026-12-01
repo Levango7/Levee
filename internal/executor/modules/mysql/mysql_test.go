@@ -124,6 +124,47 @@ func TestModuleNotIdempotent(t *testing.T) {
 	assert.False(t, New().Idempotent())
 }
 
+func TestExecuteRejectsUnsafePortBeforeChannel(t *testing.T) {
+	actions := map[string]map[string]any{
+		"query":           {"sql": "SELECT 1"},
+		"pt_osc":          {"database": "orders", "table": "t", "alter": "ADD COLUMN c INT"},
+		"replica_switch":  {"new_primary": "db02.prod", "confirm": "yes"},
+		"schema_snapshot": {"tables": []any{"t"}},
+		"schema_restore":  {"table": "t", "snapshot": "CREATE TABLE t (id INT)"},
+		"preflight":       {"tables": []any{"t"}},
+	}
+	for action, args := range actions {
+		for _, port := range []string{"3306; touch /tmp/pwned #", "0", "65536", "-1", "3306x", " 3306"} {
+			t.Run(action+"/"+port, func(t *testing.T) {
+				ch := &mockChannel{execResult: okResult("0")}
+				input := newInput(ch, args)
+				input.Args["port"] = port
+				_, err := New().Execute(context.Background(), action, input)
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "invalid port")
+				assert.Equal(t, 0, ch.execCount(), "an invalid port must not reach the remote shell")
+			})
+		}
+	}
+}
+
+func TestExecuteAcceptsValidPortRange(t *testing.T) {
+	for _, port := range []string{"", "1", "3306", "65535"} {
+		t.Run(port, func(t *testing.T) {
+			ch := &mockChannel{execResult: okResult("")}
+			_, err := New().Execute(context.Background(), "query", newInput(ch, map[string]any{
+				"sql": "SELECT 1", "port": port,
+			}))
+			require.NoError(t, err)
+			want := port
+			if want == "" {
+				want = "3306"
+			}
+			assert.Contains(t, ch.execAt(0), "-P "+want+" ")
+		})
+	}
+}
+
 // --- query -------------------------------------------------------------------
 
 func TestQueryRunsBase64Pipe(t *testing.T) {

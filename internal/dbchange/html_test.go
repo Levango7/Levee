@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"golang.org/x/net/html"
 
 	"github.com/nexus/levee/internal/plan"
 )
@@ -89,6 +91,55 @@ func TestHTMLEscapesOperatorControlledText(t *testing.T) {
 	// And the text is still readable (escaped, not dropped).
 	assert.Contains(t, doc, "&lt;script&gt;")
 	assert.Contains(t, doc, "&lt;b&gt;bold&lt;/b&gt;")
+}
+
+func TestHTMLKeepsSQLMarkupInsideCodeAsText(t *testing.T) {
+	for _, payload := range []string{
+		`SELECT '</code><script id="dbchange-xss">alert(1)</script><code>'`,
+		"SELECT `</code><script id=\"dbchange-xss\">alert(1)</script>`",
+	} {
+		t.Run(payload, func(t *testing.T) {
+			tk := htmlTicket()
+			tk.SQL.Steps = []SQLStep{{Step: "migrate", SQL: payload}}
+
+			text, scripts := parsePrintableHTML(t, HTML(tk, HTMLOptions{}))
+			assert.Zero(t, scripts, "SQL must remain text inside its code element")
+			assert.Contains(t, text, payload, "escaping must preserve the SQL shown to the reader")
+		})
+	}
+}
+
+func parsePrintableHTML(t *testing.T, document string) (string, int) {
+	t.Helper()
+	doc, err := html.Parse(strings.NewReader(document))
+	require.NoError(t, err)
+	var scripts int
+	var text strings.Builder
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode && n.Data == "script" {
+			scripts++
+		}
+		if n.Type == html.TextNode {
+			text.WriteString(n.Data)
+		}
+		for child := n.FirstChild; child != nil; child = child.NextSibling {
+			walk(child)
+		}
+	}
+	walk(doc)
+	return text.String(), scripts
+}
+
+func TestHTMLEscapesStepAndAuditText(t *testing.T) {
+	tk := htmlTicket()
+	payload := "</td><script id=dbchange-xss>alert(1)</script><td>"
+	tk.SQL.Steps[0].Step = payload
+	tk.Audit.VerifyError = payload
+
+	text, scripts := parsePrintableHTML(t, HTML(tk, HTMLOptions{}))
+	assert.Zero(t, scripts, "step names and audit errors must remain text")
+	assert.Contains(t, text, payload)
 }
 
 func TestHTMLOnlyOwnsItsOwnScript(t *testing.T) {

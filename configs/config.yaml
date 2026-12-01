@@ -38,7 +38,7 @@ channel:
     port: 0
     # 认证方式: key | password | key+password | password+key。空 = 按凭据推断。 默认: ""（推断）
     auth_method: ""
-    # 私钥路径（当前仅由配置面校验；SSH 认证实际使用解析后凭据的 KeyPath）。默认: ~/.ssh/id_rsa
+    # 私钥回退路径。目标凭据自带 KeyPath 时优先使用凭据；仅在凭据无密钥且请求/推断为 key 认证时使用。默认: ~/.ssh/id_rsa
     key_path: ~/.ssh/id_rsa
     # known_hosts 文件路径（支持 ~）。 默认: ~/.ssh/known_hosts
     known_hosts: ~/.ssh/known_hosts
@@ -46,8 +46,9 @@ channel:
     strict_host_check: true
     # SSH 连接超时（覆盖 TCP 拨号 + SSH 握手，Go duration）。0 = 通道默认 30s；负数 = 不设超时。 默认: 0（30s）
     connect_timeout: 0s
-    # 单目标机 SSH 连接池大小（当前仅校验，通道池仍用自己的默认值）。默认: 10
-    pool_size: 10
+    # 单目标机 SSH 连接池回退上限：0=未设置（池历史默认 5），或 > 0；显式 PoolConfig.MaxPerTarget 优先。
+    # 当前 serve 不创建 SSH 池，此值仅影响直接 ssh.NewPool 调用方。默认: 0
+    pool_size: 0
 
   # WinRM 通道（D-9：已接进传输层；0/空=未设置，保持通道历史默认）
   winrm:

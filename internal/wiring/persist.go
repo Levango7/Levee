@@ -405,10 +405,9 @@ func batchNoForID(noToID map[int]string, id string) int {
 
 // buildResumePlan returns a plan identical to p but with every batch whose
 // number is in skip removed, plus the list of skipped (batch, step, host)
-// evidence triples that callers must persist for audit completeness. Batches
-// are renumbered so their Index values remain contiguous (the plan is a fresh
-// copy; the input is not mutated). BatchNo in the evidence uses the ORIGINAL
-// 1-based numbering so it stays aligned with already-persisted rows.
+// evidence triples that callers must persist for audit completeness. Remaining
+// batches retain their original Index because execution evidence and persisted
+// batch rows are keyed by that number. The input plan is not mutated.
 func buildResumePlan(p *plan.Plan, skip map[int]bool) (*plan.Plan, []resumeEvidence) {
 	resume := &plan.Plan{
 		ID:            p.ID,
@@ -423,7 +422,6 @@ func buildResumePlan(p *plan.Plan, skip map[int]bool) (*plan.Plan, []resumeEvide
 		Gate:          p.Gate,
 	}
 	var skipped []resumeEvidence
-	newIndex := 0
 	for _, b := range p.Batches {
 		originalBatchNo := b.Index + 1
 		// A batch is skippable only when the caller flagged it AND it
@@ -443,8 +441,6 @@ func buildResumePlan(p *plan.Plan, skip map[int]bool) (*plan.Plan, []resumeEvide
 			}
 			continue
 		}
-		b.Index = newIndex
-		newIndex++
 		resume.TotalTargets += len(b.Targets)
 		resume.Batches = append(resume.Batches, b)
 	}

@@ -352,6 +352,77 @@ type cyclicNode struct {
 	Token string      `json:"token"`
 }
 
+func TestRedact_EmbeddedSecretsInStrings(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "equals", in: "auth failed for secret=hunter2", want: "auth failed for secret=[REDACTED]"},
+		{name: "colon", in: "login password: hunter2 denied", want: "login password: [REDACTED] denied"},
+		{name: "double quoted", in: `config={"db_password":"hunter2","host":"db"}`, want: `config={"db_password":"[REDACTED]","host":"db"}`},
+		{name: "single quoted", in: "token = 'abc.def.ghi' expired", want: "token = '[REDACTED]' expired"},
+		{name: "escaped double quote", in: `password="hun\"ter2" denied`, want: `password="[REDACTED]" denied`},
+		{name: "escaped single quote", in: `token='it\'s-secret' expired`, want: `token='[REDACTED]' expired`},
+		{name: "doubled single quote", in: `token='it''s-secret' expired`, want: `token='[REDACTED]' expired`},
+		{name: "doubled double quote", in: `password="hun""ter2" denied`, want: `password="[REDACTED]" denied`},
+		{name: "unterminated quote", in: `password="hunter2`, want: `password="[REDACTED]`},
+		{name: "nested colon", in: "config:password=hunter2", want: "config:password=[REDACTED]"},
+		{name: "SQL assignment", in: "password := 'hunter2'", want: "password := '[REDACTED]'"},
+		{name: "comparison", in: "password == hunter2", want: "password == [REDACTED]"},
+		{name: "query", in: "https://db/?password=hunter2&token=abc", want: "https://db/?password=[REDACTED]&token=[REDACTED]"},
+		{name: "multiple", in: "secret=one; API_KEY: two", want: "secret=[REDACTED]; API_KEY: [REDACTED]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := Redact(map[string]any{"detail": tc.in})
+			assert.Equal(t, tc.want, out["detail"])
+		})
+	}
+
+	defer SetSensitiveFields(nil)
+	SetSensitiveFields([]string{"license_plate"})
+	out := Redact(map[string]any{"detail": "vehicle license_plate=ABC-123"})
+	assert.Equal(t, "vehicle license_plate=[REDACTED]", out["detail"])
+}
+
+func TestRedact_EmbeddedSecretsAvoidOverRedaction(t *testing.T) {
+	for _, value := range []string{
+		"token count=3",
+		"passwordless=true",
+		"sort_key=name",
+		"monkey=banana",
+		"passwordstore=open",
+		"secret sauce: mild",
+		"auth failed for secret=",
+	} {
+		t.Run(value, func(t *testing.T) {
+			out := Redact(map[string]any{"detail": value})
+			assert.Equal(t, value, out["detail"])
+		})
+	}
+}
+
+func TestRedactStringMap_EmbeddedSecretsInValues(t *testing.T) {
+	out := RedactStringMap(map[string]string{
+		"detail": "password=hunter2",
+		"token":  "field-level-secret",
+	})
+	assert.Equal(t, "password=[REDACTED]", out["detail"])
+	assert.Equal(t, redactedValue, out["token"])
+}
+
+func TestRedact_EmbeddedSecretsInStructFieldsAndSlices(t *testing.T) {
+	type event struct {
+		Detail string `json:"detail"`
+	}
+	out := Redact(map[string]any{"events": []event{{Detail: "secret=hunter2"}}})
+	events, ok := out["events"].([]any)
+	require.True(t, ok)
+	first, ok := events[0].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "secret=[REDACTED]", first["detail"])
+}
+
 func TestRedact_CycleGuard(t *testing.T) {
 	a := &cyclicNode{Name: "a", Token: "t"}
 	a.Next = a // direct cycle through a pointer field

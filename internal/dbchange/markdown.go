@@ -71,11 +71,11 @@ func Markdown(tk *Ticket, opts MarkdownOptions) string {
 func markdownHeader(b *strings.Builder, tk *Ticket, generated time.Time) {
 	c := tk.Change
 	fmt.Fprintf(b, "# 数据库变更发布单\n\n")
-	fmt.Fprintf(b, "- 变更 ID: `%s`\n", c.ID)
+	fmt.Fprintf(b, "- 变更 ID: %s\n", markdownCode(c.ID))
 	if c.Label != "" {
 		fmt.Fprintf(b, "- 名称: %s\n", escapeHTML(c.Label))
 	}
-	fmt.Fprintf(b, "- 状态: `%s`\n", c.Status)
+	fmt.Fprintf(b, "- 状态: %s\n", markdownCode(c.Status))
 	if c.Priority != "" {
 		fmt.Fprintf(b, "- 优先级: %s\n", escapeHTML(c.Priority))
 	}
@@ -91,7 +91,7 @@ func markdownHeader(b *strings.Builder, tk *Ticket, generated time.Time) {
 	if c.Template != "" {
 		fmt.Fprintf(b, "- 模板: %s\n", escapeHTML(c.Template))
 	}
-	fmt.Fprintf(b, "- 计划哈希: `%s`\n", orBlank(c.PlanHash))
+	fmt.Fprintf(b, "- 计划哈希: %s\n", markdownCode(orBlank(c.PlanHash)))
 	fmt.Fprintf(b, "- 计划状态: %s\n", planStateLabel(c.PlanState))
 	fmt.Fprintf(b, "- 生成时间: %s\n\n", generated.UTC().Format(time.RFC3339))
 }
@@ -109,7 +109,7 @@ func markdownSQL(b *strings.Builder, tk *Ticket) {
 	default:
 		b.WriteString("| 步骤 | SQL |\n| --- | --- |\n")
 		for _, s := range tk.SQL.Steps {
-			fmt.Fprintf(b, "| %s | `%s` |\n", s.Step, oneLine(s.SQL))
+			fmt.Fprintf(b, "| %s | %s |\n", escapeHTML(s.Step), markdownCode(oneLine(s.SQL)))
 		}
 		b.WriteString("\n")
 	}
@@ -117,8 +117,8 @@ func markdownSQL(b *strings.Builder, tk *Ticket) {
 	r := tk.SQL.Review
 	switch {
 	case r != nil:
-		fmt.Fprintf(b, "**审核结论（计划时固化，绑定 plan_hash）**: `%s`（fail %d / warn %d）\n\n",
-			r.Verdict, r.FailCount, r.WarnCount)
+		fmt.Fprintf(b, "**审核结论（计划时固化，绑定 plan_hash）**: %s（fail %d / warn %d）\n\n",
+			markdownCode(r.Verdict), r.FailCount, r.WarnCount)
 		markdownTableImpact(b, r)
 		if len(r.Findings) > 0 {
 			b.WriteString("| 规则 | 级别 | 步骤 | 语句 | 说明 |\n| --- | --- | --- | --- | --- |\n")
@@ -185,7 +185,7 @@ func markdownRollback(b *strings.Builder, tk *Ticket) {
 		if len(tk.Rollback.SnapshotPaths) > 0 {
 			b.WriteString("- 快照路径:\n")
 			for _, p := range tk.Rollback.SnapshotPaths {
-				fmt.Fprintf(b, "  - `%s`\n", oneLine(p))
+				fmt.Fprintf(b, "  - %s\n", markdownCode(oneLine(p)))
 			}
 		}
 		b.WriteString("\n")
@@ -244,7 +244,7 @@ func markdownApproval(b *strings.Builder, tk *Ticket) {
 // markdownExecution writes the execution evidence section.
 func markdownExecution(b *strings.Builder, tk *Ticket) {
 	b.WriteString("## 5. 执行证据\n\n")
-	fmt.Fprintf(b, "- 判定: `%s`\n", tk.Execution.Verdict)
+	fmt.Fprintf(b, "- 判定: %s\n", markdownCode(tk.Execution.Verdict))
 	if tk.Execution.Reason != "" {
 		fmt.Fprintf(b, "- 说明: %s\n", escapeHTML(tk.Execution.Reason))
 	}
@@ -259,7 +259,7 @@ func markdownAudit(b *strings.Builder, tk *Ticket) {
 	b.WriteString("## 6. 审计链验证\n\n")
 	switch {
 	case tk.Audit.VerifyError != "":
-		fmt.Fprintf(b, "- 结论: **校验出错** — %s\n", tk.Audit.VerifyError)
+		fmt.Fprintf(b, "- 结论: **校验出错** — %s\n", escapeHTML(tk.Audit.VerifyError))
 	case !tk.Audit.Verified && tk.Audit.Unverifiable:
 		b.WriteString("- 结论: 未验证（该变更还没有 trace 记录）\n")
 	case tk.Audit.Verified:
@@ -276,7 +276,7 @@ func markdownFooter(b *strings.Builder, opts MarkdownOptions) {
 	b.WriteString("---\n\n")
 	b.WriteString("本文档由 LEVEE 从既有制品派生（run 行、计划产物、审批行、trace 链），不含人工填写内容。\n")
 	if opts.SourceCommand != "" {
-		fmt.Fprintf(b, "重新生成: `%s`\n", opts.SourceCommand)
+		fmt.Fprintf(b, "重新生成: %s\n", markdownCode(opts.SourceCommand))
 	}
 }
 
@@ -334,7 +334,30 @@ func oneLine(s string) string {
 // document safe to render, and it keeps the value readable: "&amp;" in the
 // source becomes "&" on screen.
 func escapeHTML(s string) string {
-	return html.EscapeString(s)
+	return strings.ReplaceAll(html.EscapeString(s), "`", "&#96;")
+}
+
+func markdownCode(s string) string {
+	width := 1
+	for i := 0; i < len(s); {
+		if s[i] != '`' {
+			i++
+			continue
+		}
+		end := i + 1
+		for end < len(s) && s[end] == '`' {
+			end++
+		}
+		if run := end - i + 1; run > width {
+			width = run
+		}
+		i = end
+	}
+	delimiter := strings.Repeat("`", width)
+	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
+		s = " " + s + " "
+	}
+	return delimiter + s + delimiter
 }
 
 // formatTime renders a timestamp for the document, or a placeholder when it
