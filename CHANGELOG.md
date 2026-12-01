@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+### 修复（旧库升级：2026-08-25 前的部署升不到 schema v6）
+
+- **根因**：`inventory_groups` 与 `targets` 两张表由 `d2aa3c5`（2026-08-25）引入 `schema.sql`，但前向迁移链从未 CREATE 过它们——它们只存在于"由 schema.sql 全新建库"的部署里。而 v6 迁移无条件 `ALTER TABLE inventory_groups/targets ADD COLUMN tenant_id`，不检查表是否存在。⇒ 任何 2026-08-25 之前建立的库升到 v6 必失败：`apply migration v6 (...): SQL logic error: no such table: inventory_groups (1)`，服务无法启动。
+- **修法**：在**被 ALTER 的那一步最前面**插入幂等 `CREATE TABLE IF NOT EXISTS`，用 `d2aa3c5` 引入时的原始形状（**不含 `tenant_id`**），让该步自己的 ALTER 去加那一列——CREATE 与 ALTER 组合出的形状与 `schema.sql` 完全一致，且不触发 `duplicate column name`。表级约束（`UNIQUE (hostname, port)` 与 `FOREIGN KEY`）随 CREATE 一并建立：前者是 `ErrDuplicateTarget` 检测的依据，后者是组删除置空引用的依据，二者都不在列形状检查的覆盖范围内。
+- **为什么改已发布的步骤是安全的**：任何 recorded version ≥ 6（SQLite）/ ≥ 5（PG）的库必然已经拥有这些表——能通过这一步就意味着它的 ALTER 成功执行过，而 ALTER 的前提就是表存在。且迁移按 version 跳过已应用步骤，这些库不会重放它。
+- **PostgreSQL 同型修复**：PG 迁移链里 `inventory_groups`/`targets`/`run_assignment` **三张表都没有 CREATE**（`run_assignment` 由 `e18dc0d` 于 2026-09-10 引入 `pgschema.sql`，同样只对新库存在），而 PG v5 会 ALTER 这三张表。一并补齐，DDL 用 PostgreSQL 方言（`JSONB`/`BOOLEAN`/`TIMESTAMPTZ`，`inventory_pg.go` 依赖 `$6::jsonb`）。`run_assignment` 的 CREATE 不带 result 域 CHECK——该约束归 v10 步骤所有。
+- **补建缺失索引**：`idx_targets_group` / `idx_targets_status`（SQLite）与另两个 assignment 索引（PG）此前只存在于 schema 文件、迁移链从未创建，修复后老库升级不会缺失（否则按 group/status 过滤目标机会退化为全表扫）。
+- **修正 v1 fixture**：`internal/state/legacy_v1_test.go` 的 v1 fixture 此前**手写包含**那两张表，而真正的 v1 库（初始提交 `fd6bf45` 的 `schema.sql`）只有 9 张表——这份"不忠实的 v1 fixture"正是掩盖该缺陷的原因。已删除两表并改写文件头注释。
+- **新增用例**：9 个（SQLite 7 + PostgreSQL 2）。含 pre-inventory 旧库升级成功、升级不丢历史行、升级后形状与 fresh 库逐列一致、升级后的库能真正写入并正确拒绝重复目标机、以及 v6 步骤文本级守卫。变异实测三条全中：删 CREATE / 去掉 UNIQUE / CREATE 带上 `tenant_id`，用例均转红。
+- **修复 `cmd/levee` 测试隔离**：该包的 4 个 CLI 测试（`TestCLI_ListNoArgs` 等）调用命令时不带 `-c`，会落到默认 `~/.levee/data`——开发者的真实数据库。此前打开该库会在 v6 迁移失败即中止（库未被写），修复后迁移成功，**测试会把开发者真实安装的库真的升级**。已在 `TestMain` 中把 `USERPROFILE`/`HOME` 指向临时目录，使整个测试二进制的默认 `~/.levee` 落在一个可丢弃位置。
+
 ### 新增（ai-change/v1 Resolution 生产回传）
 
 - `contracts/ai-change/v1` 现在提供 Go 类型、封闭 JSON Schema、RFC 8785/JCS 摘要及语义校验；修正官方成功样例的占位 `content_digest`，由双仓测试重算并固定真实摘要。
