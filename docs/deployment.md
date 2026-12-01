@@ -137,7 +137,7 @@ levee serve --token <secret> --metrics-public
 ### 5.4 CORS 与限流
 
 - CORS 默认拒绝所有跨域请求；同源不受影响。确需跨域时用 `--cors-origin` 白名单，避免 `*`。
-- REST 网关默认全局限流 200 req/s（令牌桶，突发 400）；触发时返回 429 + `Retry-After`。按容量用 `--rate-limit` / `--rate-burst` 调整。gRPC 原生端口无内置限流，请在 LB/网关侧实施。
+- REST 网关与 gRPC 原生端口共用同一套全局限流口径：默认 200 req/s（令牌桶，突发 400）；触发时 REST 返回 429 + `Retry-After`，gRPC 返回 `ResourceExhausted "rate limit exceeded"`。按容量用 `--rate-limit` / `--rate-burst` 调整（负数关闭限流）。直连 :9090 不再绕过限流，但生产仍不应把 gRPC 端口直接暴露到不可信网络。
 
 ### 5.5 凭据主密码
 
@@ -372,7 +372,7 @@ helm test levee                                               # 校验 /healthz
 | # | 检查项 | 判据 |
 | --- | --- | --- |
 | 1 | 认证为**命名令牌或 OIDC**（非单令牌） | 审计报告里每个审批/执行都有可证明的主体；单令牌模式仅限试用（`docs/security-audit.md` 生产准入清单） |
-| 2 | gRPC 端口（默认 9090）**不直接暴露** | 网络策略/防火墙只放行 REST（:8080）或全部置于内网；网关限流覆盖不到 gRPC |
+| 2 | gRPC 端口（默认 9090）**不直接暴露** | 网络策略/防火墙只放行 REST（:8080）或全部置于内网；gRPC 原生端口虽已内置限流，但直连仍绕过网关的认证面与可观测层 |
 | 3 | `LEVEE_MASTER_PASSWORD` 经 secret 注入 | 环境文件/Secret 0600、不落盘、不进镜像；`install.sh`/Helm 默认即如此 |
 | 4 | `levee doctor` 全绿 | 配置合法性、存储连通、通道插件、数据目录可写 |
 | 5 | 试点演练完成（见 `docs/scenario-cross-region-ops.md` §5） | 逐台切换演练、故意失败走收敛、窗外 plan 被拒、杀 worker 走接管、审计报告可离线阅读 |

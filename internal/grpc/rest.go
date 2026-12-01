@@ -94,11 +94,17 @@ type ServeGatewayConfig struct {
 	MetricsPublic bool
 	// RatePerSec is the global token-bucket refill rate for the gateway.
 	// Zero selects DefaultRatePerSec; a negative value disables rate
-	// limiting entirely.
+	// limiting entirely. Ignored when RateLimiter is non-nil.
 	RatePerSec float64
 	// RateBurst is the token-bucket burst size. Zero selects
-	// DefaultRateBurst. Ignored when rate limiting is disabled.
+	// DefaultRateBurst. Ignored when rate limiting is disabled or
+	// RateLimiter is non-nil.
 	RateBurst int
+	// RateLimiter is the explicit token bucket shared with the native
+	// gRPC server. When non-nil it wins over RatePerSec/RateBurst, so
+	// both entry points draw from ONE bucket. nil lets the gateway
+	// construct its own bucket from RatePerSec/RateBurst.
+	RateLimiter *rate.Limiter
 	// ClusterEnabled announces that THIS process runs cluster coordination: a
 	// cluster manager exists, so membership, leases and the dispatch sweep are
 	// live. The gateway cannot discover this by itself — coordination is
@@ -3520,24 +3526,37 @@ func corsMiddleware(origins []string, h http.Handler) http.Handler {
 	})
 }
 
+// NewRateLimiter builds a token bucket with the exact semantics
+// shared by the REST gateway and the native gRPC port: perSec zero
+// selects DefaultRatePerSec, burst zero selects DefaultRateBurst, and
+// a negative perSec disables limiting by returning nil. The
+// composition root uses one instance for both entry points.
+func NewRateLimiter(perSec float64, burst int) *rate.Limiter {
+	rps := perSec
+	b := burst
+	if rps == 0 {
+		rps = DefaultRatePerSec
+	}
+	if b == 0 {
+		b = DefaultRateBurst
+	}
+	if rps < 0 {
+		return nil
+	}
+	return rate.NewLimiter(rate.Limit(rps), b)
+}
+
 // sharedRateLimiter lazily initialises and returns the gateway-wide token
-// bucket shared by BOTH route trees. It returns nil when rate limiting is
+// bucket shared by BOTH route trees. An explicit RateLimiter installed by
+// the composition root wins, so the REST gateway and the native gRPC port
+// can draw from the same bucket. It returns nil when rate limiting is
 // explicitly disabled via a negative RatePerSec.
 func (gw *Gateway) sharedRateLimiter() *rate.Limiter {
+	if gw.cfg.RateLimiter != nil {
+		return gw.cfg.RateLimiter
+	}
 	gw.limiterOnce.Do(func() {
-		rps := gw.cfg.RatePerSec
-		burst := gw.cfg.RateBurst
-		if rps == 0 {
-			rps = DefaultRatePerSec
-		}
-		if burst == 0 {
-			burst = DefaultRateBurst
-		}
-		if rps < 0 {
-			// Explicitly disabled; leave gw.limiter nil.
-			return
-		}
-		gw.limiter = rate.NewLimiter(rate.Limit(rps), burst)
+		gw.limiter = NewRateLimiter(gw.cfg.RatePerSec, gw.cfg.RateBurst)
 	})
 	return gw.limiter
 }

@@ -84,6 +84,8 @@ import (
 	"github.com/nexus/levee/internal/tracing"
 	"github.com/nexus/levee/internal/wiring"
 
+	"golang.org/x/time/rate"
+
 	"github.com/spf13/cobra"
 )
 
@@ -104,8 +106,9 @@ var (
 	// serveOptCORSOrigins lists allowed CORS origins for the REST gateway.
 	// Empty means no cross-origin access unless --insecure is set.
 	serveOptCORSOrigins []string
-	// serveOptRateLimit / serveOptRateBurst configure the REST gateway's
-	// global token bucket. A negative --rate-limit disables limiting.
+	// serveOptRateLimit / serveOptRateBurst configure the global
+	// token bucket shared by the REST gateway and the native gRPC
+	// port. A negative --rate-limit disables limiting.
 	serveOptRateLimit float64
 	serveOptRateBurst int
 
@@ -207,8 +210,8 @@ func newServeCmd() *cobra.Command {
 	cmd.Flags().StringVar(&serveOptToken, "token", "", "Bearer token required from clients (empty = no auth)")
 	cmd.Flags().BoolVar(&serveOptInsecure, "insecure", false, "Allow running without --token and with wildcard CORS (development only)")
 	cmd.Flags().StringSliceVar(&serveOptCORSOrigins, "cors-origin", nil, "Allowed CORS origins for the REST gateway (repeatable)")
-	cmd.Flags().Float64Var(&serveOptRateLimit, "rate-limit", grpc.DefaultRatePerSec, "REST gateway rate limit (req/s); negative disables")
-	cmd.Flags().IntVar(&serveOptRateBurst, "rate-burst", grpc.DefaultRateBurst, "REST gateway rate burst size")
+	cmd.Flags().Float64Var(&serveOptRateLimit, "rate-limit", grpc.DefaultRatePerSec, "Global rate limit (req/s) for the REST gateway and the native gRPC port (token bucket); negative disables")
+	cmd.Flags().IntVar(&serveOptRateBurst, "rate-burst", grpc.DefaultRateBurst, "Token bucket burst size (REST gateway and native gRPC port)")
 	cmd.Flags().BoolVar(&serveOptCluster, "cluster", false, "Enable cluster mode (PostgreSQL store + cluster coordination)")
 	cmd.Flags().StringVar(&serveOptPGDSN, "pg-dsn", "", "PostgreSQL DSN (required with --cluster; must equal database.dsn when that is set; refused without --cluster)")
 	cmd.Flags().StringVar(&serveOptNodeID, "node-id", "", "Cluster node ID (required with --cluster)")
@@ -957,8 +960,11 @@ func runServe(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// 3c. Build server options.
-	serverOpts, tlsCfg, err := buildServeServerOpts(svcs, token, namedTokens, oidcVerifier)
+	// 3c. Build server options. One token bucket is shared by the
+	// REST gateway and the native gRPC port, so --rate-limit is a
+	// process-wide capacity rather than two independent budgets.
+	rateLimiter := grpc.NewRateLimiter(serveOptRateLimit, serveOptRateBurst)
+	serverOpts, tlsCfg, err := buildServeServerOpts(svcs, token, namedTokens, oidcVerifier, rateLimiter)
 	if err != nil {
 		return err
 	}
@@ -1043,8 +1049,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		Sessions:      sessionMgr,
 		TenantGuard:   tenantGuard,
 		MetricsPublic: serveOptMetricsPublic,
-		RatePerSec:    serveOptRateLimit,
-		RateBurst:     serveOptRateBurst,
+		RateLimiter:   rateLimiter,
 	}, svcStore, svcs.gateSvc, clusterMgr)
 	// The REST-only endpoints (/system/batch-status, /system/change-trend, ...)
 	// are dispatched by the gateway itself, not by a service, so the policy
@@ -1949,7 +1954,7 @@ func reconcileCredentialsWithRegistry(a *authz.Authorizer, namedTokens []grpc.To
 // buildServeServerOpts assembles the gRPC server options (services, auth,
 // TLS) and returns the TLS config alongside them — runServe inspects it for
 // the plaintext-traffic warning. Split out of runServe; behaviour unchanged.
-func buildServeServerOpts(svcs serveServices, token string, namedTokens []grpc.TokenIdentity, oidcVerifier *auth.Verifier) ([]grpc.Option, *tls.Config, error) {
+func buildServeServerOpts(svcs serveServices, token string, namedTokens []grpc.TokenIdentity, oidcVerifier *auth.Verifier, rateLimiter *rate.Limiter) ([]grpc.Option, *tls.Config, error) {
 	serverOpts := []grpc.Option{
 		grpc.WithListenAddr(serveOptAddr),
 		grpc.WithChangeService(svcs.changeSvc),
@@ -1974,6 +1979,13 @@ func buildServeServerOpts(svcs serveServices, token string, namedTokens []grpc.T
 	if tlsCfg != nil {
 		serverOpts = append(serverOpts, grpc.WithTLS(tlsCfg))
 	}
+	// Native gRPC port rate limiting, wired after the options
+	// above: the composition root passes the SAME token bucket
+	// the REST gateway draws from, so --rate-limit is one
+	// process-wide budget (0 = defaults, negative = disabled).
+	// This closes the bypass where a direct :9090 client
+	// skipped the gateway's rate limit.
+	serverOpts = append(serverOpts, grpc.WithRateLimiter(rateLimiter))
 	return serverOpts, tlsCfg, nil
 }
 
