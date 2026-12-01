@@ -110,7 +110,7 @@ func TestCommittedProtoScaleBlocksMatchTheRenderer(t *testing.T) {
 		require.NoError(t, err)
 		data, err := os.ReadFile(p.path)
 		require.NoError(t, err)
-		updated, err := replaceBlock(string(data), b, ".")
+		updated, err := replaceBlockMarked(string(data), b, beginFmt, endFmt, ".")
 		require.NoError(t, err)
 		assert.Equal(t, string(data), updated,
 			"%s: committed proto-scale block is stale — run `go run ./internal/docgen`", p.path)
@@ -124,9 +124,9 @@ func TestReplaceBlockIsIdempotent(t *testing.T) {
 	const doc = "intro\n\n<!-- BEGIN GENERATED: x -->\nstale content\n<!-- END GENERATED: x -->\n\noutro\n"
 	b := block{"x", func(string) string { return "fresh\n" }}
 
-	once, err := replaceBlock(doc, b, ".")
+	once, err := replaceBlockMarked(doc, b, beginFmt, endFmt, ".")
 	require.NoError(t, err)
-	twice, err := replaceBlock(once, b, ".")
+	twice, err := replaceBlockMarked(once, b, beginFmt, endFmt, ".")
 	require.NoError(t, err)
 
 	assert.Equal(t, once, twice)
@@ -142,14 +142,14 @@ func TestReplaceBlockIsIdempotent(t *testing.T) {
 func TestReplaceBlockRejectsMissingMarkers(t *testing.T) {
 	b := block{"x", func(string) string { return "fresh\n" }}
 
-	_, err := replaceBlock("no markers here\n", b, ".")
+	_, err := replaceBlockMarked("no markers here\n", b, beginFmt, endFmt, ".")
 	require.Error(t, err, "missing BEGIN must be an error")
 
-	_, err = replaceBlock("<!-- BEGIN GENERATED: x -->\nbody\n", b, ".")
+	_, err = replaceBlockMarked("<!-- BEGIN GENERATED: x -->\nbody\n", b, beginFmt, endFmt, ".")
 	require.Error(t, err, "missing END must be an error")
 
 	// A block whose END precedes its BEGIN is malformed, not "empty".
-	_, err = replaceBlock("<!-- END GENERATED: x -->\n<!-- BEGIN GENERATED: x -->\n", b, ".")
+	_, err = replaceBlockMarked("<!-- END GENERATED: x -->\n<!-- BEGIN GENERATED: x -->\n", b, beginFmt, endFmt, ".")
 	require.Error(t, err)
 }
 
