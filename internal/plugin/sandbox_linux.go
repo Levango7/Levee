@@ -92,10 +92,11 @@ func cgroupDirFor(pid int) string {
 // reaped. It is invoked by Sandbox.Stop on every platform; on Linux the
 // rmdir succeeds once the group is empty (the process is dead), and is a
 // harmless no-op failure otherwise.
-func cleanupResources(p *os.Process, _ resourceHandle) {
+func cleanupResources(p *os.Process, h resourceHandle) {
 	if p == nil {
 		return
 	}
+	_ = h.job
 	_ = os.Remove(cgroupDirFor(p.Pid))
 }
 
