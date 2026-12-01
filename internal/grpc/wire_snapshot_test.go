@@ -23,6 +23,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -455,6 +456,16 @@ func TestWireSnapshot_MatchesContract(t *testing.T) {
 		return buf
 	}
 
+	post := func(path, body string) []byte {
+		t.Helper()
+		resp := doReq(t, http.MethodPost, srv.URL+path, body)
+		defer func() { _ = resp.Body.Close() }()
+		require.Equal(t, http.StatusOK, resp.StatusCode, "POST %s", path)
+		buf, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return buf
+	}
+
 	// rowsOf records an array's key set only when the array is non-empty: a nil
 	// slice marshals to null, and a null in the contract makes every consumer
 	// that iterates it crash.
@@ -512,6 +523,11 @@ func TestWireSnapshot_MatchesContract(t *testing.T) {
 	traces := get("/audit/traces?pageSize=1")
 	version := get("/system/version")
 	sessions := get("/conversation/sessions?user_id=dev-user")
+
+	post("/api/v1/AlertService/ReceiveAlert", `{"id":"alert-wire","source":"prometheus","title":"wire alert","severity":"warning","status":"resolved","starts_at":"1791789600","ends_at":"1791793200"}`)
+	alertStatus := post("/api/v1/AlertService/GetAlertStatus", `{"id":"alert-wire"}`)
+	require.Contains(t, keysOf(alertStatus), "startsAt")
+	require.Contains(t, keysOf(alertStatus), "endsAt")
 
 	snap := map[string]dtoSnapshot{
 		"batch-status": {
@@ -620,6 +636,11 @@ func TestWireSnapshot_MatchesContract(t *testing.T) {
 			Method: "GET", Path: "/system/version",
 			Keys:   keysOf(version),
 			Forbid: []string{"Version", "GitCommit", "BuildDate", "GoVersion"},
+		},
+		"alert-status": {
+			Method: "POST", Path: "/AlertService/GetAlertStatus",
+			Keys:   keysOf(alertStatus),
+			Forbid: []string{"Id", "Status", "StartsAt", "EndsAt", "Severity"},
 		},
 		"conversation-sessions": {
 			Method: "GET", Path: "/conversation/sessions?user_id={user}",

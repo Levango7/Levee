@@ -26,10 +26,12 @@ package tenant
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/nexus/levee/internal/log"
+	"github.com/nexus/levee/internal/runstatus"
 	"github.com/nexus/levee/internal/state"
 )
 
@@ -153,8 +155,8 @@ func (s *TenantStore) ownRunByIDRequires(ctx context.Context, tenantID, id strin
 
 // --- Run CRUD ---------------------------------------------------------------
 
-// CreateRun stamps the resolved tenant onto the run. The quota reservation is
-// taken BEFORE the insert so a rejected request leaves no half-created record.
+// CreateRun stamps the resolved tenant onto the run. Concurrent-change
+// capacity is reserved only when the run actually enters running.
 func (s *TenantStore) CreateRun(ctx context.Context, run *state.Run) error {
 	if err := s.notReady(); err != nil {
 		return err
@@ -166,19 +168,8 @@ func (s *TenantStore) CreateRun(ctx context.Context, run *state.Run) error {
 	if err != nil {
 		return err
 	}
-	if s.qm != nil {
-		if err := s.qm.CheckAndReserve(tid, ResourceConcurrentChanges, 1); err != nil {
-			return fmt.Errorf("tenant: reserve concurrent change: %w", err)
-		}
-	}
 	run.TenantID = tid
-	if err := s.base.CreateRun(ctx, run); err != nil {
-		if s.qm != nil {
-			_ = s.qm.Release(tid, ResourceConcurrentChanges, 1)
-		}
-		return err
-	}
-	return nil
+	return s.base.CreateRun(ctx, run)
 }
 
 // GetRun returns (nil, nil) for a run owned by another tenant, so a caller
@@ -208,12 +199,27 @@ func (s *TenantStore) UpdateRun(ctx context.Context, run *state.Run) error {
 	if run == nil {
 		return fmt.Errorf("tenant: nil run")
 	}
-	if err := s.ownRunByIDRequires(ctx, tid, run.ID); err != nil {
+	current, err := s.ownRunByID(ctx, tid, run.ID)
+	if err != nil {
 		return err
+	}
+	if current == nil {
+		return fmt.Errorf("%w: run %q not found", ErrIsolationViolation, run.ID)
 	}
 	// Force the tenant back to the resolved one: a caller must not be able to
 	// move a run into another tenant by setting the field on the struct.
 	run.TenantID = tid
+	limit, err := s.concurrentChangeLimit(tid)
+	if err != nil {
+		return err
+	}
+	if limit > 0 && current.Status != runstatus.StatusRunning && run.Status == runstatus.StatusRunning {
+		quotaStore, ok := s.base.(state.RunQuotaStore)
+		if !ok {
+			return fmt.Errorf("tenant: base store cannot enforce concurrent change quota")
+		}
+		return s.quotaTransitionError(quotaStore.UpdateRunIfQuota(ctx, run, current.Status, tid, limit))
+	}
 	return s.base.UpdateRun(ctx, run)
 }
 
@@ -221,6 +227,24 @@ func (s *TenantStore) UpdateRun(ctx context.Context, run *state.Run) error {
 // status/plan writes on a run the caller must already hold. Each verifies
 // ownership and then passes through; none of them touches tenant_id, so none
 // of them can move a row between tenants.
+func (s *TenantStore) concurrentChangeLimit(tenantID string) (int, error) {
+	if s.qm == nil {
+		return 0, nil
+	}
+	q, err := s.qm.GetQuota(tenantID)
+	if err != nil {
+		return 0, err
+	}
+	return q.MaxConcurrentChanges, nil
+}
+
+func (s *TenantStore) quotaTransitionError(err error) error {
+	if errors.Is(err, state.ErrConcurrentChangeQuota) {
+		return fmt.Errorf("%w: %v", ErrQuotaExceeded, err)
+	}
+	return err
+}
+
 func (s *TenantStore) UpdateRunStatusIf(ctx context.Context, id, from, to string, updatedAt time.Time) (bool, error) {
 	ctx, tid, err := s.scope(ctx)
 	if err != nil {
@@ -228,6 +252,18 @@ func (s *TenantStore) UpdateRunStatusIf(ctx context.Context, id, from, to string
 	}
 	if _, err := s.ownRunByID(ctx, tid, id); err != nil {
 		return false, err
+	}
+	limit, err := s.concurrentChangeLimit(tid)
+	if err != nil {
+		return false, err
+	}
+	if limit > 0 && from != runstatus.StatusRunning && to == runstatus.StatusRunning {
+		quotaStore, ok := s.base.(state.RunQuotaStore)
+		if !ok {
+			return false, fmt.Errorf("tenant: base store cannot enforce concurrent change quota")
+		}
+		ok, err := quotaStore.UpdateRunStatusIfQuota(ctx, id, from, to, updatedAt, tid, limit)
+		return ok, s.quotaTransitionError(err)
 	}
 	return s.base.UpdateRunStatusIf(ctx, id, from, to, updatedAt)
 }
@@ -239,6 +275,18 @@ func (s *TenantStore) UpdateRunApprovalStatusIf(ctx context.Context, id, from, t
 	}
 	if _, err := s.ownRunByID(ctx, tid, id); err != nil {
 		return false, err
+	}
+	limit, err := s.concurrentChangeLimit(tid)
+	if err != nil {
+		return false, err
+	}
+	if limit > 0 && from != runstatus.StatusRunning && to == runstatus.StatusRunning {
+		quotaStore, ok := s.base.(state.RunQuotaStore)
+		if !ok {
+			return false, fmt.Errorf("tenant: base store cannot enforce concurrent change quota")
+		}
+		ok, err := quotaStore.UpdateRunApprovalStatusIfQuota(ctx, id, from, to, approvalStatus, updatedAt, tid, limit)
+		return ok, s.quotaTransitionError(err)
 	}
 	return s.base.UpdateRunApprovalStatusIf(ctx, id, from, to, approvalStatus, updatedAt)
 }
@@ -330,6 +378,18 @@ func (s *TenantStore) ClaimChangeExecution(ctx context.Context, record *state.Ch
 	if !ok {
 		return false, false, fmt.Errorf("tenant: base store does not support durable StartChange idempotency")
 	}
+	limit, err := s.concurrentChangeLimit(tid)
+	if err != nil {
+		return false, false, err
+	}
+	if limit > 0 && fromStatus != runstatus.StatusRunning && toStatus == runstatus.StatusRunning {
+		quotaStore, ok := s.base.(state.RunQuotaStore)
+		if !ok {
+			return false, false, fmt.Errorf("tenant: base store cannot enforce concurrent change quota")
+		}
+		already, transitioned, err := quotaStore.ClaimChangeExecutionQuota(ctx, record, fromStatus, toStatus, updatedAt, tid, limit)
+		return already, transitioned, s.quotaTransitionError(err)
+	}
 	return idem.ClaimChangeExecution(ctx, record, fromStatus, toStatus, updatedAt)
 }
 
@@ -341,13 +401,7 @@ func (s *TenantStore) DeleteRun(ctx context.Context, id string) error {
 	if err := s.ownRunByIDRequires(ctx, tid, id); err != nil {
 		return err
 	}
-	if err := s.base.DeleteRun(ctx, id); err != nil {
-		return err
-	}
-	if s.qm != nil {
-		_ = s.qm.Release(tid, ResourceConcurrentChanges, 1)
-	}
-	return nil
+	return s.base.DeleteRun(ctx, id)
 }
 
 // --- Batch ------------------------------------------------------------------

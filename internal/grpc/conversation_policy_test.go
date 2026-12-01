@@ -123,11 +123,12 @@ func TestSubscribeConversation_PolicedAsARead(t *testing.T) {
 	assert.Equal(t, 0, subscriberCount(svc), "the stream's own defer must have removed its subscriber")
 }
 
-func TestSubscribeConversation_NoAuthorizerMeansNoGate(t *testing.T) {
+func TestSubscribeConversation_NoAuthorizerStillRequiresIdentity(t *testing.T) {
 	svc := NewConversationService(
 		conversation.NewConversationEngine(conversation.ConversationEngineConfig{}), nil)
 
-	require.NoError(t, svc.SubscribeConversation(&pb.SubscribeRequest{}, &fakeConvStream{ctx: endedStream("mallory")}))
+	require.NoError(t, svc.SubscribeConversation(&pb.SubscribeRequest{},
+		&fakeConvStream{ctx: endedStream("mallory")}))
 }
 
 // --- the REST surface ------------------------------------------------------

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/nexus/levee/internal/audit"
 	"github.com/nexus/levee/internal/log"
+	"github.com/nexus/levee/internal/runstatus"
 	"github.com/nexus/levee/internal/state"
 	"github.com/nexus/levee/internal/tenant"
 )
@@ -272,8 +274,29 @@ func saveTenantRegistry(path string, reg *tenantRegistry) error {
 	if err != nil {
 		return fmt.Errorf("marshal tenant registry: %w", err)
 	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	tmp, err := os.CreateTemp(dir, ".tenants-*.yaml")
+	if err != nil {
+		return fmt.Errorf("create tenant registry temp file: %w", err)
+	}
+	tmpPath := tmp.Name()
+	defer func() { _ = os.Remove(tmpPath) }()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("chmod tenant registry temp file: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
 		return fmt.Errorf("write tenant registry: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("sync tenant registry: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close tenant registry: %w", err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return fmt.Errorf("replace tenant registry: %w", err)
 	}
 	return nil
 }
@@ -372,6 +395,31 @@ func loadTenantManager() (*tenant.TenantManager, string, error) {
 		return nil, "", err
 	}
 	return tm, regPath, nil
+}
+
+type serveTenantReloader struct {
+	mu      sync.Mutex
+	manager *tenant.TenantManager
+	path    string
+}
+
+func newServeTenantReloader(manager *tenant.TenantManager, path string) *serveTenantReloader {
+	return &serveTenantReloader{manager: manager, path: path}
+}
+
+func (r *serveTenantReloader) Reload(_ context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	reg, err := loadTenantRegistry(r.path)
+	if err != nil {
+		return err
+	}
+	candidate, err := registryToManager(reg)
+	if err != nil {
+		return err
+	}
+	return r.manager.Reload(candidate)
 }
 
 // saveTenantManager serialises the manager state back to disk.
@@ -717,6 +765,10 @@ func runTenantQuota(cmd *cobra.Command, args []string) error {
 
 // runTenantUsage executes the `levee tenant usage <tenant-id>` command.
 func runTenantUsage(cmd *cobra.Command, args []string) error {
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	tm, _, err := loadTenantManager()
 	if err != nil {
 		return err
@@ -732,6 +784,19 @@ func runTenantUsage(cmd *cobra.Command, args []string) error {
 		q = &tenant.Quota{}
 	}
 	u, _ := tm.QuotaManager().GetUsage(tenantID)
+	store, err := openStore(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = store.Close() }()
+	running, err := store.ListRuns(ctx, state.RunFilter{
+		TenantID: tenantID,
+		Status:   runstatus.StatusRunning,
+	})
+	if err != nil {
+		return fmt.Errorf("count running changes for tenant %s: %w", tenantID, err)
+	}
+	u.ActiveChanges = len(running)
 
 	return printUsageResult(tenantID, q, u)
 }

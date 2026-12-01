@@ -22,6 +22,7 @@ func newRunEventStoreFixture(t *testing.T, initialStatus string) (*RunEventStore
 
 	run := &state.Run{
 		ID:        "chg-fixture",
+		TenantID:  "tenant-a",
 		Status:    initialStatus,
 		Creator:   "alice",
 		CreatedAt: time.Now().UTC(),
@@ -111,6 +112,47 @@ func TestRunEventStore_UpdateRunEmitsOnlyRealStatusChange(t *testing.T) {
 	require.Len(t, recs, 1)
 	assert.Equal(t, "running", recs[0].From)
 	assert.Equal(t, "paused", recs[0].To)
+}
+
+func TestRunEventStore_PreservesQuotaAndIdempotencyCapabilities(t *testing.T) {
+	var _ state.RunQuotaStore = (*RunEventStore)(nil)
+	var _ state.ChangeIdempotencyStore = (*RunEventStore)(nil)
+	ctx := context.Background()
+	now := time.Now().UTC()
+
+	t.Run("status CAS", func(t *testing.T) {
+		s, _, id := newRunEventStoreFixture(t, "approved")
+		events := captureSink(s)
+		ok, err := s.UpdateRunStatusIfQuota(ctx, id, "approved", "running", now, "tenant-a", 1)
+		require.NoError(t, err)
+		assert.True(t, ok)
+		assert.Len(t, events(), 1)
+	})
+
+	t.Run("full row", func(t *testing.T) {
+		s, base, id := newRunEventStoreFixture(t, "approved")
+		events := captureSink(s)
+		run, err := base.GetRun(ctx, id)
+		require.NoError(t, err)
+		run.Status = "running"
+		run.UpdatedAt = now
+		require.NoError(t, s.UpdateRunIfQuota(ctx, run, "approved", "tenant-a", 1))
+		assert.Len(t, events(), 1)
+	})
+
+	t.Run("durable claim", func(t *testing.T) {
+		s, base, id := newRunEventStoreFixture(t, "approved")
+		events := captureSink(s)
+		record := &state.ChangeIdempotency{ChangeID: id, IdempotencyKey: "key-1"}
+		already, transitioned, err := s.ClaimChangeExecutionQuota(ctx, record, "approved", "running", now, "tenant-a", 1)
+		require.NoError(t, err)
+		assert.False(t, already)
+		assert.True(t, transitioned)
+		assert.Len(t, events(), 1)
+		got, err := base.(state.ChangeIdempotencyStore).GetChangeIdempotency(ctx, id, "key-1")
+		require.NoError(t, err)
+		assert.NotNil(t, got)
+	})
 }
 
 func TestRunEventStore_NilSinkDropsEvents(t *testing.T) {

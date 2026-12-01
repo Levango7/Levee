@@ -332,23 +332,24 @@ func newServeGateway(gwCfg grpc.ServeGatewayConfig, svcStore state.Store, gateSv
 	return gw
 }
 
-// wrapStoreForTenancy returns the store the request-serving services should
-// use. With multi-tenancy off it is the store unchanged, so an existing
-// single-tenant deployment behaves exactly as before.
-//
-// It is a separate function rather than an inline block so that runServe
-// stays readable and so the fail-closed startup check has one obvious home.
-func wrapStoreForTenancy(store state.Store, cfg *config.Config,
-	named []grpc.TokenIdentity, verifier *auth.Verifier,
-) (state.Store, error) {
+// wireServeTenancy binds request isolation, quota enforcement and lifecycle
+// checks to one manager so a registry reload updates every serving boundary.
+func wireServeTenancy(store state.Store, cfg *config.Config,
+	named []grpc.TokenIdentity, verifier *auth.Verifier, manager *tenant.TenantManager, registryPath string,
+) (state.Store, *grpc.TenantGuard, error) {
 	if !cfg.Tenant.Enabled {
-		return store, nil
+		return store, nil, nil
+	}
+	if manager == nil {
+		return nil, nil, errors.New("multi-tenancy enabled without a tenant manager")
 	}
 	if err := validateTenantCredentials(named, verifier); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	reloader := newServeTenantReloader(manager, registryPath)
+	guard := grpc.NewTenantGuard(manager, reloader.Reload)
 	log.Info("multi-tenancy enabled: every request is resolved to the tenant bound to its credential")
-	return tenant.NewTenantStore(store, tenant.NewResolver(true), nil), nil
+	return tenant.NewTenantStore(store, tenant.NewResolver(true), manager.QuotaManager()), guard, nil
 }
 
 // validateTenantCredentials refuses to start a deployment that enabled
@@ -883,7 +884,16 @@ func runServe(cmd *cobra.Command, args []string) error {
 	//    code operating on specific run ids, and they carry no request
 	//    context, so wrapping them would only make them fail closed against
 	//    themselves.
-	svcStore, err := wrapStoreForTenancy(runEvents, cfg, namedTokens, oidcVerifier)
+	var tenantMgr *tenant.TenantManager
+	var tenantRegPath string
+	var tenantGuard *grpc.TenantGuard
+	if cfg.Tenant.Enabled {
+		tenantMgr, tenantRegPath, err = loadTenantManager()
+		if err != nil {
+			return fmt.Errorf("load tenant registry: %w", err)
+		}
+	}
+	svcStore, tenantGuard, err := wireServeTenancy(runEvents, cfg, namedTokens, oidcVerifier, tenantMgr, tenantRegPath)
 	if err != nil {
 		return err
 	}
@@ -953,6 +963,8 @@ func runServe(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	serverOpts = append(serverOpts, grpc.WithTenantGuard(tenantGuard))
+
 	// 4. Construct and start the server. It receives the tenant-scoped store:
 	// it retains it and would otherwise build its own ChangeService from it if
 	// the caller supplied none.
@@ -983,13 +995,11 @@ func runServe(cmd *cobra.Command, args []string) error {
 	pb.RegisterInventoryServiceServer(srv.GrpcServer(), svcs.inventorySvc)
 
 	// 5c. Apply the loaded SSH channel configuration to the channel factory
-	// defaults. This is the D-9 wiring seam: strict_host_check / known_hosts /
-	// become_method / become_user were forwarded historically; auth_method /
-	// port / connect_timeout used to be validated and silently dropped, which
-	// made them lie. The config defaults ship as "unset" ("" / 0 / 0), so an
-	// operator who never touched these keys keeps the historical behaviour
-	// (credential inference, target port, 30s handshake ceiling) while an
-	// explicit value now reaches the transport.
+	// defaults. This is the D-9 wiring seam. Credential-specific values still
+	// win: key_path is only a fallback when a credential carries no key, and
+	// pool_size only fills an unset PoolConfig.MaxPerTarget. The production
+	// serve path does not build an SSH pool, so pool_size affects direct
+	// ssh.NewPool callers only.
 	sshchannel.SetDefaultConfig(
 		cfg.Channel.SSH.StrictHostCheck,
 		cfg.Channel.SSH.KnownHosts,
@@ -999,6 +1009,8 @@ func runServe(cmd *cobra.Command, args []string) error {
 		cfg.Channel.SSH.Port,
 		cfg.Channel.SSH.ConnectTimeout,
 	)
+	sshchannel.SetDefaultKeyPath(cfg.Channel.SSH.KeyPath)
+	sshchannel.SetDefaultPoolSize(cfg.Channel.SSH.PoolSize)
 
 	// 5c-2. WinRM channel defaults (D-9): forward cfg.Channel.WinRM to the
 	// channel package. 0/"" values mean "unset" and keep the channel's
@@ -1029,6 +1041,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		OIDC:          oidcVerifier,
 		GitHub:        githubAuth,
 		Sessions:      sessionMgr,
+		TenantGuard:   tenantGuard,
 		MetricsPublic: serveOptMetricsPublic,
 		RatePerSec:    serveOptRateLimit,
 		RateBurst:     serveOptRateBurst,
@@ -1247,7 +1260,11 @@ func buildEngineServeOptions(cfg *config.Config, store state.Store,
 	// with the resolver present but empty (the resolver itself returns the
 	// named reason at check time).
 	opts = append(opts, wiring.WithGatePluginResolver(pluginGateResolverFromRegistry(cfg)))
-	if _, statErr := os.Stat(pluginRegistryPath(cfg)); statErr != nil {
+	registryExists, registryErr := pluginRegistryExists(cfg)
+	if registryErr != nil {
+		return nil, fmt.Errorf("serve: plugin gate registry: %w", registryErr)
+	}
+	if !registryExists {
 		log.Warn("execution engine plugin gates have no registry: declared plugin gates will fail at check time with the registry reason", "registry", pluginRegistryPath(cfg))
 	} else {
 		log.Info("execution engine plugin gates will resolve plugin names against the registry", "registry", pluginRegistryPath(cfg))

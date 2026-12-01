@@ -439,10 +439,13 @@ func TestReplyToPB(t *testing.T) {
 }
 
 func TestBroadcastReply_SessionFilterMismatchDropped(t *testing.T) {
-	svc := NewConversationService(nil, slog.Default())
+	engine := conversation.NewConversationEngine(conversation.ConversationEngineConfig{})
+	sess, err := engine.NewSession("user-a")
+	require.NoError(t, err)
+	svc := NewConversationService(engine, slog.Default())
 
 	ch := make(chan *pb.ReplyMessage, 4)
-	id := svc.addSubscriber(&convSubscriber{sessionID: "sess-a", ch: ch})
+	id := svc.addSubscriber(&convSubscriber{userID: "user-a", sessionID: sess.ID, ch: ch})
 	defer svc.removeSubscriber(id)
 
 	// Reply for another session must be filtered out.
@@ -454,7 +457,7 @@ func TestBroadcastReply_SessionFilterMismatchDropped(t *testing.T) {
 	}
 
 	// Matching session passes.
-	svc.broadcastReply(&pb.ReplyMessage{SessionId: "sess-a", Text: "yours"})
+	svc.broadcastReply(&pb.ReplyMessage{SessionId: sess.ID, Text: "yours"})
 	select {
 	case msg := <-ch:
 		assert.Equal(t, "yours", msg.GetText())
@@ -470,7 +473,7 @@ func TestSubscribeConversation_SessionFilter(t *testing.T) {
 	sessA, err := engine.NewSession("user-a")
 	require.NoError(t, err)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(ContextWithSubject(context.Background(), "user-a"))
 	defer cancel()
 
 	stream := &fakeConvStream{ctx: ctx}

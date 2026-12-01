@@ -66,6 +66,7 @@ type Server struct {
 	authToken    string
 	authTokens   []TokenIdentity
 	authVerifier *auth.Verifier
+	tenantGuard  *TenantGuard
 	listenAddr   string
 
 	// started guards against double Start; closed when Stop completes.
@@ -192,6 +193,12 @@ func WithAuthVerifier(verifier *auth.Verifier) Option {
 	}
 }
 
+func WithTenantGuard(guard *TenantGuard) Option {
+	return func(s *Server) {
+		s.tenantGuard = guard
+	}
+}
+
 // WithListenAddr overrides the default listen address (:9090).
 func WithListenAddr(addr string) Option {
 	return func(s *Server) {
@@ -264,11 +271,13 @@ func NewServer(store state.Store, opts ...Option) *Server {
 			recoveryUnaryInterceptor,
 			loggingUnaryInterceptor,
 			AuthInterceptorFor(tokens),
+			s.tenantGuard.UnaryServerInterceptor(),
 		),
 		ggrpc.ChainStreamInterceptor(
 			recoveryStreamInterceptor,
 			loggingStreamInterceptor,
 			AuthStreamInterceptorFor(tokens),
+			s.tenantGuard.StreamServerInterceptor(),
 		),
 	}
 	if s.tlsConfig != nil {

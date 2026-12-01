@@ -216,6 +216,11 @@ func AuthStreamInterceptorFor(tokens AuthTokens) grpc.StreamServerInterceptor {
 		if info != nil && skipAuthMethods[info.FullMethod] {
 			return handler(srv, ss)
 		}
+		if !tokens.Enabled() {
+			ctx := admitAssertedIdentity(ss.Context(), ensureActor(ss.Context()))
+			ss = &authSubjectStream{ServerStream: ss, identity: ResolvedIdentity{Subject: SubjectFromContext(ctx)}}
+			return handler(srv, ss)
+		}
 		subject, err := checkAuthTokens(ss.Context(), tokens)
 		if err != nil {
 			return err

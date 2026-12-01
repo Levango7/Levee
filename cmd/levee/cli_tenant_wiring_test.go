@@ -12,10 +12,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/nexus/levee/internal/runstatus"
+	"github.com/nexus/levee/internal/state"
 	"github.com/nexus/levee/internal/tenant"
 )
 
@@ -74,6 +77,75 @@ func newTenantFixture(t *testing.T) (acme, beta, gamma *tenant.Tenant) {
 }
 
 // --- tenant list --status --------------------------------------------------
+
+func TestServeTenantReloaderAppliesCLIUpdatesInPlace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tenants.yaml")
+	reg := &tenantRegistry{Tenants: []tenantRecord{{
+		ID: "tenant-a", Name: "acme", Namespace: "tenant-acme", Status: "active",
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(), MaxConcurrentChanges: 1,
+	}}}
+	require.NoError(t, saveTenantRegistry(path, reg))
+	manager, err := registryToManager(reg)
+	require.NoError(t, err)
+	reloader := newServeTenantReloader(manager, path)
+	require.NoError(t, reloader.Reload(t.Context()))
+
+	reg.Tenants[0].Status = "suspended"
+	reg.Tenants[0].MaxConcurrentChanges = 3
+	reg.Tenants[0].UpdatedAt = time.Now().UTC().Add(time.Second)
+	require.NoError(t, saveTenantRegistry(path, reg))
+	future := time.Now().UTC().Add(2 * time.Second)
+	require.NoError(t, os.Chtimes(path, future, future))
+	require.NoError(t, reloader.Reload(t.Context()))
+	assert.ErrorIs(t, manager.RequireOperational(t.Context(), "tenant-a"), tenant.ErrTenantSuspended)
+	quota, err := manager.QuotaManager().GetQuota("tenant-a")
+	require.NoError(t, err)
+	assert.Equal(t, 3, quota.MaxConcurrentChanges)
+
+	require.NoError(t, os.WriteFile(path, []byte("tenants: ["), 0o600))
+	assert.Error(t, reloader.Reload(t.Context()))
+	assert.ErrorIs(t, manager.RequireOperational(t.Context(), "tenant-a"), tenant.ErrTenantSuspended,
+		"a malformed registry must not replace the last valid state")
+}
+
+func TestServeTenantReloaderDetectsSameMetadataRewrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tenants.yaml")
+	reg := &tenantRegistry{Tenants: []tenantRecord{{
+		ID: "tenant-aa", Name: "acme", Namespace: "tenant-acme", Status: "active",
+		CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	}}}
+	require.NoError(t, saveTenantRegistry(path, reg))
+	manager, err := registryToManager(reg)
+	require.NoError(t, err)
+	reloader := newServeTenantReloader(manager, path)
+	require.NoError(t, reloader.Reload(t.Context()))
+	before, err := os.Stat(path)
+	require.NoError(t, err)
+
+	reg.Tenants[0].Status = "deleted"
+	reg.Tenants[0].ID = "tenant-a"
+	require.NoError(t, saveTenantRegistry(path, reg))
+	after, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, before.Size(), after.Size(), "the fixture must change content without changing size")
+	require.NoError(t, os.Chtimes(path, before.ModTime(), before.ModTime()))
+
+	require.NoError(t, reloader.Reload(t.Context()))
+	assert.ErrorIs(t, manager.RequireOperational(t.Context(), "tenant-a"), tenant.ErrTenantDeleted)
+}
+
+func TestSaveTenantRegistryAtomicallyReplacesExistingFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tenants.yaml")
+	require.NoError(t, saveTenantRegistry(path, &tenantRegistry{}))
+	require.NoError(t, saveTenantRegistry(path, &tenantRegistry{Tenants: []tenantRecord{{ID: "tenant-a", Name: "acme"}}}))
+	reg, err := loadTenantRegistry(path)
+	require.NoError(t, err)
+	require.Len(t, reg.Tenants, 1)
+	assert.Equal(t, "tenant-a", reg.Tenants[0].ID)
+	matches, err := filepath.Glob(filepath.Join(filepath.Dir(path), ".tenants-*.yaml"))
+	require.NoError(t, err)
+	assert.Empty(t, matches)
+}
 
 func TestTenantStatusVocabularyIsSingleSourced(t *testing.T) {
 	// The exact list is the point: a fourth lifecycle state that is not added
@@ -207,6 +279,39 @@ func TestRunTenantListActuallyAppliesStatusFilter(t *testing.T) {
 	_, err := captureOut(t, func() error { return listCmd.RunE(listCmd, []string{}) })
 	require.Error(t, err, "an unknown --status must fail the command, not print an empty list")
 	assert.Contains(t, err.Error(), "nope")
+}
+
+func TestTenantUsageCountsPersistedRunningRowsForConfiguredTenant(t *testing.T) {
+	restoreTenantFlagVars(t)
+	_, cleanup := setupTenantTestConfig(t)
+	defer cleanup()
+
+	tenantCreateOptName = "acme"
+	tenantCreateOptMaxChanges = 3
+	createCmd := findSubCmd(findSub("tenant"), "create")
+	require.NotNil(t, createCmd)
+	require.NoError(t, createCmd.RunE(createCmd, nil))
+	tm, _, err := loadTenantManager()
+	require.NoError(t, err)
+	tenantID := mustTenantByName(t, tm, "acme").ID
+
+	store, err := openStore(t.Context())
+	require.NoError(t, err)
+	for _, run := range []*state.Run{
+		{ID: "running-a", TenantID: tenantID, Status: runstatus.StatusRunning},
+		{ID: "running-b", TenantID: tenantID, Status: runstatus.StatusRunning},
+		{ID: "approved", TenantID: tenantID, Status: runstatus.StatusApproved},
+		{ID: "foreign", TenantID: "tenant-b", Status: runstatus.StatusRunning},
+	} {
+		require.NoError(t, store.CreateRun(t.Context(), run))
+	}
+	require.NoError(t, store.Close())
+
+	usageCmd := findSubCmd(findSub("tenant"), "usage")
+	require.NotNil(t, usageCmd)
+	out, err := captureOut(t, func() error { return usageCmd.RunE(usageCmd, []string{tenantID}) })
+	require.NoError(t, err)
+	assert.Contains(t, out, "Active changes:     2 / 3")
 }
 
 // --- tenant suspend --reason ------------------------------------------------
