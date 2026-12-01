@@ -29,15 +29,11 @@ import (
 // re-executed as a plugin child.
 const serveModuleChildEnv = "LEVEE_SERVE_MODULE_TEST_CHILD"
 
-func TestMain(m *testing.M) {
-	if os.Getenv(serveModuleChildEnv) != "" {
-		os.Exit(serveModuleChildMain())
-	}
-	os.Exit(m.Run())
-}
-
 // serveModuleChildMain answers the two verbs the boot path sends: the meta
 // handshake (declaring one action and idempotency) and close.
+//
+// The child's entry point is TestMain in test_home_isolation_test.go, which
+// routes this persona before doing anything else.
 func serveModuleChildMain() int {
 	scanner := bufio.NewScanner(os.Stdin)
 	enc := json.NewEncoder(os.Stdout)

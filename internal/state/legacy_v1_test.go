@@ -11,8 +11,8 @@ package state
 // anything else. A fixture that is not a real v1 database cannot exercise a
 // step that is a real v1→v6 upgrade, so this one is deliberately complete.
 //
-// The v1 shape here is derived from schema.sql by removing exactly what later
-// steps add:
+// The v1 shape here is derived from the INITIAL release's schema.sql
+// (fd6bf45), by removing exactly what later steps add:
 //   - credentials.tags        (v2)
 //   - runs.plan_json          (v3)
 //   - run_assignment table    (v4, created by the step, so absent at v1)
@@ -22,6 +22,16 @@ package state
 //   - audit prev/curr_hash    (v7)
 //   - agents table            (v8, created by the step, so absent at v1)
 //   - runs.priority           (v9)
+//
+// The two inventory tables (inventory_groups, targets) are deliberately NOT
+// in this fixture, and that is the point rather than an omission: they
+// entered schema.sql on 2026-08-25 (d2aa3c5), months after v1, so a real v1
+// database does not have them. An earlier version of this file DID declare
+// them, and that made the fixture stop being a v1 database — which hid the
+// exact defect this fixture exists to catch: the v6 step ALTERs both tables
+// without creating them first, so a genuine v1 database could not be
+// upgraded at all ("no such table: inventory_groups"). The v6 step now
+// CREATEs them (see migrate.go), and this fixture is what proves it.
 //
 // The v1 WORM triggers are reproduced WITHOUT tenant_id on purpose: that is
 // the state a real v1 database is in, and it is what forces the v6 step to
@@ -160,29 +170,6 @@ CREATE TABLE audit (
 	target     TEXT    NOT NULL DEFAULT '',
 	result     TEXT    NOT NULL,
 	timestamp  DATETIME NOT NULL
-);
-
-CREATE TABLE inventory_groups (
-	id         TEXT    PRIMARY KEY,
-	name       TEXT    NOT NULL UNIQUE,
-	parent_id  TEXT,
-	created_at TIMESTAMP NOT NULL
-);
-
-CREATE TABLE targets (
-	id              TEXT    PRIMARY KEY,
-	hostname        TEXT    NOT NULL,
-	port            INTEGER NOT NULL DEFAULT 22,
-	channel_type    TEXT    NOT NULL DEFAULT 'ssh',
-	credential_ref  TEXT    NOT NULL DEFAULT '',
-	labels          TEXT    NOT NULL DEFAULT '{}',
-	group_id        TEXT,
-	status          TEXT    NOT NULL DEFAULT 'active',
-	reachable       INTEGER NOT NULL DEFAULT 0,
-	last_checked_at TIMESTAMP,
-	created_at      TIMESTAMP NOT NULL,
-	UNIQUE (hostname, port),
-	FOREIGN KEY (group_id) REFERENCES inventory_groups (id) ON DELETE SET NULL
 );
 `
 
