@@ -112,6 +112,12 @@
 - 审计脱敏从字段名扩展到字符串值中的赋值，覆盖 `password=...`、JSON 片段、query string 与自定义敏感字段，保留 JSON/字符串引号并避免把 `passwordless`、`sort_key`、`monkey` 等普通词误删；`TraceRecord.Error` 在写入哈希链前也经过同一脱敏，真实持久化回归覆盖赋值、转义引号与 query string。
 - `GetAuditLog`、`ListAuditTraces`、`VerifyHashChain`、`GetRunReport` 的 change/run ID 统一校验可移植 ID 信封；畸形输入在 gRPC 返回 `InvalidArgument`、REST 返回 400，格式合法但不存在的 ID 仍按各端点既有语义处理（列表为空，单 run 报告为 `NotFound`）。
 
+### 新增（Windows 插件沙箱 Job Object 资源限额）
+
+- Windows 插件沙箱此前为资源限额 no-op，插件可耗尽宿主 CPU/内存。现用 Job Object 硬限制作业内存、活动进程数与 CPU 速率，并置 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`：关闭沙箱即清理整个插件进程树。新增 `SandboxConfig.MaxProcesses`（0=不限，默认不限）；`CPUQuota` 在 Windows 上映射为作业 CPU 速率并封顶 100%（单核），超过单核的配额如实截断而非静默放大。
+- 任一 Job Object 设置失败均关闭作业并降级为既有墙钟超时，同时输出 WARN；不静默假装限额生效。生命周期随每次重启释放并重建作业句柄，`Stop`/进程退出后释放，避免句柄泄漏。
+- 真实 Windows 行为红绿：查询 Job Object 断言内存/进程数/kill-on-close 与 CPU 速率标志，停止与崩溃重启分别断言旧作业句柄关闭、新句柄替换；Linux/Unix 既有语义与 cgroup 测试不变。
+
 ### 新增（Web 详情页 StartChange 与断线同键重试）
 
 - 已批准且存在存量计划的变更详情页新增「开始执行」，调用 `StartChange` 且固定 `autoApprove=false`，不为草稿或待审批提供绕过入口。接受后刷新为 running 并引导实时监控，不把 202 当成执行成功。

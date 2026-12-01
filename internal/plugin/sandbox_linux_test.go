@@ -53,7 +53,7 @@ func TestCgroupApplyLimits(t *testing.T) {
 		CPUQuota:    50 * time.Millisecond,
 	}
 	applyResourceLimits(&os.Process{Pid: pid}, cfg)
-	defer cleanupResources(&os.Process{Pid: pid})
+	defer cleanupResources(&os.Process{Pid: pid}, resourceHandle{})
 
 	dir := cgroupDirFor(pid)
 
@@ -90,7 +90,7 @@ func TestCgroupApplyLimitsNoMemory(t *testing.T) {
 	applyResourceLimits(&os.Process{Pid: pid}, SandboxConfig{
 		CPUQuota: 250 * time.Millisecond, // 2.5 cores
 	})
-	defer cleanupResources(&os.Process{Pid: pid})
+	defer cleanupResources(&os.Process{Pid: pid}, resourceHandle{})
 
 	dir := cgroupDirFor(pid)
 	cpuMax, err := os.ReadFile(filepath.Join(dir, "cpu.max"))
@@ -150,7 +150,7 @@ func TestCgroupCleanupResources(t *testing.T) {
 	kill() // process must be gone for rmdir to succeed on a non-empty group
 	// Wait briefly for the kernel to release the group.
 	for i := 0; i < 50; i++ {
-		cleanupResources(proc)
+		cleanupResources(proc, resourceHandle{})
 		if _, err := os.Stat(dir); os.IsNotExist(err) {
 			return
 		}
@@ -162,7 +162,7 @@ func TestCgroupCleanupResources(t *testing.T) {
 // TestCgroupApplyLimitsNilProcess verifies the nil guard.
 func TestCgroupApplyLimitsNilProcess(t *testing.T) {
 	applyResourceLimits(nil, SandboxConfig{MemoryLimit: 1024})
-	cleanupResources(nil)
+	cleanupResources(nil, resourceHandle{})
 }
 
 // TestFormatCpuMaxLinux directly exercises the Linux-specific helper.
