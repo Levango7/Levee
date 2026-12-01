@@ -60,7 +60,7 @@
   "learning_eligible": true,
   "content_digest": {
     "alg": "sha256",
-    "value": "abababababababababababababababababababababababababababababababab"
+    "value": "3ff1e8e1a83a66a79baeef49c5161e8015b34c9ee67f83a08c42dbcc619f24bf"
   },
   "idempotency_key": "resolution-20261130-orders-01"
 }

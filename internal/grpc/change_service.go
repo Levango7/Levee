@@ -1549,12 +1549,11 @@ func (s *ChangeService) recordFixOutcome(run *state.Run, status string) {
 	}
 }
 
-// reportOpsMeshResult reports an ALERT-DRIVEN fix's outcome back to the
-// OpsMesh platform (docs/opsmesh-integration-design.md §6.2) so it can close
-// its alert and train its recommendation engine. Runs without an alert_id
-// are skipped — there is no platform alert to resolve, and inventing one
-// would corrupt the platform's records. Best-effort: a report failure is
-// logged, never propagated — the run's verdict is already durably settled.
+// reportOpsMeshResult reports an ALERT-DRIVEN fix's outcome back to OpsMesh
+// as an independent Resolution; it never substitutes for ack/silence and does
+// not itself publish learning data. Runs without an alert_id are skipped.
+// Best-effort: a report failure is logged, never propagated — the run's verdict
+// and local audit conclusion are already durably settled.
 func (s *ChangeService) reportOpsMeshResult(ctx context.Context, run *state.Run, status string) {
 	if s.opsMesh == nil || run == nil {
 		return
@@ -1573,6 +1572,17 @@ func (s *ChangeService) reportOpsMeshResult(ctx context.Context, run *state.Run,
 		if st.Status == runstatus.StatusFailed {
 			failed++
 		}
+	}
+	resolution, buildErr := s.buildOpsMeshResolution(ctx, run, status, steps)
+	if buildErr != nil {
+		log.Warn("opsmesh: build v1 resolution failed; result remains local", "run_id", run.ID, "alert_id", alertID, "error", buildErr)
+		return
+	}
+	if resolution != nil {
+		if rerr := s.opsMesh.ReportResolution(ctx, alertID, resolution); rerr != nil {
+			log.Warn("opsmesh: report v1 resolution failed", "run_id", run.ID, "alert_id", alertID, "resolution_id", resolution.ResolutionID, "error", rerr)
+		}
+		return
 	}
 	result := &opsmesh.FixResult{
 		AlertID:      alertID,

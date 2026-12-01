@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 新增（ai-change/v1 Resolution 生产回传）
+
+- `contracts/ai-change/v1` 现在提供 Go 类型、封闭 JSON Schema、RFC 8785/JCS 摘要及语义校验；修正官方成功样例的占位 `content_digest`，由双仓测试重算并固定真实摘要。
+- `internal/opsmesh` 新增 `ReportResolution` 与可选 receipt 回执：旧 `ReportResult` 任意 2xx 行为不变；v1 的 200/204、摘要核验、404 与 stale/duplicate 语义分别处理。
+- 带真实 `proposal_id` 的 ChangeService Run 使用完整 Run/Step/审计事实生成 v1；执行完成不再直接等于业务验证或学习成功。无独立验证时明确 `unknown`，审计链未验证时 `verified=false`，证据不携带 Params、stdout、stderr 或凭据。旧 Run 继续走兼容入口，投递失败不改变本地已落定结果。
+- OpsMesh 真实进程联合验收通过：旧格式、v1 接收、低 sequence 拒绝覆盖和幂等重放均获预期回执；真实 MySQL/PG 迁移与并发测试覆盖持久化侧。
+
 ### 文档（AI 变更跨产品契约与权力边界）
 
 - 新增 ADR-010：AI 进入证据到提案的价值链，不进入审批/执行/审计信任链；明确 LEVEE 与 OpsMesh 的事实所有权、权力矩阵、风险单调升级、审批制品绑定和失败语义。
