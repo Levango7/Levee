@@ -93,6 +93,8 @@ func renderCodeScale(root string) string {
 
 	var b strings.Builder
 	b.WriteString("<!-- 本块由 internal/docgen 实测 internal/ 下的 Go 源码生成，请勿手工编辑。 -->\n")
+	b.WriteString("<!-- 口径：internal/ 下全部 .go 文件（含子包），排除 _test.go，物理行含空行。 -->\n")
+	b.WriteString("<!-- 刷新：go run ./internal/docgen -->\n")
 	fmt.Fprintf(&b, "与编排直接相关的包（%s）共 **%d** 行非测试代码，\n",
 		strings.Join(orchestrationPackages, " / "), scale.Orchestration)
 	fmt.Fprintf(&b, "`internal/` 非测试代码合计 **%d** 行 —— 编排占 **%.1f%%**。\n",
