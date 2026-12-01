@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 文档（代码规模与版本口径改为实测生成，杜绝再漂移）
+
+- **代码规模占比改为自动生成**：README 与 `docs/product-positioning.md` 里"编排相关包占多大比例"原先是手写数字，已漂移过两次且两份文档互相矛盾——README 写 `16%`（实测 8 个包 15,256 行 / `internal/` 96,358 行 = 15.8%），定位文档写"约三成"，而同一棵树上相差近一倍。现由 `internal/docgen` 新增的 `code-scale` 块实测生成，两份文档嵌入**同一个渲染器**的同一段正文，从结构上不可能不一致。
+- **口径与历史数字可比**（实测反推确认，非推测）：历史数字测于 `378f186`（2026-10-02），当时递归物理行 96,125 ≈ 声称的 96,358，编排 8 包 15,211 ≈ 声称的 15,256，占比同为 15.8% ⇒ 历史口径是**递归、含空行的物理行**。生成块沿用该口径，并**递归进子包**（`channel/ssh`、`channel/winrm`、`channel/local`、`diagnosis/llm_diag`、`diagnosis/topology`、`executor/sqlguard`、`grpc/pb`、`itsm/jira`、`notify/chatopsbridge`、`recommend/feedback` 都是独立子包，只数包直属文件会漏掉约五分之一）。
+- **README 当前版本修正为 v1.26.1**（原先写 v1.25.0，而已发布的最新 tag 是 v1.26.1）。
+- **新增版本门禁规则 5**：`scripts/check_release_versions.py` 现在校验 README 的"当前版本"行必须等于**远端最新已发布 tag**，版本漂移即 CI 红。原先 README 的版本号是全仓唯一无人校验的版本声称——它漂移了两次都没人发现。
+- **仓库元信息同步当前定位**：GitHub 仓库描述由 2026-08 的旧口径"服务器自动运维工作流"改为高危变更治理定位（并保留"对外首面是数据库变更发布与治理核"）；补 12 个 topics（`change-management` / `sql-review` / `database` / `mysql` / `postgresql` / `sre` / `devops` / `audit` / `rollback` / `approval` / `compliance` / `infrastructure`），此前 topics 为空、描述与 README 首屏的定位不一致。
+- **配套改动**：`internal/docgen` 的块渲染器改为接收仓库根（新增的 code-scale 块需要读盘统计），既有渲染器签名同步调整；新增 `internal/docgen/codescale_test.go`（6 个用例：普查非空、统计子包、只算物理行、提交块与渲染器一致、渲染内容含占比与两个来源数）。
+
 ### 修复（旧库升级：2026-08-25 前的部署升不到 schema v6）
 
 - **根因**：`inventory_groups` 与 `targets` 两张表由 `d2aa3c5`（2026-08-25）引入 `schema.sql`，但前向迁移链从未 CREATE 过它们——它们只存在于"由 schema.sql 全新建库"的部署里。而 v6 迁移无条件 `ALTER TABLE inventory_groups/targets ADD COLUMN tenant_id`，不检查表是否存在。⇒ 任何 2026-08-25 之前建立的库升到 v6 必失败：`apply migration v6 (...): SQL logic error: no such table: inventory_groups (1)`，服务无法启动。

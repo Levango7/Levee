@@ -213,6 +213,8 @@ def main() -> int:
     # Where the per-version release notes live. Configurable so the gate's own
     # tests can point it at a fixture tree instead of the repository's.
     notes_dir = Path(sys.argv[3] if len(sys.argv) > 3 else "docs/release-notes")
+    # The README, whose "当前版本" line must name the released version.
+    readme = Path(sys.argv[4] if len(sys.argv) > 4 else "README.md")
 
     for p in (chart_dir / "Chart.yaml", chart_dir / "values.yaml", changelog):
         if not p.is_file():
@@ -295,6 +297,37 @@ def main() -> int:
             + ", ".join("v" + v for v in sorted(legacy, key=parse_version))
             + " — recorded rather than silently accepted"
         )
+
+    # Rule 5 — the README must name the version that is actually released.
+    #
+    # Why: the README is the front door, and its "当前版本" line was the one
+    # version claim in the repository that no gate checked. It drifted twice
+    # (it named v1.25.0 while v1.26.1 was the released tag), and a reader who
+    # installs by it gets an image older than the one the docs describe.
+    #
+    # Why compare against the newest RELEASED tag rather than the newest
+    # changelog section: the changelog's [Unreleased] block is by definition
+    # not a release yet, and a README that advertised it would send people to
+    # a tag that does not exist. The same reasoning as rule 3, applied to the
+    # one document a reader trusts first.
+    if readme.is_file():
+        readme_text = readme.read_text(encoding="utf-8")
+        m = re.search(r"^当前版本\s+v?([0-9][0-9.]*)\s*[。.]", readme_text, re.MULTILINE)
+        if not m:
+            fail(
+                f"README.md does not state the current version (expected a line "
+                f"starting with '当前版本 vX.Y.Z'); the front door must name the "
+                f"version it describes (newest released tag: {newest_tag})"
+            )
+        else:
+            readme_version = m.group(1)
+            if parse_version(readme_version) != newest_v:
+                fail(
+                    f"README.md states 当前版本 v{readme_version} but the newest "
+                    f"released tag on {source} is {newest_tag}; the README is the "
+                    f"front door, and a reader who installs by it gets an image "
+                    f"older than the one these docs describe"
+                )
 
     # Rule 4 — the release notes must not drift away from the release they
     # describe. A release note that names the wrong tag object, or points at a

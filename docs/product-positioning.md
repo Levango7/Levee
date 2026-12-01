@@ -26,7 +26,7 @@
 | --- | --- |
 | **是** | 面向生产变更的**治理控制平面**：状态机 + 版本绑定的审批 + 执行证据账本 + 补偿幂等性 + 不可变审计链 + 集群故障接管 |
 | **是** | 数据库变更的**审核楔子**：`levee sqlreview` 把一批 SQL 按 20 条自撰治理规则打成 pass/warn/fail（嵌入 Apache-2.0 解析器，规则文案全部自撰） |
-| **不是** | generic workflow / DAG 调度器。workflow 编排只是实现里的一个子系统（`internal/` 里与编排直接相关的包约三成） |
+| **不是** | generic workflow / DAG 调度器。workflow 编排只是实现里的一个子系统（`internal/` 里与编排直接相关的包占多大比例，见 §3 实测） |
 | **不是** | CMDB / 日志平台 / 告警引擎 / Agent 常驻纳管平台。这些归 OpsMesh；LEVEE 只在 OpsMesh 之上承担**高危变更**这一件事 |
 | **不是** | ArgoCD / Flux 的替代。集群内声明式交付归它们；集群外命令式高危变更归 LEVEE |
 | **不是** | 通用 AIOps / 自愈平台。AI 只做诊断、提案与候选学习，不是事实源、审批主体或执行主体 |
@@ -49,6 +49,14 @@ proto 侧已为这个语义提供了依据——
 （原登记写「53 个 RPC（40 + 13）…22 个…九个已注册服务」，`AgentService` 与 `levee_extra.proto`
 里的一批 RPC 是之后加的；本块由 [`internal/docgen`](../internal/docgen/docgen.go) 从已编译的
 proto 描述符生成，计数不再手工回填。）
+
+编排相关代码在 `internal/` 里占多大比例，是"它不是一台 workflow 引擎"这句话的量化依据；
+该比例由实测生成，与 README 同源：
+<!-- BEGIN GENERATED: code-scale -->
+<!-- 本块由 internal/docgen 实测 internal/ 下的 Go 源码生成，请勿手工编辑。 -->
+与编排直接相关的包（batch / cluster / dispatch / dsl / engine / executor / plan / wiring）共 **23263** 行非测试代码，
+`internal/` 非测试代码合计 **129034** 行 —— 编排占 **18.0%**。
+<!-- END GENERATED: code-scale -->
 
 ## 4. 角色与核心场景
 
