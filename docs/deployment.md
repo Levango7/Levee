@@ -31,7 +31,7 @@ LEVEE 是单二进制程序，按角色拆分为三类常驻进程，可按需�
 
 ## 2. 前置要求
 
-- 操作系统：Linux（推荐）/ macOS / Windows。Linux 下插件沙箱可启用 cgroup v2 硬限制（需 `/sys/fs/cgroup` 可写），不可用时自动降级为墙钟超时并输出 WARN。
+- 操作系统：Linux（推荐）/ macOS / Windows。Linux 下插件沙箱可启用 cgroup v2 硬限制（需 `/sys/fs/cgroup` 可写）；Windows 下插件沙箱启用 Job Object 硬限制（作业内存、活动进程数、CPU 速率上限 100%，关闭时清理进程树）。两者不可用或设置失败时自动降级为墙钟超时并输出 WARN。
 - 存储：单机默认 SQLite（内嵌，无外部依赖）；集群需一个可达的 PostgreSQL 实例。
 - 网络：API 节点之间、CLI/Web 到 API 节点的连通性；SSH/WinRM 到目标机的连通性。
 - 凭据主密码：`LEVEE_MASTER_PASSWORD` 环境变量，运行时注入，**不落盘**。

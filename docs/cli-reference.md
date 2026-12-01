@@ -2399,7 +2399,7 @@ levee serve [--addr <a>] [--http-addr <a>] [--tls-cert <c>] [--tls-key <k>] [--t
 - CORS 默认拒绝所有跨域请求；同源请求不受影响；需要跨域时用 `--cors-origin` 白名单
 - 限流触发时返回 HTTP 429 并附带 `Retry-After`
 - 每个 REST 响应携带 `X-Request-Id`（可由客户端传入复用）；gRPC 日志含 `request_id` 字段，支持链路关联
-- Linux 上插件沙箱经 cgroup v2 强制内存/CPU 限额（需 /sys/fs/cgroup 可写）；不可用时降级为仅墙钟超时并输出 WARN
+- Linux 上插件沙箱经 cgroup v2 强制内存/CPU 限额（需 /sys/fs/cgroup 可写）；Windows 上经 Job Object 强制作业内存、活动进程数与 CPU 速率（速率上限 100%，kill-on-close 清理进程树）；不可用或设置失败时降级为仅墙钟超时并输出 WARN
 
 **示例**
 

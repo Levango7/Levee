@@ -21,11 +21,12 @@ import (
 //
 // The wall-clock timeout (SandboxConfig.Timeout) remains the universal
 // safety net across all platforms.
-func applyResourceLimits(_ *os.Process, cfg SandboxConfig) {
+func applyResourceLimits(_ *os.Process, cfg SandboxConfig) resourceHandle {
 	if cfg.MemoryLimit > 0 {
 		log.Warn("sandbox: memory limit is informational on this platform; child processes are not constrained by rlimit",
 			"memory_limit", cfg.MemoryLimit)
 	}
+	return resourceHandle{}
 }
 
 // doTerminate sends SIGTERM to the process on Unix.
@@ -46,4 +47,4 @@ func doKill(p *os.Process) error {
 
 // cleanupResources releases per-process platform resources (cgroups, job
 // objects). Other Unix platforms track no such resources: nothing to do.
-func cleanupResources(_ *os.Process) {}
+func cleanupResources(_ *os.Process, _ resourceHandle) {}

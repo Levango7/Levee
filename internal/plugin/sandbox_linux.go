@@ -33,16 +33,16 @@ func cgroupV2Available() bool {
 // applyResourceLimits places the plugin process under cgroup v2 memory
 // and CPU limits. It never fails the caller: on any error it logs and
 // leaves the wall-clock timeout as the remaining safety net.
-func applyResourceLimits(p *os.Process, cfg SandboxConfig) {
+func applyResourceLimits(p *os.Process, cfg SandboxConfig) resourceHandle {
 	if p == nil {
-		return
+		return resourceHandle{}
 	}
 	if cfg.MemoryLimit <= 0 && cfg.CPUQuota <= 0 {
-		return
+		return resourceHandle{}
 	}
 	if !cgroupV2Available() {
 		log.Warn("plugin sandbox: cgroup v2 unavailable, resource limits not enforced")
-		return
+		return resourceHandle{}
 	}
 
 	dir := cgroupDirFor(p.Pid)
@@ -52,7 +52,7 @@ func applyResourceLimits(p *os.Process, cfg SandboxConfig) {
 	if err := os.Mkdir(dir, 0o750); err != nil && !os.IsExist(err) {
 		log.Warn("plugin sandbox: create cgroup failed",
 			"pid", p.Pid, "dir", dir, "error", err.Error())
-		return
+		return resourceHandle{}
 	}
 	cleanup := func() { _ = os.Remove(dir) }
 
@@ -60,14 +60,14 @@ func applyResourceLimits(p *os.Process, cfg SandboxConfig) {
 		if err := writeCgroupFile(dir, "memory.max", fmt.Sprintf("%d", cfg.MemoryLimit)); err != nil {
 			log.Warn("plugin sandbox: set memory.max failed", "pid", p.Pid, "error", err.Error())
 			cleanup()
-			return
+			return resourceHandle{}
 		}
 	}
 	if cfg.CPUQuota > 0 {
 		if err := writeCgroupFile(dir, "cpu.max", formatCPUMax(cfg.CPUQuota)); err != nil {
 			log.Warn("plugin sandbox: set cpu.max failed", "pid", p.Pid, "error", err.Error())
 			cleanup()
-			return
+			return resourceHandle{}
 		}
 	}
 
@@ -78,8 +78,9 @@ func applyResourceLimits(p *os.Process, cfg SandboxConfig) {
 	if err := writeCgroupFile(dir, "cgroup.procs", fmt.Sprintf("%d", p.Pid)); err != nil {
 		log.Warn("plugin sandbox: attach pid to cgroup failed", "pid", p.Pid, "error", err.Error())
 		cleanup()
-		return
+		return resourceHandle{}
 	}
+	return resourceHandle{}
 }
 
 // cgroupDirFor returns the dedicated cgroup directory for a plugin pid.
@@ -91,7 +92,7 @@ func cgroupDirFor(pid int) string {
 // reaped. It is invoked by Sandbox.Stop on every platform; on Linux the
 // rmdir succeeds once the group is empty (the process is dead), and is a
 // harmless no-op failure otherwise.
-func cleanupResources(p *os.Process) {
+func cleanupResources(p *os.Process, _ resourceHandle) {
 	if p == nil {
 		return
 	}
