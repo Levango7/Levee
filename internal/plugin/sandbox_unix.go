@@ -47,4 +47,6 @@ func doKill(p *os.Process) error {
 
 // cleanupResources releases per-process platform resources (cgroups, job
 // objects). Other Unix platforms track no such resources: nothing to do.
-func cleanupResources(_ *os.Process, _ resourceHandle) {}
+func cleanupResources(_ *os.Process, h resourceHandle) {
+	_ = h.job
+}

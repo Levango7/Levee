@@ -5,6 +5,7 @@ package plugin
 import (
 	"context"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 	"unsafe"
@@ -141,13 +142,20 @@ func TestSandboxStopReleasesJobObject(t *testing.T) {
 }
 
 func TestSandboxRestartReplacesJobObject(t *testing.T) {
-	bin := writeExitScript(t, 1)
+	marker := filepath.Join(t.TempDir(), "restarted.marker")
+	// First invocation creates the marker and exits 1; the
+	// replacement sees the marker and stays alive, so the test can
+	// observe the new generation instead of racing its instant
+	// second crash.
+	body := `if not "%PLUGIN_RESTART_MARKER%"=="" if exist "%PLUGIN_RESTART_MARKER%" (ping -n 6 127.0.0.1 >nul) else (echo. > "%PLUGIN_RESTART_MARKER%" & exit 1)`
+	bin := writeScript(t, body)
 	cfg := DefaultSandboxConfig()
 	cfg.MemoryLimit = 64 * 1024 * 1024
 	cfg.MaxRestarts = 1
 	cfg.RestartDelay = 10 * time.Millisecond
 
-	sb := NewSandbox("job-restart", bin, nil, nil, cfg, nil)
+	sb := NewSandbox("job-restart", bin, nil,
+		[]string{"PLUGIN_RESTART_MARKER=" + marker}, cfg, nil)
 	require.NoError(t, sb.Start(context.Background()))
 	oldJob := sb.resource.job
 	require.NotZero(t, oldJob)
