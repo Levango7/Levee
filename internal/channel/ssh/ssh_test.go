@@ -1106,6 +1106,63 @@ func TestDefaultConfigAuthMethodIsHonouredOrFailsClosed(t *testing.T) {
 	assert.NotEmpty(t, methods)
 }
 
+func TestDefaultKeyPathIsFallbackOnly(t *testing.T) {
+	prev := currentDefaults()
+	t.Cleanup(func() {
+		SetDefaultConfig(prev.strict, prev.knownHosts, prev.becomeMethod, prev.becomeUser, prev.authMethod, prev.port, prev.connectTimeout)
+		SetDefaultKeyPath(prev.keyPath)
+	})
+	SetDefaultConfig(true, "", "", "", "", 0, 0)
+
+	defaultKey := throwawayKey(t)
+	SetDefaultKeyPath(defaultKey)
+	cfg := NewConfig()
+	assert.Equal(t, defaultKey, cfg.KeyPath)
+
+	methods, err := (&SSHChannel{cfg: cfg}).buildAuthMethods(channel.CredentialRef{Username: "u"})
+	require.NoError(t, err)
+	assert.NotEmpty(t, methods, "a credential with no auth material uses the configured default key")
+
+	explicitKey := throwawayKey(t)
+	SetDefaultKeyPath(filepath.Join(t.TempDir(), "missing-default-key"))
+	methods, err = (&SSHChannel{cfg: cfg}).buildAuthMethods(channel.CredentialRef{Username: "u", KeyPath: explicitKey})
+	require.NoError(t, err)
+	assert.NotEmpty(t, methods, "an explicit credential key must win over the global default")
+
+	SetDefaultConfig(true, "", "", "", "key", 0, 0)
+	SetDefaultKeyPath(defaultKey)
+	cfg = NewConfig()
+	methods, err = (&SSHChannel{cfg: cfg}).buildAuthMethods(channel.CredentialRef{Username: "u", Password: "p"})
+	require.NoError(t, err)
+	assert.NotEmpty(t, methods, "an explicitly pinned key method may use the configured default key")
+
+	SetDefaultConfig(true, "", "", "", "", 0, 0)
+	SetDefaultKeyPath(filepath.Join(t.TempDir(), "missing-default-key"))
+	cfg = NewConfig()
+	methods, err = (&SSHChannel{cfg: cfg}).buildAuthMethods(channel.CredentialRef{Username: "u", Password: "p"})
+	require.NoError(t, err)
+	assert.NotEmpty(t, methods, "an explicit password credential keeps inferred password auth")
+}
+
+func TestDefaultPoolSizeIsFallbackOnly(t *testing.T) {
+	prev := currentDefaults()
+	t.Cleanup(func() { SetDefaultPoolSize(prev.poolSize) })
+
+	SetDefaultPoolSize(9)
+	pool := NewPool(PoolConfig{})
+	t.Cleanup(func() { _ = pool.Close() })
+	assert.Equal(t, 9, pool.cfg.MaxPerTarget)
+
+	explicit := NewPool(PoolConfig{MaxPerTarget: 2})
+	t.Cleanup(func() { _ = explicit.Close() })
+	assert.Equal(t, 2, explicit.cfg.MaxPerTarget, "an explicit pool config wins over the global default")
+
+	SetDefaultPoolSize(0)
+	historical := NewPool(PoolConfig{})
+	t.Cleanup(func() { _ = historical.Close() })
+	assert.Equal(t, DefaultMaxPerTarget, historical.cfg.MaxPerTarget)
+}
+
 // TestEffectiveConnectTimeoutSemantics pins the three timeout modes at the
 // wire boundary: unset → the channel default, positive → verbatim, negative
 // → "no timeout" (zero). The negative case matters: net.Dialer treats a

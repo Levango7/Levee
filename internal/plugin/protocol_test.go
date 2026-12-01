@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -55,6 +57,16 @@ func TestMain(m *testing.M) {
 //	           body for never-uploaded paths), disconnect and close are
 //	           acknowledged.
 func protocolChildMain(mode string) int {
+	if mode == "startup-marker" {
+		if err := os.WriteFile(os.Getenv("LEVEE_PLUGIN_STARTUP_MARKER"), []byte("started"), 0o600); err != nil {
+			return 1
+		}
+		return 0
+	}
+	if mode == "startup-block" {
+		time.Sleep(30 * time.Second)
+		return 0
+	}
 	scanner := bufio.NewScanner(os.Stdin)
 	// The plugin-side contract is lines up to 1 MiB (the examples set this
 	// explicitly, and the host's transfer payloads are sized to fit): without
@@ -299,6 +311,47 @@ func protocolChildMain(mode string) int {
 		}
 	}
 	return 0
+}
+
+func TestStartPluginProcRefusesCanceledContext(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "started")
+	t.Setenv(childEnvKey, "startup-marker")
+	t.Setenv("LEVEE_PLUGIN_STARTUP_MARKER", marker)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	proc, err := startPluginProc(ctx, os.Args[0])
+	if proc != nil {
+		proc.reap()
+	}
+	require.ErrorIs(t, err, context.Canceled)
+	_, statErr := os.Stat(marker)
+	require.ErrorIs(t, statErr, os.ErrNotExist, "a canceled start must not launch the plugin")
+}
+
+func TestStartPluginProcCancellationDuringStartKillsChild(t *testing.T) {
+	t.Setenv(childEnvKey, "startup-block")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	proc, err := startPluginProcWithStarter(ctx, os.Args[0], func(cmd *exec.Cmd) error {
+		cancel()
+		return cmd.Start()
+	})
+	require.NoError(t, err)
+	require.NotNil(t, proc)
+	defer func() { _ = proc.stdin.Close() }()
+
+	done := make(chan error, 1)
+	go func() { done <- proc.cmd.Wait() }()
+	select {
+	case err := <-done:
+		require.Error(t, err, "a context canceled during Start must kill the child")
+	case <-time.After(2 * time.Second):
+		_ = proc.cmd.Process.Kill()
+		<-done
+		t.Fatal("a context canceled during Start left the child running")
+	}
 }
 
 // A plugin that speaks the protocol answers the handshake with its identity

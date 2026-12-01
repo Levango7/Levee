@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 )
 
@@ -88,7 +89,7 @@ func doPost(ctx context.Context, client *http.Client, url string, payload []byte
 			return fmt.Errorf("chatops: http post: %w", ctx.Err())
 		}
 	}
-	return fmt.Errorf("chatops: http post %q: %w (last: %v)", url, ErrHTTPFailed, lastErr)
+	return fmt.Errorf("chatops: http post: %w (last: %w)", ErrHTTPFailed, lastErr)
 }
 
 // doOnePost performs a single HTTP POST.
@@ -101,8 +102,8 @@ func doPost(ctx context.Context, client *http.Client, url string, payload []byte
 // controlled text into the package at all — see ingress.go. Suppressed per
 // line with the reason rather than by widening the CI exclusion list, which
 // would hide a real SSRF (a tainted URL) in the future.
-func doOnePost(ctx context.Context, client *http.Client, url string, payload []byte, headers map[string]string) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload)) // #nosec G704 -- url is the configured webhook; tainted text is the body, not the target
+func doOnePost(ctx context.Context, client *http.Client, targetURL string, payload []byte, headers map[string]string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload)) // #nosec G704 -- url is the configured webhook; tainted text is the body, not the target
 	if err != nil {
 		return fmt.Errorf("chatops: build request: %w", err)
 	}
@@ -113,6 +114,10 @@ func doOnePost(ctx context.Context, client *http.Client, url string, payload []b
 
 	resp, err := client.Do(req) // #nosec G704 -- same sink: tainted data is the request body, the target is operator-configured
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
 		return fmt.Errorf("chatops: do request: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()

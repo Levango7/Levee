@@ -70,6 +70,7 @@ type DecisionRouter struct {
 	approvals *approval.Service
 	changes   *grpc.ChangeService
 	resolve   IdentityResolver
+	admit     func(context.Context, string) (context.Context, error)
 }
 
 // NewDecisionRouter wires the verbs. resolve may be nil (every decision is
@@ -80,6 +81,13 @@ func NewDecisionRouter(appr *approval.Service, change *grpc.ChangeService, resol
 		resolve = func(chatops.IncomingMessage) string { return "" }
 	}
 	return &DecisionRouter{approvals: appr, changes: change, resolve: resolve}
+}
+
+// WithAdmission installs the request tenant/lifecycle check used by every
+// run-scoped verb. It runs before approval state is read or changed.
+func (r *DecisionRouter) WithAdmission(admit func(context.Context, string) (context.Context, error)) *DecisionRouter {
+	r.admit = admit
+	return r
 }
 
 // Handlers returns the verb → handler map to register on the command
@@ -98,6 +106,10 @@ func (r *DecisionRouter) approve(ctx context.Context, msg chatops.IncomingMessag
 	runID := strings.TrimSpace(firstArg(args))
 	if runID == "" {
 		return chatops.CommandResult{Reply: "用法：/levee approve <变更 ID>"}, nil
+	}
+	ctx, refusal := r.admitContext(ctx, runID)
+	if refusal != "" {
+		return chatops.CommandResult{Reply: refusal}, nil
 	}
 	subject, refusal := r.subject(msg)
 	if refusal != "" {
@@ -142,6 +154,10 @@ func (r *DecisionRouter) reject(ctx context.Context, msg chatops.IncomingMessage
 	if runID == "" {
 		return chatops.CommandResult{Reply: "用法：/levee reject <变更 ID> --reason <原因>"}, nil
 	}
+	ctx, refusal := r.admitContext(ctx, runID)
+	if refusal != "" {
+		return chatops.CommandResult{Reply: refusal}, nil
+	}
 	subject, refusal := r.subject(msg)
 	if refusal != "" {
 		return chatops.CommandResult{Reply: refusal}, nil
@@ -173,15 +189,19 @@ func (r *DecisionRouter) reject(ctx context.Context, msg chatops.IncomingMessage
 	return chatops.CommandResult{Reply: reply}, nil
 }
 
-func (r *DecisionRouter) status(_ context.Context, _ chatops.IncomingMessage, args []string) (chatops.CommandResult, error) {
+func (r *DecisionRouter) status(ctx context.Context, _ chatops.IncomingMessage, args []string) (chatops.CommandResult, error) {
 	runID := strings.TrimSpace(firstArg(args))
 	if runID == "" {
 		return chatops.CommandResult{Reply: "用法：/levee status <变更 ID>"}, nil
 	}
+	ctx, refusal := r.admitContext(ctx, runID)
+	if refusal != "" {
+		return chatops.CommandResult{Reply: refusal}, nil
+	}
 	if r.approvals == nil {
 		return chatops.CommandResult{Reply: "审批服务未配置，无法查询审批状态。"}, nil
 	}
-	a, err := r.approvals.ApprovalForRun(context.Background(), runID)
+	a, err := r.approvals.ApprovalForRun(ctx, runID)
 	if err != nil {
 		return chatops.CommandResult{Reply: fmt.Sprintf("查询 %s 审批状态失败：%v", runID, err)}, nil
 	}
@@ -204,6 +224,17 @@ func (r *DecisionRouter) status(_ context.Context, _ chatops.IncomingMessage, ar
 }
 
 // --- helpers ---------------------------------------------------------------
+
+func (r *DecisionRouter) admitContext(ctx context.Context, runID string) (context.Context, string) {
+	if r.admit == nil {
+		return ctx, ""
+	}
+	ctx, err := r.admit(ctx, runID)
+	if err != nil {
+		return ctx, "租户不可用或已停用，本次操作未执行。"
+	}
+	return ctx, ""
+}
 
 // subject resolves the acting identity or explains why there is none. An
 // empty resolution is refused, not defaulted: the audit log must be able

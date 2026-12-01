@@ -29,12 +29,15 @@ import (
 // discovered by silently skipping would strand deliveries with no word of
 // why.
 func buildServePluginNotifiers(ctx context.Context, cfg *config.Config) ([]notify.Notifier, error) {
-	regPath := pluginRegistryPath(cfg)
-	if _, err := os.Stat(regPath); err != nil {
+	exists, err := pluginRegistryExists(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("serve: notifier plugin registry: %w", err)
+	}
+	if !exists {
 		return nil, nil
 	}
 
-	registry, err := plugin.NewRegistry(ctx, regPath)
+	registry, err := plugin.NewRegistry(ctx, pluginRegistryPath(cfg))
 	if err != nil {
 		return nil, fmt.Errorf("serve: open plugin registry: %w", err)
 	}

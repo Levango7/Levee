@@ -15,7 +15,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
 
 	"github.com/nexus/levee/internal/config"
 	"github.com/nexus/levee/internal/dsl"
@@ -37,13 +36,16 @@ func declaredPluginActionPolicy(ctx context.Context, cfg *config.Config) (dsl.Pl
 	if cfg == nil {
 		return dsl.PluginActionPolicy{}, nil
 	}
-	regPath := pluginRegistryPath(cfg)
-	if _, err := os.Stat(regPath); err != nil {
+	exists, err := pluginRegistryExists(cfg)
+	if err != nil {
+		return dsl.PluginActionPolicy{}, err
+	}
+	if !exists {
 		return dsl.PluginActionPolicy{}, nil
 	}
-	registry, err := plugin.NewRegistry(ctx, regPath)
+	registry, err := plugin.NewRegistry(ctx, pluginRegistryPath(cfg))
 	if err != nil {
-		return dsl.PluginActionPolicy{}, fmt.Errorf("plugin action classification: open registry %q: %w", regPath, err)
+		return dsl.PluginActionPolicy{}, fmt.Errorf("plugin action classification: open registry %q: %w", pluginRegistryPath(cfg), err)
 	}
 	defer func() { _ = registry.Close() }()
 

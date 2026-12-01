@@ -311,9 +311,9 @@ type SSHConfig struct {
 	// historical behaviour. A non-empty value is honoured verbatim and fails
 	// closed when the credential cannot serve it.
 	AuthMethod string `json:"auth_method"       mapstructure:"auth_method"` // "" | key | password | key+password | password+key
-	// KeyPath is expanded and validated here, but it is not forwarded to the
-	// SSH transport: the resolved credential's KeyPath governs authentication
-	// (see D-9 in docs/blocked-items.md).
+	// KeyPath is the fallback private-key path. The resolved credential's
+	// KeyPath always wins; this value is used only when the credential carries
+	// no key and key authentication is requested or inferred.
 	KeyPath         string `json:"key_path"          mapstructure:"key_path"`
 	KnownHosts      string `json:"known_hosts"       mapstructure:"known_hosts"`
 	StrictHostCheck bool   `json:"strict_host_check" mapstructure:"strict_host_check"`
@@ -323,7 +323,10 @@ type SSHConfig struct {
 	// channel's own semantics, now reachable from the config instead of only
 	// from code.
 	ConnectTimeout time.Duration `json:"connect_timeout"   mapstructure:"connect_timeout"`
-	PoolSize       int           `json:"pool_size"         mapstructure:"pool_size"`
+	// PoolSize is the fallback per-target concurrency cap for direct
+	// ssh.NewPool callers. Zero is unset; an explicit PoolConfig.MaxPerTarget
+	// wins. The production serve path currently creates no SSH pool.
+	PoolSize int `json:"pool_size"         mapstructure:"pool_size"`
 	// BecomeMethod enables privilege escalation for Exec: "" (default,
 	// disabled) or "sudo". Any other value fails closed at Exec time.
 	BecomeMethod string `json:"become_method" mapstructure:"become_method"`
@@ -880,8 +883,8 @@ func Validate(cfg *Config) error { //nolint:gocyclo // inherently complex: valid
 	// timeout, positive = the override. All three are the channel's own
 	// semantics, so nothing to validate here — the channel is the authority.
 
-	if cfg.Channel.SSH.PoolSize <= 0 {
-		problems = append(problems, "channel.ssh.pool_size must be > 0")
+	if cfg.Channel.SSH.PoolSize < 0 {
+		problems = append(problems, "channel.ssh.pool_size must be 0 (unset) or > 0")
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.Channel.SSH.BecomeMethod)) {
 	case "", "sudo":
@@ -1077,7 +1080,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("channel.ssh.known_hosts", "~/.ssh/known_hosts")
 	v.SetDefault("channel.ssh.strict_host_check", true)
 	v.SetDefault("channel.ssh.connect_timeout", 0)
-	v.SetDefault("channel.ssh.pool_size", 10)
+	v.SetDefault("channel.ssh.pool_size", 0)
 
 	// Channel.WinRM — "unset" (0/"") keeps the channel's historical defaults
 	// (port 5985/5986 by HTTPS, transport negotiate, TCP timeout 30s, pool 3).

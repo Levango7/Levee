@@ -7,17 +7,11 @@ package main
 // sections are validated at load time — a bad value fails the boot with a
 // named message — which reads exactly like a setting that does something.
 // It does not. Measured on 2026-11-18: of the thirteen fields, only four
-// originally reached a transport (strict_host_check, known_hosts,
-// become_method, become_user). The D-9 wiring then connected SSH auth_method,
-// port, connect_timeout (total seven) and — in a later pass — all four
-// channel.winrm.* fields via winrm.SetDefaultConfig, bringing the wired total
-// to eleven. The registered WinRM factory now reads those defaults at Create
-// time instead of a stale Config{} snapshot. The remaining two are validated
-// and then dropped on the floor:
-//
-//   - channel.ssh.key_path — the key path comes from the resolved
-//     credential (CredentialRef.KeyPath), not from the config file;
-//   - channel.ssh.pool_size — the SSH pool carries its own defaults.
+// originally reached a transport. D-9 subsequently connected all thirteen:
+// SSH key_path is a credential-safe fallback and pool_size reaches direct
+// pool callers (serve builds no SSH pool); all four WinRM fields are wired.
+// The registered WinRM factory reads defaults at Create time instead of a
+// stale Config{} snapshot.
 //
 // A knob that validates but does nothing is the worst shape a setting can
 // have: the operator gets a boot-time error when they spell it wrong, and
@@ -58,19 +52,7 @@ import (
 //
 // Keys are the selector the wiring check looks for, i.e.
 // `Channel.<section>.<Field>`.
-var knownUnwiredChannelConfig = map[string]string{
-	"Channel.SSH.KeyPath": "the private key path comes from the resolved credential " +
-		"(channel.CredentialRef.KeyPath), not from the config file; the config value " +
-		"is expanded and validated but not forwarded to the transport.",
-	"Channel.SSH.PoolSize": "the SSH connection pool carries its own defaults " +
-		"(internal/channel/ssh/pool.go); the config value is not forwarded.",
-	// WinRM port/transport/connect_timeout/pool_size are all forwarded via
-	// winrm.SetDefaultConfig (D-9); the registered factory reads process
-	// defaults at Create time. NOTE: pool_size only reaches DIRECT winrm.NewPool
-	// callers via DefaultPoolSize — the production serve path builds no WinRM
-	// pool, so its runtime effect there is nil (documented in cmd_serve.go and
-	// CHANGELOG). The wiring itself is real; the reach is honestly scoped.
-}
+var knownUnwiredChannelConfig = map[string]string{}
 
 // channelConfigSelectors enumerates every field of the channel config
 // sections by reflection, so a field added to the config structs shows up

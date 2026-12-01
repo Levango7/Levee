@@ -63,6 +63,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/nexus/levee/internal/channel"
@@ -95,6 +96,11 @@ func (Module) Idempotent() bool { return false }
 
 // Execute dispatches to query / pt_osc / replica_switch based on action.
 func (m *Module) Execute(ctx context.Context, action string, input executor.ModuleInput) (*executor.ModuleOutput, error) {
+	if port, ok := stringOk(input.Args, "port"); ok && port != "" {
+		if err := validatePort(port); err != nil {
+			return nil, err
+		}
+	}
 	switch action {
 	case "query":
 		return m.query(ctx, input)
@@ -114,6 +120,14 @@ func (m *Module) Execute(ctx context.Context, action string, input executor.Modu
 }
 
 // --- shared plumbing --------------------------------------------------------
+
+func validatePort(port string) error {
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("mysql: invalid port %q: must be a decimal number from 1 to 65535", port)
+	}
+	return nil
+}
 
 // mysqlConn captures the connection parameters shared by every action.
 type mysqlConn struct {

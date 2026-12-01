@@ -5,12 +5,14 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/nexus/levee/internal/grpc/pb"
+	"github.com/nexus/levee/internal/plan"
 	"github.com/nexus/levee/internal/state"
 )
 
@@ -50,11 +52,21 @@ func newExecutorTestStore(t *testing.T, run *state.Run) state.Store {
 	return store
 }
 
+func newInterruptedTestStore(t *testing.T) state.Store {
+	t.Helper()
+	planJSON, err := json.Marshal(&plan.Plan{Batches: []plan.Batch{
+		{Index: 0, Targets: []string{"db-a"}},
+		{Index: 1, Targets: []string{"db-a", "db-b"}},
+	}})
+	require.NoError(t, err)
+	return newExecutorTestStore(t, &state.Run{ID: "r1", Status: "interrupted", PlanJSON: string(planJSON)})
+}
+
 func TestExecute_InterruptedRun_ResumesViaRetry(t *testing.T) {
 	svc := &fakeChangeService{
 		retryResp: &pb.Change{Status: "completed"},
 	}
-	store := newExecutorTestStore(t, &state.Run{ID: "r1", Status: "interrupted"})
+	store := newInterruptedTestStore(t)
 
 	ex := &grpcChangeExecutor{svc: svc, store: store}
 	result, err := ex.Execute(context.Background(), "r1")
@@ -65,6 +77,8 @@ func TestExecute_InterruptedRun_ResumesViaRetry(t *testing.T) {
 	assert.False(t, svc.applyCalled, "interrupted run must NOT go through ApplyChange")
 	assert.False(t, svc.retryReq.GetReplan(), "resume must not replan")
 	assert.Equal(t, "r1", svc.retryReq.GetChangeId())
+	assert.Equal(t, []string{"db-a", "db-b"}, svc.retryReq.GetTargetHosts(),
+		"internal resume must narrow against the complete persisted plan, not an empty subset")
 }
 
 func TestExecute_FreshRun_GoesThroughApply(t *testing.T) {
@@ -103,7 +117,7 @@ func TestExecute_RetryRolledBack(t *testing.T) {
 	svc := &fakeChangeService{
 		retryResp: &pb.Change{Status: "rolled_back"},
 	}
-	store := newExecutorTestStore(t, &state.Run{ID: "r1", Status: "interrupted"})
+	store := newInterruptedTestStore(t)
 
 	ex := &grpcChangeExecutor{svc: svc, store: store}
 	result, err := ex.Execute(context.Background(), "r1")
@@ -124,7 +138,7 @@ func TestExecute_RetryPartialVerdictMapsToFailed(t *testing.T) {
 			svc := &fakeChangeService{
 				retryResp: &pb.Change{Status: st},
 			}
-			store := newExecutorTestStore(t, &state.Run{ID: "r1", Status: "interrupted"})
+			store := newInterruptedTestStore(t)
 
 			ex := &grpcChangeExecutor{svc: svc, store: store}
 			result, err := ex.Execute(context.Background(), "r1")
@@ -146,7 +160,7 @@ func TestExecute_RetryNonTerminalStatusMapsToFailed(t *testing.T) {
 			svc := &fakeChangeService{
 				retryResp: &pb.Change{Status: st},
 			}
-			store := newExecutorTestStore(t, &state.Run{ID: "r1", Status: "interrupted"})
+			store := newInterruptedTestStore(t)
 
 			ex := &grpcChangeExecutor{svc: svc, store: store}
 			result, err := ex.Execute(context.Background(), "r1")

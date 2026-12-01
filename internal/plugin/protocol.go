@@ -143,6 +143,13 @@ type pluginProc struct {
 // parent (the caller supplies the deadline via its own WithTimeout) and
 // prepares the line protocol on top of its pipes.
 func startPluginProc(ctx context.Context, bin string) (*pluginProc, error) {
+	return startPluginProcWithStarter(ctx, bin, (*exec.Cmd).Start)
+}
+
+func startPluginProcWithStarter(ctx context.Context, bin string, start func(*exec.Cmd) error) (*pluginProc, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("plugin: start: %w", err)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 
 	// Fixed argv, no shell: the verified absolute path is argv[0] and the
@@ -153,14 +160,6 @@ func startPluginProc(ctx context.Context, bin string) (*pluginProc, error) {
 		Path: bin,
 		Args: []string{bin},
 	}
-	// A hand-built Cmd carries no context: enforce the deadline by killing
-	// the process ourselves when it expires.
-	go func() {
-		<-ctx.Done()
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
-	}()
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		cancel()
@@ -173,10 +172,19 @@ func startPluginProc(ctx context.Context, bin string) (*pluginProc, error) {
 	}
 	cmd.Stderr = nil
 
-	if err := cmd.Start(); err != nil {
+	// Start publishes cmd.Process before returning; only then is it safe for
+	// the deadline watcher to read it. A context canceled during Start is
+	// observed immediately after Start and kills the child.
+	if err := start(cmd); err != nil {
 		cancel()
 		return nil, fmt.Errorf("plugin: start: %w", err)
 	}
+	go func() {
+		<-ctx.Done()
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+	}()
 
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
