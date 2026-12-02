@@ -9,10 +9,14 @@
 计划 -> 审批 -> 分批执行 -> 验证门禁 -> 自动回滚 -> 审计留痕 的完整闭环，
 默认无代理、CLI 优先。
 
-**对外楔子（数据库变更发布）**："变更治理"作为独立品类没有采购词汇，需求长在数据库
-变更 / SQL 审核平台标里（SQL 审核、变更自动执行、分级审批、回滚、审计留痕）。
-所以 LEVEE 对外的第一身份是**数据库变更发布与治理核**——`levee sqlreview`（SQL 审核）
-是读者最先摸到的那一面，审批链、分批执行、快照回滚、哈希链审计是它身后的地基。
+**对外身份**：LEVEE 治理的是**影响生产、不可逆、需审批留痕的高危变更**——对象是主机、
+数据库、网络设备与中间件，不只是 SQL。计划 → 审批 → 分批执行 → 验证门禁 → 自动回滚 →
+审计留痕，默认无代理、CLI 优先。
+
+**关于"变更治理"这个词**：它确实没有现成的采购品类词，但需求存在——它分散在信创、
+等保审计、密评、4A、集成对接、高可用、性能容量、离线部署、资质案例、服务条款这些条款里，
+而这些条款共同定义的产品形态**就是**高危动作管控。SQL 审核平台标是其中一类
+（`levee sqlreview` 已具备），不是全部。
 完整口径见 [`docs/product-positioning.md`](docs/product-positioning.md) §1。
 
 ### LEVEE 是一套系统，不只是一个 workflow 引擎
@@ -30,7 +34,7 @@
 <!-- 口径：internal/ 下全部 .go 文件（含子包），排除 _test.go，物理行含空行。 -->
 <!-- 刷新：go run ./internal/docgen -->
 与编排直接相关的包（batch / cluster / dispatch / dsl / engine / executor / plan / wiring）共 **23364** 行非测试代码，
-`internal/` 非测试代码合计 **130163** 行 —— 编排占 **17.9%**。
+`internal/` 非测试代码合计 **130157** 行 —— 编排占 **18.0%**。
 <!-- END GENERATED: code-scale -->
 其余是支撑一套系统所需的
 平台能力：身份与授权（auth / permission ABAC / credential 加密 / tenant）、
@@ -63,7 +67,7 @@ LEVEE 治理的边界是**变更的危险度**，不是资产的位置：
 ## 核心特性
 
 - **变更流水线**：计划 -> 审批 -> 分批执行 -> 验证门禁 -> 自动回滚，全程审计哈希链留痕（WORM）；真实执行由执行引擎承担，显式 `--engine-enabled` 开启（默认关闭；计划持久化 + plan_hash 绑定，apply 执行的必是被批准的那份计划）
-- **SQL 审核楔子（数据库变更发布）**：`levee sqlreview` 把一批 SQL 按 20 条自撰治理规则（SR-01..SR-20）逐条打分，输出 pass / warn / fail；verdict 为 fail 时退出码 1，可直接卡流水线。解析器为嵌入的 Apache-2.0 组件（归属见根目录 `NOTICE`），规则文案全部自撰、不抄任何开源工具的规则文本。用法与完整规则集见 [`docs/cli-reference.md`](docs/cli-reference.md) 第 29 章
+- **内置 SQL 审核能力**：`levee sqlreview` 把一批 SQL 按 20 条自撰治理规则（SR-01..SR-20）逐条打分，输出 pass / warn / fail；verdict 为 fail 时退出码 1，可直接卡流水线。解析器为嵌入的 Apache-2.0 组件（归属见根目录 `NOTICE`），规则文案全部自撰、不抄任何开源工具的规则文本。用法与完整规则集见 [`docs/cli-reference.md`](docs/cli-reference.md) 第 29 章
 - **危险度评分与审批分级路由**：plan 生成时自动评分（不可逆步骤/破坏性动作/影响面/回滚覆盖/批次扇出五因子，明细可解释），分数+红线推导审批下限（任一不可逆步骤 ⇒ 至少 high），**tier = max(workflow 声明, 计划下限) 只升不降**；PlanChange 自动启动审批链（补齐"声明了但没人创建 pending 记录"断链），评分与下限随 plan_json 落盘
 - **单步验证门 API**：`POST /gates/verify` 按需执行一条 cmd/probe/slo 验证（与引擎门禁同源构造器，零语义漂移）——操作员预检、流水线 pre-check、ChatOps 即席健康检查无需规划整个变更；human 检查点显式排除（归审批链）；每次执行留审计
 - **ITSM Jira 审批镜像**：`notify.jira.*` 配置启用后审批链开始建 Jira issue、决策自动评论（纯出站镜像，LEVEE store 仍是唯一事实来源；禁用时零外发零装配）
@@ -220,7 +224,7 @@ levee/
 │   ├── template/           # 模板库
 │   ├── compat/             # playbook 导入层（执行器已去莠删除，见"能力可达性"）
 │   ├── dsl/                # YAML 子集解析 (LEVEELang)
-│   ├── sqlreview/          # SQL 审核规则引擎（数据库变更发布楔子）
+│   ├── sqlreview/          # SQL 审核规则引擎（内置能力）
 │   ├── notify/             # 通知
 │   ├── config/             # 配置管理
 │   ├── permission/         # RBAC 权限
