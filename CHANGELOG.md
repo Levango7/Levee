@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 新增（ai-change/v1 ChangeProposal 正本实现）
+
+- `contracts/ai-change/v1` 新增 Proposal Go 类型、JCS `proposal_digest`、封闭 schema 与语义校验：revision、目标环境/唯一性、过期证据、路由和凭据材料均可机器判定；官方样例摘要固定为 `a8c4f6db5dd3fc42b75ac8919553945d28e3397e1b8bae6e2b306432e03ce22e`。
+- `ParseChangeProposalForLEVEE` 只接受 `route=levee`，OpsMesh 本地提案仍可保留 `opsmesh_local`；缺证据、过期、连接串凭据/私钥、未知字段与重复键均有明确错误，不能进入后续治理。
+- 与 OpsMesh builder 联调验证真实生成的 `workflow_draft` 可由 LEVEE DSL 解析器读取；P0-3 的提案接收端点、持久 outbox 和高危提交链不在本切片范围内。
+
 ### 文档（代码规模与版本口径改为实测生成，杜绝再漂移）
 
 - **代码规模占比改为自动生成**：README 与 `docs/product-positioning.md` 里"编排相关包占多大比例"原先是手写数字，已漂移过两次且两份文档互相矛盾——README 写 `16%`（实测 8 个包 15,256 行 / `internal/` 96,358 行 = 15.8%），定位文档写"约三成"，而同一棵树上相差近一倍。现由 `internal/docgen` 新增的 `code-scale` 块实测生成，两份文档嵌入**同一个渲染器**的同一段正文，从结构上不可能不一致。

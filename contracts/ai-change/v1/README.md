@@ -25,6 +25,12 @@
 
 规范优先级：JSON Schema 决定结构与枚举；本文件决定语义、传输和不变量。两者冲突时先停止实现并修正契约，不得各自解释。
 
+## 1A. Go 正本实现（P0-2）
+
+本目录同时提供 `ChangeProposal` Go 类型与可执行校验：`ParseChangeProposal`、`ParseChangeProposalForLEVEE`、`ComputeProposalDigest`。`proposal_digest` 不进入对象本身，而是对完整 Proposal 做 RFC 8785/JCS 后计算 SHA-256；官方样例固定为 `a8c4f6db5dd3fc42b75ac8919553945d28e3397e1b8bae6e2b306432e03ce22e`。
+
+实现额外覆盖 revision、目标唯一性/环境、Proposal 与证据过期、路由、重复 JSON 键和连接串凭据/私钥。OpsMesh builder 的真实 `workflow_draft` 另由 LEVEE DSL 解析器验证，避免外层合法而内层不可编译。P0-3 的接收端点、outbox 与高危提交链不因此提前宣称完成。
+
 ## 2. 传输与身份
 
 - 协议：HTTPS + JSON。
