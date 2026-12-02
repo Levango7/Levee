@@ -358,10 +358,10 @@ levee link run-20260815-001 --incident CHG-2026-0815
 | `--jira <issue>` | string | 否 | Jira issue key |
 | `--incident <id>` | string | 否 | 事件 id，用于变更-告警关联 |
 
-### 2.11 SQL 审核（数据库变更发布楔子）
+### 2.11 SQL 审核（内置能力）
 
 `levee sqlreview` 按 LEVEE 的变更治理规则集审一批 SQL，逐条给 pass / warn / fail 判定。
-它是**数据库变更发布楔子**的第一接触面（`product-positioning.md` §1）：解析器为嵌入的
+它是 LEVEE 内置的 SQL 审核能力（`product-positioning.md` §1）：解析器为嵌入的
 Apache-2.0 组件（归属见根目录 `NOTICE`），20 条规则（SR-01..SR-20）的文案全部自撰。
 两条诚实边界：整条读不了＝fail（带别方言标记语法时点名方言，说明是方言缺口而非语法错误）；
 DDL 只读到一半（`PARTITION BY`、`CREATE TABLE … AS SELECT`、`FOREIGN KEY` 等）＝warn，
@@ -385,7 +385,7 @@ levee sqlreview --file change.sql --json
 便于 CI / 流水线卡点；warn 与 pass 退出码 0。`--json` 走第12章的标准信封（`data` 为完整结果，
 含 `fail_count` / `warn_count`）。逐条规则清单与输出样例见 `cli-reference.md` 第29章。
 
-**在治理链中的位置**：SQL 审核是「数据库变更发布」闭环的第一段——审过的 SQL 再经模板/工作流
+**在治理链中的位置**：SQL 审核是治理闭环的第一段——审过的 SQL 再经模板/工作流
 进入 计划 → 审批 → 分批执行 → 验证门禁 → 自动回滚 → 审计留痕（本章第2章各节）。审核闸门
 已接进 plan 生成前预检（失败即拒、结论入 plan 与审计报告；`internal/plan/generator.go` 的
 `reviewWorkflowSQL`），执行器侧的破坏性语句判定已升到 AST 主判、审计报告接审核结论+plan_hash+
@@ -1455,7 +1455,7 @@ airgap:
 | `levee trace` | 4.7.1 变更审计 trace |
 | `levee audit verify` | 4.7.1 哈希链、4.7.2 哈希链分片 |
 | `levee drift detect` | 4.3 D3 状态与漂移（简化） |
-| `levee sqlreview` | `product-positioning.md` §1/§2（数据库变更发布楔子；无 `levee-design.md` 对应章节） |
+| `levee sqlreview` | `product-positioning.md` §1/§2（内置 SQL 审核能力；无 `levee-design.md` 对应章节） |
 | `levee secret` | 4.8.1 凭据代理、4.8.5 凭据轮换 |
 | 第13章 REST API | 7 组件架构 L1 接入层 |
 | 第14章 配置文件 | 4.10 D12 部署形态（单机 / 集群 / 气隙 profile） 

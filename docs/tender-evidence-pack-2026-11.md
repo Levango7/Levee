@@ -25,7 +25,7 @@
 | M-10 | 7×24 应急、驻场、培训、SLA、质保 | 商务侧（非代码） | 需商务口径，技术侧不承诺 |
 | M-11 | 软著/检测报告/ISO27001/CMMI/案例 | 商务侧；demo 脚本＋容器靶场可演示；渗透测试采购预备见 `docs/pentest-sow-2026-11.md`（SOW/询价草案） | 案例/品牌素材缺（D-2）；**第三方渗透测试未采购未执行**，报告不可声称 |
 | M-12 | 国产浏览器兼容（奇安信/360 等） | CI 跑 chrome/firefox 四矩阵 | **国产浏览器未测** |
-| M-13 | SQL 审核平台：规则库/分级/审批/回滚/追踪/多数据源 | v1.2 定位「数据库变更发布与治理核」；`levee sqlreview` 自撰规则；审批→执行→快照回滚→审计链闭环保真；**PG 方言可读性已落地（PR #425）**：`pg.query` 按 PostgreSQL 方言审核（`ReviewPostgres` + oliphant），`$1`/`RETURNING`/`ON CONFLICT`/`::`/CTE/JSONB/LATERAL/窗口/CTAS 不再误报 SR-01，规则按 PG AST 触发，影响面同源；预研见 `docs/pg-dialect-readability-spike-2026-11.md` | **仅 `pg.query` 走 PG 方言通道**，默认 MySQL `Review()` 契约不变、其他方言（Oracle/DM/openGauss）仍不支持；非法 SQL 仍 SR-01 fail-closed；Dialect 是路由元数据、不进制品/plan_hash。对外可说「PG 方言变更可按 PostgreSQL 语法审核」，不得泛化为「所有方言都能审」 |
+| M-13 | SQL 审核平台：规则库/分级/审批/回滚/追踪/多数据源 | 定位「跨资产高危变更治理」，SQL 审核为内置能力之一；`levee sqlreview` 自撰规则；审批→执行→快照回滚→审计链闭环保真；**PG 方言可读性已落地（PR #425）**：`pg.query` 按 PostgreSQL 方言审核（`ReviewPostgres` + oliphant），`$1`/`RETURNING`/`ON CONFLICT`/`::`/CTE/JSONB/LATERAL/窗口/CTAS 不再误报 SR-01，规则按 PG AST 触发，影响面同源；预研见 `docs/pg-dialect-readability-spike-2026-11.md` | **仅 `pg.query` 走 PG 方言通道**，默认 MySQL `Review()` 契约不变、其他方言（Oracle/DM/openGauss）仍不支持；非法 SQL 仍 SR-01 fail-closed；Dialect 是路由元数据、不进制品/plan_hash。对外可说「PG 方言变更可按 PostgreSQL 语法审核」，不得泛化为「所有方言都能审」 |
 
 ---
 
