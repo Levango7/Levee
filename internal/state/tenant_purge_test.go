@@ -64,6 +64,37 @@ func seedTenantRows(t *testing.T, store *SQLiteStore, tid string) []string {
 	return ids
 }
 
+func TestPurgeTenantDataRemovesAcceptancesOnlyWithTheirChanges(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	ids := seedTenantRows(t, store, "acme")
+	now := time.Now().UTC()
+	for i, runID := range ids[:2] {
+		_, created, err := store.ReserveProposalAcceptance(ctx, &ProposalAcceptanceRecord{
+			TenantID: "acme", ProposalID: "proposal-purge-" + strconv.Itoa(i), Revision: 1,
+			IdempotencyKey: "proposal-purge-key-" + strconv.Itoa(i), ProposalDigest: "digest",
+			ProposalPayload: `{"proposal_id":"x"}`, ChangeID: runID,
+			State: "draft_created", ApprovalState: "not_compiled", ErrorsJSON: "[]",
+			ReceivedAt: now, UpdatedAt: now,
+		})
+		require.NoError(t, err)
+		require.True(t, created)
+	}
+
+	report, err := PurgeTenantData(ctx, store, "acme")
+	require.NoError(t, err)
+	assert.Equal(t, 1, report.AcceptancesRemoved,
+		"only the acceptance whose Change was purged may be removed")
+
+	purged, err := store.GetProposalAcceptance(ctx, "acme", "proposal-purge-0", 1)
+	require.NoError(t, err)
+	assert.Nil(t, purged)
+	held, err := store.GetProposalAcceptance(ctx, "acme", "proposal-purge-1", 1)
+	require.NoError(t, err)
+	require.NotNil(t, held, "the held trace-backed Change keeps its idempotency record")
+	assert.Equal(t, ids[1], held.ChangeID)
+}
+
 func scalar(t *testing.T, store *SQLiteStore, q string, args ...any) int {
 	t.Helper()
 	var n int

@@ -276,6 +276,31 @@ func TestRunEventStore_UnwrapperSeam(t *testing.T) {
 	assert.Equal(t, base, state.Underlying(s), "the state walk must see through the decorator")
 }
 
+// TestRunEventStore_ForwardsProposalAcceptance pins the optional-capability
+// seam that this decorator previously hid: ChangeService type-asserts the
+// serving store for ProposalAcceptanceStore, so a wrapper that forgets to
+// forward it makes every valid proposal fail as "store lacks durable support"
+// even though the backend supports it.
+func TestRunEventStore_ForwardsProposalAcceptance(t *testing.T) {
+	ctx := context.Background()
+	s, _, _ := newRunEventStoreFixture(t, "draft")
+	now := time.Now().UTC()
+	rec, created, err := s.ReserveProposalAcceptance(ctx, &state.ProposalAcceptanceRecord{
+		TenantID: "tenant-a", ProposalID: "proposal-wrapper", Revision: 1,
+		IdempotencyKey: "proposal-wrapper-v1", ProposalDigest: "digest",
+		ProposalPayload: `{"proposal_id":"proposal-wrapper"}`,
+		ChangeID:        "run-wrapper", State: "received", ApprovalState: "not_compiled",
+		ErrorsJSON: "[]", ReceivedAt: now, UpdatedAt: now,
+	})
+	require.NoError(t, err)
+	require.True(t, created)
+	require.NotNil(t, rec)
+	got, err := s.GetProposalAcceptance(ctx, "tenant-a", "proposal-wrapper", 1)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, "run-wrapper", got.ChangeID)
+}
+
 // TestCombineRunEventSinks_FansOutInOrder is the serve-time seam: the chat room
 // projection and the webhook full-stream mirror share the single funnel, and
 // neither may displace the other.

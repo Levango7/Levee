@@ -570,6 +570,7 @@ func (gw *Gateway) restResourceHandlers() map[string]func(http.ResponseWriter, *
 		"agents":       gw.dispatchAgents,
 		"alerts":       gw.dispatchAlerts,
 		"conversation": gw.dispatchConversation,
+		"ai-change":    gw.dispatchAIChange,
 		"audit": func(w http.ResponseWriter, r *http.Request, method, path string) {
 			gw.dispatchOperationalRest(w, r, "audit", method, path)
 		},
@@ -3666,6 +3667,14 @@ func (gw *Gateway) authMiddleware(h http.Handler) http.Handler {
 			return
 		}
 		r = r.WithContext(withResolvedIdentity(r.Context(), id))
+		if id.Subject == AIProposalServiceSubject {
+			path := r.URL.Path
+			if path != "/ai-change/proposals" && !strings.HasPrefix(path, "/ai-change/proposals/") {
+				writeJSONError(w, http.StatusForbidden,
+					"AI proposal service credential is scoped to /ai-change/proposals and cannot call other APIs")
+				return
+			}
+		}
 		if !gw.cfg.TenantGuard.checkHTTP(w, r) {
 			return
 		}

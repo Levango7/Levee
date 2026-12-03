@@ -65,6 +65,10 @@ P1 只验证一个价值切片，不扩大场景数量。
 | OPS-OUT-P0-01 | OpsMesh | 向 LEVEE 提交提案的客户端与持久化 outbox：服务身份、幂等键、重试、退避、可观测 | LEV-API-P0-01 | LEVEE 成功前告警保持未解决；5xx/超时重试；4xx 不无限重试；重启不丢 |
 | JOINT-CTC-P0-01 | 两仓 | 双向契约测试：schema、样例、摘要、错误码、版本拒绝 | LEV-CTC-P0-01 | 两仓 CI 任一契约摘要漂移即红 |
 
+**2026-12-03 实现状态（P0-3 切片）**：LEV-API-P0-01/02 已落地——持久 `ai_proposal_acceptances`（tenant+proposal_id+revision 唯一、幂等键唯一、编译租约与 fencing、精确 proposal payload 快照）、`POST/GET /api/v1/ai-change/proposals`、仅 `service:opsmesh` 静态命名令牌且该令牌只能访问 intake REST、真实 `CreateChange → PlanChange`（生成 draft + 持久计划，不审批不执行）；`state=needs_repair` 在无引擎/计划失败时诚实返回，不伪造 `plan_hash`/审批。已接受提案过期后同 digest 重放返回原回执；计划已落库但审批链缺失时重放保持 needs_repair。真实跨进程验证（LEVEE `--engine-enabled`、目标已注册、OpsMesh 配置两位人类审批人）得到 `state=awaiting_approval`、64 位工件 SHA-256、run 审批等级 `high`；同一 payload 重放返回同一 Change。**LEV-API-P0-03 的 `ApprovalManifest` 与审批绑定尚未实现**，P0-1 退出条件“draft + manifest”尚未满足。生产 mTLS 证书 claim 到 `service:opsmesh` 的映射也未实现，当前以命名 Bearer 服务令牌承载身份。
+
+**命名与范围说明**：本切片按“提案接收即编译计划”实现（否则 Acceptance 无法给出真实 `plan_hash`），但仍不自动批准、不自动 apply。`LEV-API-P0-02` 验收中“创建后不自动 plan”按上述决策调整为“不自动 approve/apply”；变更仍需人工审批。
+
 **P0-1 退出条件**：一条 AI 提案可从 OpsMesh 安全送达 LEVEE，形成 draft + manifest，且任何自动执行路径都不存在。
 
 ### 3.3 P0-2：Resolution 与学习闭环

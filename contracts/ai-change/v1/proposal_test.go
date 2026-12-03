@@ -120,4 +120,23 @@ func TestProposalRejectsUnknownDuplicateAndCredentialMaterial(t *testing.T) {
 	})
 	_, err = ParseChangeProposal(withPrivateKey, proposalFixtureTime)
 	assert.ErrorIs(t, err, ErrProposalSecret)
+
+	withSensitiveKey := proposalMutation(t, func(value map[string]interface{}) {
+		target := value["target_scope"].(map[string]interface{})["targets"].([]interface{})[0].(map[string]interface{})
+		target["labels"].(map[string]interface{})["db_password"] = "not-allowed"
+	})
+	_, err = ParseChangeProposal(withSensitiveKey, proposalFixtureTime)
+	assert.ErrorIs(t, err, ErrProposalSecret)
+
+	withCLIPassword := proposalMutation(t, func(value map[string]interface{}) {
+		value["proposed_change"].(map[string]interface{})["workflow_draft"] = "mysql -uroot -pS3cr3t -e 'select 1'"
+	})
+	_, err = ParseChangeProposal(withCLIPassword, proposalFixtureTime)
+	assert.ErrorIs(t, err, ErrProposalSecret)
+
+	withAuthHeader := proposalMutation(t, func(value map[string]interface{}) {
+		value["proposed_change"].(map[string]interface{})["workflow_draft"] = `curl -H "Authorization: Bearer abc.def" https://example.invalid`
+	})
+	_, err = ParseChangeProposal(withAuthHeader, proposalFixtureTime)
+	assert.ErrorIs(t, err, ErrProposalSecret)
 }

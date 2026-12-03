@@ -414,6 +414,30 @@ END $$`,
 				`FOREIGN KEY (change_id) REFERENCES runs(id) ON DELETE CASCADE)`,
 		},
 	},
+	{
+		// AI proposal intake: the PostgreSQL twin of v13 in migrations.
+		version: 13,
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS ai_proposal_acceptances (` +
+				`tenant_id TEXT NOT NULL, ` +
+				`proposal_id TEXT NOT NULL, ` +
+				`revision INTEGER NOT NULL, ` +
+				`idempotency_key TEXT NOT NULL, ` +
+				`proposal_digest TEXT NOT NULL, ` +
+				`proposal_payload TEXT NOT NULL, ` +
+				`change_id TEXT NOT NULL, ` +
+				`state TEXT NOT NULL, ` +
+				`approval_state TEXT NOT NULL, ` +
+				`plan_hash TEXT NOT NULL DEFAULT '', ` +
+				`errors_json TEXT NOT NULL DEFAULT '[]', ` +
+				`lease_owner TEXT NOT NULL DEFAULT '', ` +
+				`lease_until TIMESTAMPTZ, ` +
+				`received_at TIMESTAMPTZ NOT NULL, ` +
+				`updated_at TIMESTAMPTZ NOT NULL, ` +
+				`PRIMARY KEY (tenant_id, proposal_id, revision), ` +
+				`UNIQUE (tenant_id, idempotency_key))`,
+		},
+	},
 }
 
 // MigratePostgres applies the embedded PostgreSQL schema (pgschema.sql) and
