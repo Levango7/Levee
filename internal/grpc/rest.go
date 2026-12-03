@@ -43,6 +43,7 @@ import (
 	"github.com/nexus/levee/internal/grpc/pb"
 	"github.com/nexus/levee/internal/permission"
 	"github.com/nexus/levee/internal/push"
+	"github.com/nexus/levee/internal/recommend/feedback"
 	"github.com/nexus/levee/internal/state"
 	"github.com/nexus/levee/internal/tenant"
 )
@@ -155,6 +156,10 @@ type Gateway struct {
 	// gateService is optional; non-nil when ad-hoc gate verification is
 	// configured. Used by the POST /gates/verify endpoint (rest_gate.go).
 	gateService gateServiceHandler
+	// feedbackLearner owns learned knowledge candidates. Nil means the
+	// deployment did not enable effect learning; the /knowledge endpoints
+	// answer 503 rather than pretending there is nothing to curate.
+	feedbackLearner *feedback.FeedbackLearner
 
 	// limiterOnce lazily initialises the gateway-wide rate limiter so
 	// that BOTH route trees (RESTful "/" and legacy "/api/v1/") share a
@@ -258,6 +263,14 @@ func (gw *Gateway) SetMobileApproval(m mobileApprovalHandler) {
 // SetStore sets the backend store the gateway queries directly for endpoints
 // that do not map to a gRPC service (e.g. cluster status).
 func (gw *Gateway) SetStore(s state.Store) { gw.store = s }
+
+// SetFeedbackLearner registers the effect-learning learner whose candidates
+// the /knowledge routes expose for human curation. Nil leaves the routes
+// mounted but unable to answer (503), which is more honest than an empty list
+// that looks like "nothing was learned".
+func (gw *Gateway) SetFeedbackLearner(l *feedback.FeedbackLearner) {
+	gw.feedbackLearner = l
+}
 
 // AdmitPublicRun binds a self-authenticated public command to the run's
 // persisted tenant and checks that tenant before the command reads or mutates
@@ -571,6 +584,7 @@ func (gw *Gateway) restResourceHandlers() map[string]func(http.ResponseWriter, *
 		"alerts":       gw.dispatchAlerts,
 		"conversation": gw.dispatchConversation,
 		"ai-change":    gw.dispatchAIChange,
+		"knowledge":    gw.dispatchKnowledge,
 		"audit": func(w http.ResponseWriter, r *http.Request, method, path string) {
 			gw.dispatchOperationalRest(w, r, "audit", method, path)
 		},

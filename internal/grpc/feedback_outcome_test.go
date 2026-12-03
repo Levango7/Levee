@@ -1,6 +1,6 @@
 // feedback_outcome_test.go — the effect-learning producer on ChangeService:
-// every apply verdict becomes a FixOutcome; successes synthesise knowledge
-// base patterns, and the learner stays optional (nil = no-op).
+// every apply verdict becomes a FixOutcome; successes create pending knowledge
+// candidates, and the learner stays optional (nil = no-op).
 package grpc
 
 import (
@@ -39,8 +39,10 @@ func TestApplyChange_RecordsFixOutcomeForLearner(t *testing.T) {
 	stats := learner.GetStats()
 	assert.Equal(t, 1, stats.TotalRecords, "a completed apply must be recorded as a fix outcome")
 	assert.Equal(t, 1, stats.SuccessCount)
-	assert.NotEmpty(t, learner.ExportPatterns(),
-		"a successful outcome must synthesise a learned pattern")
+	assert.Equal(t, 1, stats.PendingCandidates,
+		"a successful outcome must create a pending candidate")
+	assert.Empty(t, learner.ExportPatterns(),
+		"a single success must not publish live knowledge")
 }
 
 func TestApplyChange_RecordsFailedOutcomeWithoutPattern(t *testing.T) {
@@ -66,8 +68,10 @@ func TestApplyChange_RecordsFailedOutcomeWithoutPattern(t *testing.T) {
 	stats := learner.GetStats()
 	assert.Equal(t, 1, stats.TotalRecords, "a failed apply must also be recorded")
 	assert.Equal(t, 1, stats.FailureCount)
+	assert.Equal(t, 1, stats.NegativeSamples,
+		"a failed apply must be retained as a negative sample")
 	assert.Empty(t, learner.ExportPatterns(),
-		"failures do not synthesise patterns (nothing to learn from an unlinked failure)")
+		"failures do not synthesise positive candidates")
 }
 
 func TestApplyChange_NoLearnerIsANoOp(t *testing.T) {

@@ -189,7 +189,7 @@ func TestRecord_WithPatternID_UpdatesStats(t *testing.T) {
 
 // --- Learn -------------------------------------------------------------------
 
-func TestLearn_NewPattern(t *testing.T) {
+func TestLearn_NewPatternCreatesPendingCandidate(t *testing.T) {
 	t.Parallel()
 	l := newTestLearner(t)
 	o := sampleOutcome(true)
@@ -201,26 +201,56 @@ func TestLearn_NewPattern(t *testing.T) {
 	if err := l.Learn(rec); err != nil {
 		t.Fatalf("Learn: %v", err)
 	}
-	if rec.PatternID == "" {
-		t.Error("expected non-empty PatternID after Learn")
+	if rec.CandidateID == "" {
+		t.Fatal("expected non-empty CandidateID after Learn")
+	}
+	if rec.PatternID != "" {
+		t.Error("a pending candidate must not stamp a live PatternID")
 	}
 
-	// The new pattern should be in the knowledge base.
+	// A single success must not be live knowledge.
 	matches, err := l.kb.MatchPatterns(o.RootCause, []string{o.Symptoms}, []string{o.Target})
 	if err != nil {
 		t.Fatalf("MatchPatterns: %v", err)
 	}
-	if len(matches) == 0 {
-		t.Error("expected the knowledge base to contain the new pattern")
+	if len(matches) != 0 {
+		t.Error("an unpublished candidate must not be recommended")
+	}
+	if exported := l.ExportPatterns(); len(exported) != 0 {
+		t.Errorf("expected 0 exported patterns before curation, got %d", len(exported))
+	}
+	candidates := l.ListCandidates(CandidatePending)
+	if len(candidates) != 1 {
+		t.Fatalf("expected 1 pending candidate, got %d", len(candidates))
+	}
+	if candidates[0].ID != rec.CandidateID {
+		t.Errorf("expected candidate ID %q, got %q", rec.CandidateID, candidates[0].ID)
+	}
+	if candidates[0].Pattern.Fix != o.FixAction {
+		t.Errorf("expected fix %q, got %q", o.FixAction, candidates[0].Pattern.Fix)
 	}
 
-	// The new pattern should appear in ExportPatterns.
+	// Human publication is what makes it live.
+	published, err := l.PublishCandidate(rec.CandidateID, "alice", "reviewed")
+	if err != nil {
+		t.Fatalf("PublishCandidate: %v", err)
+	}
+	if published.Status != CandidatePublished || published.Version != 1 {
+		t.Errorf("expected published v1, got %s v%d", published.Status, published.Version)
+	}
+	matches, err = l.kb.MatchPatterns(o.RootCause, []string{o.Symptoms}, []string{o.Target})
+	if err != nil {
+		t.Fatalf("MatchPatterns: %v", err)
+	}
+	if len(matches) == 0 {
+		t.Error("expected the published pattern to be live")
+	}
 	exported := l.ExportPatterns()
 	if len(exported) != 1 {
 		t.Fatalf("expected 1 exported pattern, got %d", len(exported))
 	}
-	if exported[0].ID != rec.PatternID {
-		t.Errorf("expected exported pattern ID %q, got %q", rec.PatternID, exported[0].ID)
+	if exported[0].ID != rec.CandidateID {
+		t.Errorf("expected exported pattern ID %q, got %q", rec.CandidateID, exported[0].ID)
 	}
 	if exported[0].Fix != o.FixAction {
 		t.Errorf("expected fix %q, got %q", o.FixAction, exported[0].Fix)
@@ -238,14 +268,14 @@ func TestLearn_NewPattern_EmptyRootCause(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RecordAndLearn: %v", err)
 	}
-	if rec.PatternID == "" {
-		t.Error("expected non-empty PatternID")
+	if rec.CandidateID == "" {
+		t.Error("expected non-empty CandidateID")
 	}
-	exported := l.ExportPatterns()
-	if len(exported) != 1 {
-		t.Fatalf("expected 1 exported pattern, got %d", len(exported))
+	candidates := l.ListCandidates(CandidatePending)
+	if len(candidates) != 1 {
+		t.Fatalf("expected 1 pending candidate, got %d", len(candidates))
 	}
-	if exported[0].Condition == "" {
+	if candidates[0].Pattern.Condition == "" {
 		t.Error("expected non-empty condition derived from symptoms")
 	}
 }
@@ -261,15 +291,15 @@ func TestLearn_NewPattern_EmptyRootCauseAndSymptoms(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RecordAndLearn: %v", err)
 	}
-	if rec.PatternID == "" {
-		t.Error("expected non-empty PatternID")
+	if rec.CandidateID == "" {
+		t.Error("expected non-empty CandidateID")
 	}
-	exported := l.ExportPatterns()
-	if len(exported) != 1 {
-		t.Fatalf("expected 1 exported pattern, got %d", len(exported))
+	candidates := l.ListCandidates(CandidatePending)
+	if len(candidates) != 1 {
+		t.Fatalf("expected 1 pending candidate, got %d", len(candidates))
 	}
 	// Condition should fall back to the target.
-	if exported[0].Condition == "" {
+	if candidates[0].Pattern.Condition == "" {
 		t.Error("expected non-empty condition derived from target")
 	}
 }
@@ -278,13 +308,16 @@ func TestLearn_FailurePattern(t *testing.T) {
 	t.Parallel()
 	l := newTestLearner(t)
 
-	// First, learn a successful pattern to seed the KB.
+	// First record a success, review and publish its candidate.
 	o1 := sampleOutcome(true)
 	rec1, err := l.RecordAndLearn(o1)
 	if err != nil {
 		t.Fatalf("RecordAndLearn #1: %v", err)
 	}
-	pid := rec1.PatternID
+	if _, err := l.PublishCandidate(rec1.CandidateID, "alice", "reviewed"); err != nil {
+		t.Fatalf("PublishCandidate: %v", err)
+	}
+	pid := rec1.CandidateID
 
 	// Now record a failure that references the same pattern.
 	o2 := sampleOutcome(false)
@@ -305,13 +338,16 @@ func TestLearn_FailurePattern(t *testing.T) {
 			if p.Failures != 1 {
 				t.Errorf("expected 1 failure, got %d", p.Failures)
 			}
-			if p.Successes != 1 {
-				t.Errorf("expected 1 success, got %d", p.Successes)
+			if p.Successes != 0 {
+				t.Errorf("expected 0 recorded uses before the failure, got %d", p.Successes)
 			}
 		}
 	}
 	if !found {
 		t.Errorf("expected to find pattern %q in stats", pid)
+	}
+	if st.NegativeSamples != 1 {
+		t.Errorf("expected the failure retained as a negative sample, got %d", st.NegativeSamples)
 	}
 }
 
@@ -319,13 +355,16 @@ func TestLearn_SuccessWithExistingPattern(t *testing.T) {
 	t.Parallel()
 	l := newTestLearner(t)
 
-	// Seed a pattern via a successful learn.
+	// Seed a published pattern via a successful learn + curation.
 	o1 := sampleOutcome(true)
 	rec1, err := l.RecordAndLearn(o1)
 	if err != nil {
 		t.Fatalf("RecordAndLearn #1: %v", err)
 	}
-	pid := rec1.PatternID
+	if _, err := l.PublishCandidate(rec1.CandidateID, "alice", "reviewed"); err != nil {
+		t.Fatalf("PublishCandidate: %v", err)
+	}
+	pid := rec1.CandidateID
 
 	// Second success referencing the same pattern.
 	o2 := sampleOutcome(true)
@@ -342,8 +381,8 @@ func TestLearn_SuccessWithExistingPattern(t *testing.T) {
 	st := l.GetStats()
 	for _, p := range st.TopPatterns {
 		if p.PatternID == pid {
-			if p.Successes != 2 {
-				t.Errorf("expected 2 successes, got %d", p.Successes)
+			if p.Successes != 1 {
+				t.Errorf("expected 1 post-publication success, got %d", p.Successes)
 			}
 		}
 	}
@@ -393,8 +432,8 @@ func TestRecordAndLearn(t *testing.T) {
 	if rec == nil {
 		t.Fatal("expected non-nil record")
 	}
-	if rec.PatternID == "" {
-		t.Error("expected non-empty PatternID after RecordAndLearn")
+	if rec.CandidateID == "" {
+		t.Error("expected non-empty CandidateID after RecordAndLearn")
 	}
 	st := l.GetStats()
 	if st.TotalRecords != 1 {
@@ -402,6 +441,9 @@ func TestRecordAndLearn(t *testing.T) {
 	}
 	if st.SuccessCount != 1 {
 		t.Errorf("expected 1 success, got %d", st.SuccessCount)
+	}
+	if st.PendingCandidates != 1 {
+		t.Errorf("expected 1 pending candidate, got %d", st.PendingCandidates)
 	}
 }
 
@@ -456,9 +498,15 @@ func TestGetStats(t *testing.T) {
 	if st.SuccessRate < wantRate-1e-9 || st.SuccessRate > wantRate+1e-9 {
 		t.Errorf("expected success rate %.3f, got %.3f", wantRate, st.SuccessRate)
 	}
-	// 3 successful learns create 3 patterns.
-	if len(st.TopPatterns) != 3 {
-		t.Errorf("expected 3 top patterns, got %d", len(st.TopPatterns))
+	// 3 successful learns create 3 PENDING candidates and no live pattern.
+	if len(st.TopPatterns) != 0 {
+		t.Errorf("expected no live patterns before curation, got %d", len(st.TopPatterns))
+	}
+	if st.PendingCandidates != 3 {
+		t.Errorf("expected 3 pending candidates, got %d", st.PendingCandidates)
+	}
+	if st.NegativeSamples != 2 {
+		t.Errorf("expected 2 retained negative samples, got %d", st.NegativeSamples)
 	}
 	// RecentRecords is capped at maxRecentRecords.
 	if len(st.RecentRecords) > maxRecentRecords {
@@ -567,13 +615,17 @@ func TestExportPatterns(t *testing.T) {
 	t.Parallel()
 	l := newTestLearner(t)
 
-	// Learn 2 successful patterns.
+	// Learn 2 successes, then publish both candidates.
 	for i := 0; i < 2; i++ {
 		o := sampleOutcome(true)
 		o.FixAction = "fix-" + string(rune('A'+i))
 		o.RootCause = "root-cause-" + string(rune('A'+i))
-		if _, err := l.RecordAndLearn(o); err != nil {
+		rec, err := l.RecordAndLearn(o)
+		if err != nil {
 			t.Fatalf("RecordAndLearn %d: %v", i, err)
+		}
+		if _, err := l.PublishCandidate(rec.CandidateID, "alice", "reviewed"); err != nil {
+			t.Fatalf("PublishCandidate %d: %v", i, err)
 		}
 	}
 
@@ -652,28 +704,54 @@ func TestFeedbackLearner_Concurrent(t *testing.T) {
 	}
 }
 
-// --- Learn rollback on incident add failure ---------------------------------
+// --- Learn idempotency and publish rollback ----------------------------------
 
-func TestLearn_AddIncidentRollback(t *testing.T) {
+func TestLearn_CandidateCreationIsIdempotent(t *testing.T) {
 	t.Parallel()
 	l := newTestLearner(t)
-
-	// Pre-add an incident with a known ID so that the learner's
-	// synthesised incident collides. We force a collision by first
-	// learning one outcome, then replaying the same record's Learn
-	// path is hard because IDs are random. Instead, we test the
-	// rollback path indirectly: pre-seed the KB with a pattern whose
-	// ID we will collide by pre-adding an incident with the same ID
-	// the learner will generate. Since UUIDs are random, we instead
-	// verify that a normal Learn works and trust the rollback branch
-	// to be exercised by the concurrent test.
-	o := sampleOutcome(true)
-	rec, err := l.RecordAndLearn(o)
+	rec, err := l.RecordAndLearn(sampleOutcome(true))
 	if err != nil {
 		t.Fatalf("RecordAndLearn: %v", err)
 	}
-	if rec.PatternID == "" {
-		t.Error("expected non-empty PatternID")
+	if err := l.Learn(rec); err != nil {
+		t.Fatalf("Learn again: %v", err)
+	}
+	if got := l.ListCandidates(CandidatePending); len(got) != 1 {
+		t.Fatalf("expected 1 candidate after a repeated Learn, got %d", len(got))
+	}
+}
+
+func TestPublishCandidate_RollsBackPatternWhenIncidentConflicts(t *testing.T) {
+	t.Parallel()
+	l := newTestLearner(t)
+	rec, err := l.RecordAndLearn(sampleOutcome(true))
+	if err != nil {
+		t.Fatalf("RecordAndLearn: %v", err)
+	}
+	c, err := l.GetCandidate(rec.CandidateID)
+	if err != nil {
+		t.Fatalf("GetCandidate: %v", err)
+	}
+	// Collide on the incident ID, which is added after the pattern.
+	if err := l.kb.AddIncident(recommend.HistoricalIncident{ID: c.Incident.ID, Title: "collision"}); err != nil {
+		t.Fatalf("AddIncident collision: %v", err)
+	}
+	if _, err := l.PublishCandidate(c.ID, "alice", "reviewed"); err == nil {
+		t.Fatal("expected publish to fail on the incident collision")
+	}
+	matches, err := l.kb.MatchPatterns(c.Pattern.Condition, nil, nil)
+	if err != nil {
+		t.Fatalf("MatchPatterns: %v", err)
+	}
+	if len(matches) != 0 {
+		t.Error("a failed publish must remove the pattern it already added")
+	}
+	got, err := l.GetCandidate(c.ID)
+	if err != nil {
+		t.Fatalf("GetCandidate after failed publish: %v", err)
+	}
+	if got.Status != CandidatePending {
+		t.Errorf("a failed publish must leave the candidate pending, got %s", got.Status)
 	}
 }
 

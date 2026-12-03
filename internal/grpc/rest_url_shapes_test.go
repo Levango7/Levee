@@ -221,7 +221,7 @@ func TestGatewayRouterTablesCoverTheDocumentedServices(t *testing.T) {
 	// both need eyes here.
 	assert.Equal(t, []string{
 		"agents", "ai-change", "alerts", "audit", "auth", "changes", "conversation", "gates",
-		"groups", "system", "targets", "templates",
+		"groups", "knowledge", "system", "targets", "templates",
 	}, resources, "RESTful resource families")
 }
 
