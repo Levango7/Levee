@@ -909,6 +909,8 @@ RESTful 风格，支持两套路径：
 | GET | `/changes/:id/approvals` | `/api/v1/ChangeService/GetApprovals` | 查看审批链 | — |
 | GET | `/changes/:id/ticket` | `/api/v1/ChangeService/GetDBChangeTicket` | 数据库变更发布单（SQL／审核／回滚／窗口／审批／执行／审计七段，只读）；加 `?format=markdown` 返回可归档文档、`?format=html`（可加 `&print=1`）返回同源的可打印单页 | `levee dbchange show` |
 | GET | `/changes/:id/events` | —（SSE；与 `WatchChange` 同源同序） | 实时事件流（`text/event-stream`，终态即收流，见 13.2b） | — |
+| POST | `/ai-change/proposals` | —（REST-only，ai-change/v1） | 接收 OpsMesh 高危 `ChangeProposal`：仅 `service:opsmesh` 凭据；持久幂等快照后创建真实 draft Change/计划，不批准不执行 | — |
+| GET | `/ai-change/proposals/:proposal_id` | —（REST-only，ai-change/v1） | 读取已接收提案的当前 `ProposalAcceptance`（`?revision=` 选择修订，同一服务身份与租户，不提供跨租户枚举） | — |
 | GET | `/alerts/stream` | —（SSE；与 `SubscribeAlerts` 同源） | 告警实时流（环快照先回放再转实时，见 13.2b） | — |
 | POST | `/changes/deeplink/approve` | — | 一键审批（移动端，一次性 token 认证，见 13.3） | — |
 | POST | `/changes/deeplink/reject` | — | 一键驳回（移动端，一次性 token 认证，见 13.3） | — |

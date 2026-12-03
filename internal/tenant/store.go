@@ -49,6 +49,7 @@ type TenantStore struct {
 
 var _ state.Store = (*TenantStore)(nil)
 var _ state.ChangeIdempotencyStore = (*TenantStore)(nil)
+var _ state.ProposalAcceptanceStore = (*TenantStore)(nil)
 
 // NewTenantStore wraps base with tenant enforcement. A nil resolver is treated
 // as disabled (single-tenant), which keeps a partially constructed server from
@@ -391,6 +392,87 @@ func (s *TenantStore) ClaimChangeExecution(ctx context.Context, record *state.Ch
 		return already, transitioned, s.quotaTransitionError(err)
 	}
 	return idem.ClaimChangeExecution(ctx, record, fromStatus, toStatus, updatedAt)
+}
+
+// proposalAcceptanceStore resolves the base capability and pins every call to
+// the tenant in the request context. The explicit tenant argument lets a raw
+// store caller name its scope; the decorator refuses any value other than the
+// context's, so a service cannot select another tenant through a parameter.
+func (s *TenantStore) proposalAcceptanceStore(ctx context.Context) (state.ProposalAcceptanceStore, string, error) {
+	// The scoped context is not needed: the base calls below receive the
+	// resolved tenant explicitly and enforce it as the first predicate.
+	_, tid, err := s.scope(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	base, ok := s.base.(state.ProposalAcceptanceStore)
+	if !ok {
+		return nil, "", fmt.Errorf("tenant: base store does not support AI proposal acceptance")
+	}
+	return base, tid, nil
+}
+
+func (s *TenantStore) GetProposalAcceptance(ctx context.Context, tenantID, proposalID string, revision int) (*state.ProposalAcceptanceRecord, error) {
+	base, tid, err := s.proposalAcceptanceStore(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if tenantID != "" && tenantID != tid {
+		return nil, ErrCrossTenantAccess
+	}
+	return base.GetProposalAcceptance(ctx, tid, proposalID, revision)
+}
+
+func (s *TenantStore) GetProposalAcceptanceByKey(ctx context.Context, tenantID, idempotencyKey string) (*state.ProposalAcceptanceRecord, error) {
+	base, tid, err := s.proposalAcceptanceStore(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if tenantID != "" && tenantID != tid {
+		return nil, ErrCrossTenantAccess
+	}
+	return base.GetProposalAcceptanceByKey(ctx, tid, idempotencyKey)
+}
+
+func (s *TenantStore) ReserveProposalAcceptance(ctx context.Context, record *state.ProposalAcceptanceRecord) (*state.ProposalAcceptanceRecord, bool, error) {
+	if record == nil {
+		return nil, false, fmt.Errorf("tenant: nil proposal acceptance")
+	}
+	base, tid, err := s.proposalAcceptanceStore(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	if record.TenantID != "" && record.TenantID != tid {
+		return nil, false, ErrCrossTenantAccess
+	}
+	record.TenantID = tid
+	return base.ReserveProposalAcceptance(ctx, record)
+}
+
+func (s *TenantStore) ClaimProposalCompilation(ctx context.Context, tenantID, proposalID string, revision int, owner string, now, leaseUntil time.Time) (bool, error) {
+	base, tid, err := s.proposalAcceptanceStore(ctx)
+	if err != nil {
+		return false, err
+	}
+	if tenantID != "" && tenantID != tid {
+		return false, ErrCrossTenantAccess
+	}
+	return base.ClaimProposalCompilation(ctx, tid, proposalID, revision, owner, now, leaseUntil)
+}
+
+func (s *TenantStore) UpdateProposalAcceptance(ctx context.Context, record *state.ProposalAcceptanceRecord, owner string) (bool, error) {
+	if record == nil {
+		return false, fmt.Errorf("tenant: nil proposal acceptance")
+	}
+	base, tid, err := s.proposalAcceptanceStore(ctx)
+	if err != nil {
+		return false, err
+	}
+	if record.TenantID != "" && record.TenantID != tid {
+		return false, ErrCrossTenantAccess
+	}
+	record.TenantID = tid
+	return base.UpdateProposalAcceptance(ctx, record, owner)
 }
 
 func (s *TenantStore) DeleteRun(ctx context.Context, id string) error {

@@ -191,6 +191,7 @@ func createLegacyV1DB(t *testing.T, ctx context.Context, db *sql.DB) {
 var tenantOwnedTables = []string{
 	"runs", "batches", "steps", "trace", "approvals", "audit",
 	"credentials", "inventory_groups", "targets", "run_assignment",
+	"ai_proposal_acceptances",
 }
 
 // nonTenantOwnedTables are platform-scoped on purpose; see the note in

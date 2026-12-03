@@ -503,6 +503,18 @@ type actorKey struct{}
 // the gRPC analogue of `levee new`. The workflow file or template name
 // is recorded but not yet parsed; that happens in PlanChange.
 func (s *ChangeService) CreateChange(ctx context.Context, req *pb.CreateChangeRequest) (*pb.Change, error) {
+	run, err := s.createChange(ctx, req, newID("run-"))
+	if err != nil {
+		return nil, err
+	}
+	return runToPB(run), nil
+}
+
+// createChange is the shared draft-creation path. The caller supplies the run
+// ID so AI proposal intake can reserve it durably BEFORE creating the row; a
+// retry after a crash then reuses the reservation instead of creating a second
+// Change. CreateChange passes a fresh ID unchanged.
+func (s *ChangeService) createChange(ctx context.Context, req *pb.CreateChangeRequest, runID string) (*state.Run, error) {
 	if s.store == nil {
 		return nil, status.Error(codes.Internal, "store not configured")
 	}
@@ -522,7 +534,6 @@ func (s *ChangeService) CreateChange(ctx context.Context, req *pb.CreateChangeRe
 	}
 
 	now := time.Now().UTC()
-	runID := newID("run-")
 
 	// Priority defaults to "normal" when unspecified, and anything else must be
 	// one of the declared values (state.Priority*). The field used to be stored
@@ -599,7 +610,7 @@ func (s *ChangeService) CreateChange(ctx context.Context, req *pb.CreateChangeRe
 	})
 
 	log.Info("change created", "run_id", runID, "template", req.GetTemplateName(), "actor", run.Creator)
-	return runToPB(run), nil
+	return run, nil
 }
 
 // --- CloneChange -----------------------------------------------------------
@@ -952,6 +963,10 @@ func (s *ChangeService) kickoffApproval(ctx context.Context, run *state.Run) err
 	if spec != nil {
 		declared = spec.Level
 	}
+	if aiRiskFloorFromRun(run) == "high" && declared != "" && declared != approval.LevelHigh {
+		return fmt.Errorf("%w: AI proposal change requires approval.level=high; the workflow declares %q",
+			ErrApprovalUnderprovisioned, declared)
+	}
 
 	// One definition of the routing rule, shared with PlanChange's tier
 	// recording (see derivedApprovalTier).
@@ -1141,6 +1156,12 @@ func derivedApprovalTier(run *state.Run) string {
 	tier := risk.MaxLevel(declared, p.ApprovalFloor)
 	if tier == "" {
 		tier = approval.LevelStandard
+	}
+	// AI-generated proposals carry their intake floor on the run. A later
+	// PlanChange (including a human re-plan) must not lower it, and the
+	// emergency fast lane must not replace the two-person high chain.
+	if aiRiskFloorFromRun(run) == "high" && tier != approval.LevelHigh {
+		tier = approval.LevelHigh
 	}
 	return tier
 }

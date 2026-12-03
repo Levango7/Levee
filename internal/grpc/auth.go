@@ -101,10 +101,22 @@ func (a AuthTokens) Enabled() bool {
 type ResolvedIdentity struct {
 	Subject string
 	Roles   []string
+	// Source records WHICH credential class produced the subject. The AI
+	// proposal intake accepts only static named tokens: an OIDC/session
+	// subject that happens to spell "service:opsmesh" is a user, not the
+	// provisioned OpsMesh service credential.
+	Source string
 	// Tenant is bound to the credential, never asserted by the client. See
 	// TokenIdentity.Tenant.
 	Tenant string
 }
+
+const (
+	credentialSourceStatic  = "static"
+	credentialSourceSession = "session"
+	credentialSourceOIDC    = "oidc"
+	credentialSourceAssumed = "asserted"
+)
 
 // Resolve authenticates a presented bearer token and returns the resolved
 // identity plus true on a match. Sources are checked in order:
@@ -129,18 +141,18 @@ func (a AuthTokens) Resolve(ctx context.Context, token string) (ResolvedIdentity
 	}
 	for _, ti := range a.Named {
 		if ti.Token != "" && subtle.ConstantTimeCompare([]byte(token), []byte(ti.Token)) == 1 {
-			return ResolvedIdentity{Subject: ti.Subject, Tenant: ti.Tenant}, true
+			return ResolvedIdentity{Subject: ti.Subject, Tenant: ti.Tenant, Source: credentialSourceStatic}, true
 		}
 	}
 	if a.Sessions != nil {
 		if claims, err := a.Sessions.VerifySession(token); err == nil {
-			return ResolvedIdentity{Subject: claims.Subject, Roles: claims.Roles, Tenant: claims.Tenant}, true
+			return ResolvedIdentity{Subject: claims.Subject, Roles: claims.Roles, Tenant: claims.Tenant, Source: credentialSourceSession}, true
 		}
 	}
 	if a.OIDC.Enabled() && auth.LooksLikeJWT(token) {
 		id, err := a.OIDC.Verify(ctx, token)
 		if err == nil {
-			return ResolvedIdentity{Subject: id.Subject, Roles: id.Roles, Tenant: id.Tenant}, true
+			return ResolvedIdentity{Subject: id.Subject, Roles: id.Roles, Tenant: id.Tenant, Source: credentialSourceOIDC}, true
 		}
 	}
 	return ResolvedIdentity{}, false
@@ -187,6 +199,10 @@ func AuthInterceptorFor(tokens AuthTokens) grpc.UnaryServerInterceptor {
 		if err != nil {
 			return nil, err
 		}
+		if subject.Subject == AIProposalServiceSubject {
+			return nil, status.Errorf(codes.PermissionDenied,
+				"credential %q is scoped to the REST AI-proposal intake and cannot invoke gRPC RPCs", AIProposalServiceSubject)
+		}
 		ctx = withResolvedIdentity(ctx, subject)
 		return handler(ctx, req)
 	}
@@ -225,6 +241,10 @@ func AuthStreamInterceptorFor(tokens AuthTokens) grpc.StreamServerInterceptor {
 		if err != nil {
 			return err
 		}
+		if subject.Subject == AIProposalServiceSubject {
+			return status.Errorf(codes.PermissionDenied,
+				"credential %q is scoped to the REST AI-proposal intake and cannot invoke gRPC RPCs", AIProposalServiceSubject)
+		}
 		if subject.Subject != "" || len(subject.Roles) > 0 {
 			ss = &authSubjectStream{ServerStream: ss, identity: subject}
 		}
@@ -247,6 +267,9 @@ func withResolvedIdentity(ctx context.Context, id ResolvedIdentity) context.Cont
 	if len(id.Roles) > 0 {
 		ctx = context.WithValue(ctx, rolesKey{}, id.Roles)
 	}
+	if id.Source != "" {
+		ctx = context.WithValue(ctx, credentialSourceKey{}, id.Source)
+	}
 	// The tenant rides in on the same context the interceptor already
 	// populates, so both the gRPC and the REST entry points get it from this
 	// one place. Injecting it here rather than per-handler is what makes it
@@ -264,6 +287,16 @@ func withResolvedIdentity(ctx context.Context, id ResolvedIdentity) context.Cont
 
 // rolesKey is the context key carrying roles verified from an OIDC token.
 type rolesKey struct{}
+
+// credentialSourceKey records which credential class authenticated the subject.
+type credentialSourceKey struct{}
+
+// credentialSourceFromContext returns the verified credential class, or "" when
+// the identity was asserted in-process / development mode.
+func credentialSourceFromContext(ctx context.Context) string {
+	s, _ := ctx.Value(credentialSourceKey{}).(string)
+	return s
+}
 
 // RolesFromContext returns the roles verified for the caller, if any. It is
 // empty for static-token callers and when no role claim is configured. In

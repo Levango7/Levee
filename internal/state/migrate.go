@@ -26,7 +26,7 @@ const baseSchemaVersion = 1
 // to migrations. It must always equal the version of the highest step (or
 // baseSchemaVersion when the list is empty), and schema.sql must be kept in
 // sync so that a fresh database built from it lands on this version.
-const currentSchemaVersion = 12
+const currentSchemaVersion = 13
 
 // migrationStep is one forward schema upgrade, identified by the version it
 // brings the database TO. stmts are plain single DDL/DML statements executed
@@ -408,6 +408,32 @@ END`,
 				`created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, ` +
 				`PRIMARY KEY (change_id, idempotency_key), ` +
 				`FOREIGN KEY (change_id) REFERENCES runs(id) ON DELETE CASCADE)`,
+		},
+	},
+	{
+		// AI proposal intake: one durable acceptance per proposal revision.
+		// The reservation is inserted before its Change, so there is no FK to
+		// runs; see schema.sql for the crash-recovery argument.
+		version: 13,
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS ai_proposal_acceptances (` +
+				`tenant_id TEXT NOT NULL, ` +
+				`proposal_id TEXT NOT NULL, ` +
+				`revision INTEGER NOT NULL, ` +
+				`idempotency_key TEXT NOT NULL, ` +
+				`proposal_digest TEXT NOT NULL, ` +
+				`proposal_payload TEXT NOT NULL, ` +
+				`change_id TEXT NOT NULL, ` +
+				`state TEXT NOT NULL, ` +
+				`approval_state TEXT NOT NULL, ` +
+				`plan_hash TEXT NOT NULL DEFAULT '', ` +
+				`errors_json TEXT NOT NULL DEFAULT '[]', ` +
+				`lease_owner TEXT NOT NULL DEFAULT '', ` +
+				`lease_until DATETIME, ` +
+				`received_at DATETIME NOT NULL, ` +
+				`updated_at DATETIME NOT NULL, ` +
+				`PRIMARY KEY (tenant_id, proposal_id, revision), ` +
+				`UNIQUE (tenant_id, idempotency_key))`,
 		},
 	},
 }

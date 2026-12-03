@@ -76,11 +76,14 @@ Authorization: Bearer <service-token>
 
 请求：`ChangeProposal`。响应：
 
-- `201`：新的 `ProposalAcceptance`；
-- `200`：同键同内容的幂等重放；
-- `409`：同键不同内容；
-- `422`：结构合法但语义校验失败，`state=needs_repair` 或 `rejected`；
-- `503`：依赖不可用；提案可在 outbox 重试。
+- `200`：接收成功（首次接收与幂等重放都返回当前 `ProposalAcceptance`；`received_at` 与 `change_id` 稳定）；
+- `409`：同一 `proposal_id`+`revision`/幂等键已被不同内容占用；
+- `422`：结构合法但语义校验失败（过期、证据过期、凭据材料、无法解析的 workflow 等）；
+- `503`：依赖不可用或 store 不支持持久幂等；提案可在 outbox 重试。
+
+调用方必须是绑定到 `service:opsmesh` 的已验证服务凭据；普通用户 JWT 即使带 `aiops` 权限也不得创建高危 Change。该凭据只允许调用 `/ai-change/proposals` 的 REST 读写，其他 REST 路径与任何 gRPC RPC 一律拒绝。租户以凭据绑定值为准，`X-Tenant-ID` 只用于一致性核对，payload 的 `tenant_id` 必须与二者相同。生产 mTLS 证书 claim 到该 subject 的映射仍需在部署层完成。
+
+**审批下限由路由此决定，而不是由生产者自报 `risk_floor` 决定**：`route=levee` 必须声明 `approval.level=high`，且 `approvers` 只能包含人类身份（不得出现 `service:`）；`emergency` 不能替代 high 双人审批。LEVEE 将该下限持久化到 Run，后续 `PlanChange` 也必须服从，不能通过直接重规划绕过。
 
 LEVEE 必须：
 
@@ -88,15 +91,16 @@ LEVEE 必须：
 2. 将 `routing_context.route` 与自身策略复核；只接受 `route=levee`；
 3. 解析、编译、验证并评估提案，不执行；
 4. 创建 draft Change 和审批清单，或返回明确拒绝原因；
-5. 保留原始提案快照、模型版本、证据引用和所有校验结果。
+5. 保留原始提案快照、模型版本、证据引用和所有校验结果（`ai_proposal_acceptances.proposal_payload` 保存精确原文；查询接口不回吐该原文）。
 
 ### 4.2 LEVEE：读取提案状态
 
 ```http
-GET /api/v1/ai-change/proposals/{proposal_id}
+GET /api/v1/ai-change/proposals/{proposal_id}?revision=1
+Authorization: Bearer <service-token>
 ```
 
-返回当前 `ProposalAcceptance`。状态查询不是审批入口。
+返回当前 `ProposalAcceptance`（同一 `service:opsmesh` 身份与租户校验）。状态查询不是审批入口；未找到返回 `404`，不会跨租户枚举。
 
 ### 4.3 LEVEE：读取审批清单
 

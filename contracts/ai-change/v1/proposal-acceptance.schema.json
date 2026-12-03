@@ -36,6 +36,11 @@
         "completed",
         "failed",
         "cancelled",
+        "rolled_back",
+        "rolled_back_partial",
+        "rollback_incomplete",
+        "interrupted",
+        "archived",
         "expired"
       ]
     },

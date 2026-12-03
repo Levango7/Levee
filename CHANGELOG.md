@@ -9,6 +9,19 @@
 - `browser-check-probe.sh` 现在每轮启动全新 mock gateway。gateway 是有状态的：7z 用例在 round 1 把 `run-1004` 从 `approved` 改成 `running`；复用进程时 round 2 起打开的是已开始的变更，`开始执行` 按钮自然不存在。2026-11-28..12-03 连续 5 天的 `run-1 全过 / run-2..5 同一行失败` 是这个状态泄漏，不是 disabled 按钮竞态；master 上 `7123318` 的 enabled 等待修不了它。
 - 失败分类从裸 `grep "settle"` 收窄为 `settle timeout after`，避免普通断言失败被误记成模式 A。结构守卫新增“每轮隔离 gateway”与精确 settle 判据两条断言。
 
+### 新增（P0-3：AI ChangeProposal 接收与真实 Change/Plan）
+
+- `POST /api/v1/ai-change/proposals`：持久 `ai_proposal_acceptances`（tenant+proposal_id+revision 唯一、idempotency key 唯一、编译租约+fencing），同键同内容重放返回同一 Change，同键异内容 409；`GET .../{proposal_id}?revision=` 返回当前 Acceptance。
+- 接收后走真实 `CreateChange → PlanChange`：创建 draft Change 并持久计划/审批链，不自动批准、不自动执行；无执行引擎或计划失败时返回 `state=needs_repair`，不伪造 `plan_hash`、审批或 `manifest_digest`。
+- 仅接受绑定到 `service:opsmesh` 的**静态命名令牌**（OIDC/session/dev-mode 同名字符串一律拒绝），且该凭据只能访问 `/ai-change/proposals` 的 REST 读写，其他 REST 与全部 gRPC RPC 均 403。租户以凭据绑定值为准，`X-Tenant-ID` 与 payload tenant 必须一致。普通用户 JWT 被拒绝；生产 mTLS 证书 claim 映射仍未实现。
+- **审批下限不可降级**：`route=levee` 一律要求 `approval.level=high` 且审批人必须是人类身份；`emergency` 快速单人通道不能替代 high 双人审批。该下限写入 Run 参数，后续直接 `PlanChange` 也必须服从；审批链缺失时重放保持 `needs_repair`，不会“洗成” draft_created。
+- **重放与审计**：已接受提案即使之后过期，同 digest 重放仍返回原回执；`ai_proposal_acceptances.proposal_payload` 保存精确原文快照（查询接口不回吐）。租户 purge 会清理随 Change 一起删除的 acceptance，保留仍受证据保护的 Change 记录。
+- **状态与存储**：Acceptance 补齐 `rolled_back`/`rolled_back_partial`/`rollback_incomplete`/`interrupted`/`archived`，不再把终态误报为 draft_created；新增真实 PostgreSQL accept/lease 测试，schema/truncate/tenant 清单纳入新表。
+- **凭据材料过滤**：在 URL userinfo 之外新增 CLI `-p`/`--password`/`--token`/`--api-key`、`password=`/`token=`、`Authorization:`、AWS AKIA 与 JWT 形态检测，覆盖 YAML 内嵌命令。
+- 修复 `wiring.RunEventStore` 隐藏可选持久能力的问题：服务层此前对经事件漏斗包装的 SQLite store 误报“不支持持久提案”，现已显式转发并加回归测试。
+- `plan_hash` 在 Acceptance 中为持久计划工件的裸 SHA-256（64 位 hex），与 LEVEE 内部执行绑定的 `v2:<sha256>` 分离，避免跨产品契约被内部前缀破坏。
+- Schema：SQLite/PG 均升到 v13（`ai_proposal_acceptances`，含原始提案快照）；新增 `ProposalAcceptance` Go 类型、schema 校验与官方路径文档。
+
 ### 新增（ai-change/v1 ChangeProposal 正本实现）
 
 - `contracts/ai-change/v1` 新增 Proposal Go 类型、JCS `proposal_digest`、封闭 schema 与语义校验：revision、目标环境/唯一性、过期证据、路由和凭据材料均可机器判定；官方样例摘要固定为 `a8c4f6db5dd3fc42b75ac8919553945d28e3397e1b8bae6e2b306432e03ce22e`。

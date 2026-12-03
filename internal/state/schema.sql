@@ -398,6 +398,32 @@ CREATE TABLE IF NOT EXISTS change_idempotency (
     FOREIGN KEY (change_id) REFERENCES runs(id) ON DELETE CASCADE
 );
 
+-- ai_proposal_acceptances (v13): durable intake identity for an AI proposal
+-- revision. The reservation intentionally has no foreign key to runs: it is
+-- inserted BEFORE the reserved Change so two concurrent submissions cannot
+-- both create one. A crash between the two inserts leaves a resumable
+-- reservation whose change_id the retry uses; it never leaves two Changes.
+-- Lifecycle state is still read from runs and approvals, not from this row.
+CREATE TABLE IF NOT EXISTS ai_proposal_acceptances (
+    tenant_id        TEXT NOT NULL,
+    proposal_id      TEXT NOT NULL,
+    revision         INTEGER NOT NULL,
+    idempotency_key  TEXT NOT NULL,
+    proposal_digest  TEXT NOT NULL,
+    proposal_payload TEXT NOT NULL,
+    change_id        TEXT NOT NULL,
+    state            TEXT NOT NULL,
+    approval_state   TEXT NOT NULL,
+    plan_hash        TEXT NOT NULL DEFAULT '',
+    errors_json      TEXT NOT NULL DEFAULT '[]',
+    lease_owner      TEXT NOT NULL DEFAULT '',
+    lease_until      DATETIME,
+    received_at      DATETIME NOT NULL,
+    updated_at       DATETIME NOT NULL,
+    PRIMARY KEY (tenant_id, proposal_id, revision),
+    UNIQUE (tenant_id, idempotency_key)
+);
+
 -- ---------------------------------------------------------------------------
 -- Agent registry (v8): the LEVEE agents that have registered with the master.
 --
