@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 修复（Repro Probe 自身状态泄漏，非产品缺陷）
+
+- `browser-check-probe.sh` 现在每轮启动全新 mock gateway。gateway 是有状态的：7z 用例在 round 1 把 `run-1004` 从 `approved` 改成 `running`；复用进程时 round 2 起打开的是已开始的变更，`开始执行` 按钮自然不存在。2026-11-28..12-03 连续 5 天的 `run-1 全过 / run-2..5 同一行失败` 是这个状态泄漏，不是 disabled 按钮竞态；master 上 `7123318` 的 enabled 等待修不了它。
+- 失败分类从裸 `grep "settle"` 收窄为 `settle timeout after`，避免普通断言失败被误记成模式 A。结构守卫新增“每轮隔离 gateway”与精确 settle 判据两条断言。
+
 ### 新增（ai-change/v1 ChangeProposal 正本实现）
 
 - `contracts/ai-change/v1` 新增 Proposal Go 类型、JCS `proposal_digest`、封闭 schema 与语义校验：revision、目标环境/唯一性、过期证据、路由和凭据材料均可机器判定；官方样例摘要固定为 `a8c4f6db5dd3fc42b75ac8919553945d28e3397e1b8bae6e2b306432e03ce22e`。
