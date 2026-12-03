@@ -7,9 +7,9 @@
 //
 //	levee knowledge list [--status pending] [--limit 100]
 //	levee knowledge show <candidate-id>
-//	levee knowledge publish <candidate-id> --reason "..."
-//	levee knowledge reject <candidate-id> --reason "..."
-//	levee knowledge rollback <candidate-id> --reason "..."
+//	levee knowledge publish <candidate-id> --reason "..." --expected-version N
+//	levee knowledge reject <candidate-id> --reason "..." --expected-version N
+//	levee knowledge rollback <candidate-id> --reason "..." --expected-version N
 //	levee knowledge negative [--limit 100]
 package main
 
@@ -30,9 +30,10 @@ import (
 )
 
 var (
-	knowledgeOptStatus string
-	knowledgeOptLimit  int
-	knowledgeOptReason string
+	knowledgeOptStatus          string
+	knowledgeOptLimit           int
+	knowledgeOptReason          string
+	knowledgeOptExpectedVersion int
 )
 
 func init() {
@@ -90,6 +91,7 @@ func newKnowledgePublishCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&knowledgeOptReason, "reason", "", "review justification (required)")
+	cmd.Flags().IntVar(&knowledgeOptExpectedVersion, "expected-version", -1, "candidate version reviewed (required)")
 	return cmd
 }
 
@@ -103,6 +105,7 @@ func newKnowledgeRejectCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&knowledgeOptReason, "reason", "", "review justification (required)")
+	cmd.Flags().IntVar(&knowledgeOptExpectedVersion, "expected-version", -1, "candidate version reviewed (required)")
 	return cmd
 }
 
@@ -116,6 +119,7 @@ func newKnowledgeRollbackCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&knowledgeOptReason, "reason", "", "rollback justification (required)")
+	cmd.Flags().IntVar(&knowledgeOptExpectedVersion, "expected-version", -1, "candidate version reviewed (required)")
 	return cmd
 }
 
@@ -174,7 +178,10 @@ func runKnowledgeDecision(cmd *cobra.Command, id, action string) error {
 	if reason == "" {
 		return fmt.Errorf("knowledge %s: --reason is required [exit=2]", action)
 	}
-	payload, err := json.Marshal(map[string]string{"reason": reason})
+	if knowledgeOptExpectedVersion < 0 {
+		return fmt.Errorf("knowledge %s: --expected-version is required (read it from knowledge show/list) [exit=2]", action)
+	}
+	payload, err := json.Marshal(map[string]any{"reason": reason, "expected_version": knowledgeOptExpectedVersion})
 	if err != nil {
 		return fmt.Errorf("knowledge %s: encode request: %w", action, err)
 	}

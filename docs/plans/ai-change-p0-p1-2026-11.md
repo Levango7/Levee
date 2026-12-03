@@ -83,7 +83,7 @@ P1 只验证一个价值切片，不扩大场景数量。
 
 **P0-2 退出条件**：变更结果可追溯、可重试、不可伪装成功；正式知识不会被一次成功自动污染。
 
-**2026-12-04 实现状态（LEV-KB-P0-01）**：学习器已落地候选状态机 `pending/published/rejected/rolled_back`。成功只生成候选及其适用条件、来源证据，不进入推荐目录；人工通过 `knowledge:curate` 发布后才进入正式 KnowledgeBase，发布版本递增，回退立即移除并保留完整决策历史。失败/回滚负样本独立保留。`GET /knowledge/candidates`、`GET /knowledge/negative-samples` 与 `publish/reject/rollback` REST 路径及 `levee knowledge` CLI 共用同一学习者；`service:` 身份不得策展。旧快照中未经策展的自动学习模式在加载时隔离为待审候选，不再自动恢复为正式知识。候选决策持久化于学习快照，**尚未接入防篡改审计哈希链**，不得把该快照当作审计权威。
+**2026-12-04 实现状态（LEV-KB-P0-01）**：学习器已落地候选状态机 `pending/published/rejected/rolled_back`。成功只生成候选及其适用条件、来源证据，不进入推荐目录；人工通过 `knowledge:curate` 发布后才进入正式 KnowledgeBase，发布版本递增，回退立即移除并保留完整决策历史。失败/回滚负样本独立保留。`GET /knowledge/candidates`、`GET /knowledge/negative-samples` 与 `publish/reject/rollback` REST 路径及 `levee knowledge` CLI 共用同一学习者；`service:` 身份不得策展。旧快照中未经策展的自动学习模式在加载时隔离为待审候选，不再自动恢复为正式知识。所有写决策要求 `expected_version`，过期请求返回 409；发布/拒绝/回退只有在快照落盘成功后才返回成功，写盘失败会补偿内存与 KnowledgeBase，重启不得复活已撤销知识。候选决策持久化于学习快照，**尚未接入防篡改审计哈希链**，不得把该快照当作审计权威。
 
 ## 4. P1：MySQL 复制延迟闭环
 

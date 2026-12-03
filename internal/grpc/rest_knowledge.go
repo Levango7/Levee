@@ -23,6 +23,9 @@ const knowledgeDecisionBodyLimit = 16 << 10
 
 type knowledgeDecisionRequest struct {
 	Reason string `json:"reason"`
+	// ExpectedVersion is the candidate version the reviewer saw. Nil is
+	// rejected: an unconditional decision could override a newer human one.
+	ExpectedVersion *int `json:"expected_version"`
 }
 
 func (gw *Gateway) dispatchKnowledge(w http.ResponseWriter, r *http.Request, method, path string) {
@@ -141,11 +144,11 @@ func (gw *Gateway) handleKnowledgeDecision(w http.ResponseWriter, r *http.Reques
 	var candidate any
 	switch action {
 	case "publish":
-		candidate, err = gw.feedbackLearner.PublishCandidate(id, actor, req.Reason)
+		candidate, err = gw.feedbackLearner.PublishCandidate(id, actor, req.Reason, *req.ExpectedVersion)
 	case "reject":
-		candidate, err = gw.feedbackLearner.RejectCandidate(id, actor, req.Reason)
+		candidate, err = gw.feedbackLearner.RejectCandidate(id, actor, req.Reason, *req.ExpectedVersion)
 	case "rollback":
-		candidate, err = gw.feedbackLearner.RollbackCandidate(id, actor, req.Reason)
+		candidate, err = gw.feedbackLearner.RollbackCandidate(id, actor, req.Reason, *req.ExpectedVersion)
 	default:
 		writeJSONError(w, http.StatusNotFound, "unknown knowledge action: "+action)
 		return
@@ -192,6 +195,10 @@ func decodeKnowledgeDecision(w http.ResponseWriter, r *http.Request) (knowledgeD
 	req.Reason = strings.TrimSpace(req.Reason)
 	if req.Reason == "" {
 		writeJSONError(w, http.StatusBadRequest, "reason is required for a knowledge curation decision")
+		return req, false
+	}
+	if req.ExpectedVersion == nil || *req.ExpectedVersion < 0 {
+		writeJSONError(w, http.StatusBadRequest, "expected_version is required and must be non-negative")
 		return req, false
 	}
 	if len(req.Reason) > 2000 {
@@ -272,7 +279,8 @@ func writeKnowledgeDecisionError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, feedback.ErrCandidateNotFound):
 		writeJSONError(w, http.StatusNotFound, "knowledge candidate not found")
-	case errors.Is(err, feedback.ErrCandidateInvalidState):
+	case errors.Is(err, feedback.ErrCandidateInvalidState),
+		errors.Is(err, feedback.ErrCandidateVersionConflict):
 		writeJSONError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, feedback.ErrCandidateInvalidActor):
 		writeJSONError(w, http.StatusForbidden, err.Error())

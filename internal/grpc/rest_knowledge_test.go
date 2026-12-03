@@ -89,7 +89,7 @@ func TestKnowledgeREST_PublishRequiresReasonAndHuman(t *testing.T) {
 	rec = knowledgeRequest(t, env.gw, "alice", http.MethodPost, base+"/publish", `{"reason":"ok","actor":"alice"}`)
 	assert.Equal(t, http.StatusBadRequest, rec.Code, "unknown fields must not be accepted silently")
 
-	rec = knowledgeRequest(t, env.gw, "service:opsmesh", http.MethodPost, base+"/publish", `{"reason":"automated"}`)
+	rec = knowledgeRequest(t, env.gw, "service:opsmesh", http.MethodPost, base+"/publish", `{"reason":"automated","expected_version":0}`)
 	assert.Equal(t, http.StatusForbidden, rec.Code)
 	assert.Empty(t, env.learner.ExportPatterns(), "a refused decision must not publish")
 }
@@ -98,7 +98,7 @@ func TestKnowledgeREST_PublishRollbackRepublish(t *testing.T) {
 	env := newKnowledgeTestEnv(t)
 	base := "/knowledge/candidates/" + env.candidateID
 
-	rec := knowledgeRequest(t, env.gw, "alice", http.MethodPost, base+"/publish", `{"reason":"lab reproduced"}`)
+	rec := knowledgeRequest(t, env.gw, "alice", http.MethodPost, base+"/publish", `{"reason":"lab reproduced","expected_version":0}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var published feedback.KnowledgeCandidate
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &published))
@@ -106,16 +106,16 @@ func TestKnowledgeREST_PublishRollbackRepublish(t *testing.T) {
 	assert.Equal(t, 1, published.Version)
 	assert.Equal(t, "alice", published.Decision.Actor)
 
-	rec = knowledgeRequest(t, env.gw, "alice", http.MethodPost, base+"/publish", `{"reason":"again"}`)
+	rec = knowledgeRequest(t, env.gw, "alice", http.MethodPost, base+"/publish", `{"reason":"again","expected_version":0}`)
 	assert.Equal(t, http.StatusConflict, rec.Code)
 
-	rec = knowledgeRequest(t, env.gw, "alice", http.MethodPost, base+"/rollback", `{"reason":"regression"}`)
+	rec = knowledgeRequest(t, env.gw, "alice", http.MethodPost, base+"/rollback", `{"reason":"regression","expected_version":1}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	matches, err := env.kb.MatchPatterns("heap exhaustion", nil, nil)
 	require.NoError(t, err)
 	assert.Empty(t, matches)
 
-	rec = knowledgeRequest(t, env.gw, "alice", http.MethodPost, base+"/publish", `{"reason":"fixed scope"}`)
+	rec = knowledgeRequest(t, env.gw, "alice", http.MethodPost, base+"/publish", `{"reason":"fixed scope","expected_version":1}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	var republished feedback.KnowledgeCandidate
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &republished))
@@ -158,7 +158,7 @@ func TestKnowledgeREST_CuratePermissionIsSeparateFromView(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, "view is enough to inspect candidates")
 
 	rec = knowledgeRequest(t, env.gw, "alice", http.MethodPost,
-		"/knowledge/candidates/"+env.candidateID+"/publish", `{"reason":"ship it"}`)
+		"/knowledge/candidates/"+env.candidateID+"/publish", `{"reason":"ship it","expected_version":0}`)
 	require.Equal(t, http.StatusForbidden, rec.Code,
 		"view must not imply knowledge:curate")
 
@@ -167,7 +167,7 @@ func TestKnowledgeREST_CuratePermissionIsSeparateFromView(t *testing.T) {
 		"teams:\n  - name: sre\n    environments:\n      - name: prod\n        actions: [view, "+permission.ActionCurate+"]\n",
 		"prod"))
 	rec = knowledgeRequest(t, env.gw, "alice", http.MethodPost,
-		"/knowledge/candidates/"+env.candidateID+"/publish", `{"reason":"ship it"}`)
+		"/knowledge/candidates/"+env.candidateID+"/publish", `{"reason":"ship it","expected_version":0}`)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 }
 
@@ -190,6 +190,71 @@ func TestKnowledgeREST_MethodsAndPaths(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 }
 
+func serveKnowledgeDecision(gw *Gateway, token, actingAs, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if actingAs != "" {
+		req.Header.Set(actingAsHeaderName, actingAs)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	gw.dataHandler().ServeHTTP(rec, req)
+	return rec
+}
+
+func TestKnowledgeREST_RealAuthMiddlewareCannotSpoofActor(t *testing.T) {
+	env := newKnowledgeTestEnv(t)
+	gw := NewGateway(ServeGatewayConfig{AuthTokens: []TokenIdentity{
+		{Token: "alice-token", Subject: "alice"},
+		{Token: "robot-token", Subject: "service:robot"},
+	}})
+	gw.SetFeedbackLearner(env.learner)
+	path := "/api/v1/knowledge/candidates/" + env.candidateID + "/publish"
+	body := `{"reason":"middleware check","expected_version":0}`
+
+	// The named token's proven subject wins over a forged acting-as header.
+	rec := serveKnowledgeDecision(gw, "alice-token", "service:robot", path, body)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	got, err := env.learner.GetCandidate(env.candidateID)
+	require.NoError(t, err)
+	assert.Equal(t, "alice", got.Decision.Actor)
+}
+
+func TestKnowledgeREST_RealAuthMiddlewareRefusesServiceAndSharedToken(t *testing.T) {
+	env := newKnowledgeTestEnv(t)
+	gw := NewGateway(ServeGatewayConfig{AuthTokens: []TokenIdentity{
+		{Token: "robot-token", Subject: "service:robot"},
+	}})
+	gw.SetFeedbackLearner(env.learner)
+	path := "/api/v1/knowledge/candidates/" + env.candidateID + "/publish"
+	body := `{"reason":"middleware check","expected_version":0}`
+
+	rec := serveKnowledgeDecision(gw, "robot-token", "alice", path, body)
+	assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+
+	// A shared token proves no individual identity; an acting-as header must
+	// not turn it into a human curator. This is a generated test-only value.
+	sharedToken := strings.Repeat("s", 32)
+	shared := NewGateway(ServeGatewayConfig{AuthToken: sharedToken})
+	shared.SetFeedbackLearner(env.learner)
+	rec = serveKnowledgeDecision(shared, sharedToken, "alice", path, body)
+	assert.Equal(t, http.StatusUnauthorized, rec.Code, rec.Body.String())
+}
+
+func TestKnowledgeREST_RealAuthMiddlewareDevModeIsExplicit(t *testing.T) {
+	env := newKnowledgeTestEnv(t)
+	gw := NewGateway(ServeGatewayConfig{})
+	gw.SetFeedbackLearner(env.learner)
+	path := "/api/v1/knowledge/candidates/" + env.candidateID + "/publish"
+	rec := serveKnowledgeDecision(gw, "", "local-dba", path, `{"reason":"local review","expected_version":0}`)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	got, err := env.learner.GetCandidate(env.candidateID)
+	require.NoError(t, err)
+	assert.Equal(t, "local-dba", got.Decision.Actor)
+}
+
 // ContextWithSubject is the test-side identity injection used by the other
 // REST handler tests; keep this assertion close to the curation helpers so a
 // future rename of the context key is noticed here.
@@ -197,7 +262,7 @@ func TestKnowledgeREST_UsesAuthenticatedSubjectAsActor(t *testing.T) {
 	env := newKnowledgeTestEnv(t)
 	ctx := ContextWithSubject(context.Background(), "dba@example.com")
 	req := httptest.NewRequest(http.MethodPost,
-		"/knowledge/candidates/"+env.candidateID+"/publish", strings.NewReader(`{"reason":"reviewed"}`))
+		"/knowledge/candidates/"+env.candidateID+"/publish", strings.NewReader(`{"reason":"reviewed","expected_version":0}`))
 	req = req.WithContext(ctx)
 	rec := httptest.NewRecorder()
 	env.gw.dispatchKnowledge(rec, req, http.MethodPost, "/knowledge/candidates/"+env.candidateID+"/publish")
