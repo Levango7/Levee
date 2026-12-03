@@ -591,7 +591,7 @@ func stopServeChatOps(mgr *chatops.BotManager) {
 // engine never saw (serve passed no KnowledgeBase, the engine built a
 // private one), so the learning loop was silently open. The learner persists
 // under the data dir so learned patterns survive a restart.
-func buildServeKnowledgeBase(cfg *config.Config, changeSvc *grpc.ChangeService) *recommend.KnowledgeBase {
+func buildServeKnowledgeBase(cfg *config.Config, changeSvc *grpc.ChangeService) (*recommend.KnowledgeBase, *feedback.FeedbackLearner) {
 	kb := recommend.NewKnowledgeBaseWithDefaults()
 	persistPath := ""
 	if cfg != nil {
@@ -604,7 +604,7 @@ func buildServeKnowledgeBase(cfg *config.Config, changeSvc *grpc.ChangeService) 
 	if changeSvc != nil {
 		changeSvc.SetFeedbackLearner(learner)
 	}
-	return kb
+	return kb, learner
 }
 
 // buildServeLLMClient constructs the LLM client from the ai.llm config
@@ -1056,6 +1056,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 	gw.SetAgents(svcs.agentSvc)
 	gw.SetMobileApproval(mobileSvc)
 	gw.SetConversationEngine(svcs.convEngine)
+	gw.SetFeedbackLearner(svcs.feedbackLearner)
 
 	// 5e. Self-observability: expose the process-wide metrics collector as
 	//     Prometheus text format on the gateway mux. The route is gated
@@ -1206,6 +1207,10 @@ type serveServices struct {
 	convSvc    *grpc.ConversationService
 	convEngine *conversation.ConversationEngine
 	mobileSvc  *approval.MobileApprovalService
+	// feedbackLearner owns candidate knowledge; handed back so the REST
+	// gateway can expose human curation without constructing a second
+	// learner over the same feedback.json.
+	feedbackLearner *feedback.FeedbackLearner
 	// gateSvc is the ad-hoc gate verification service (POST
 	// /gates/verify); nil when the execution engine is not wired.
 	gateSvc *grpc.GateService
@@ -1840,7 +1845,8 @@ func buildServeServices(ctx context.Context, store state.Store, runEvents *wirin
 	// ai.llm section is enabled. Split out of this function (whose cyclomatic
 	// complexity sits at the lint budget) — see installServeDiagnosisReasoner.
 	installServeDiagnosisReasoner(diagSvc, cfg)
-	convEngine, convErr := newServeConvEngine(cfg, changeSvc, buildServeKnowledgeBase(cfg, changeSvc))
+	kb, feedbackLearner := buildServeKnowledgeBase(cfg, changeSvc)
+	convEngine, convErr := newServeConvEngine(cfg, changeSvc, kb)
 	if convErr != nil {
 		return serveServices{}, convErr
 	}
@@ -1872,7 +1878,8 @@ func buildServeServices(ctx context.Context, store state.Store, runEvents *wirin
 		auditSvc: auditSvc, systemSvc: systemSvc, alertSvc: alertSvc,
 		inventorySvc: inventorySvc, agentSvc: agentSvc,
 		diagSvc: diagSvc, convSvc: convSvc, convEngine: convEngine, mobileSvc: mobileSvc,
-		gateSvc: gateSvc, authzSvc: authzSvc, chatOpsMgr: chatOpsMgr,
+		feedbackLearner: feedbackLearner,
+		gateSvc:         gateSvc, authzSvc: authzSvc, chatOpsMgr: chatOpsMgr,
 		approvalSvc: approvalSvc, notifyMgr: notifyMgr,
 	}, nil
 }

@@ -100,6 +100,11 @@ type FeedbackRecord struct {
 	// operator-initiated or when no pattern matched.
 	PatternID string `json:"pattern_id,omitempty"`
 
+	// CandidateID is set when a successful outcome produced a pending
+	// knowledge candidate. The candidate is not live knowledge until a
+	// human publishes it; PatternID stays empty until then.
+	CandidateID string `json:"candidate_id,omitempty"`
+
 	// MatchScore is the score at which the pattern matched the
 	// diagnosis, in the range [0, 1]. It is 0 when PatternID is
 	// empty.
@@ -139,6 +144,15 @@ type LearningStats struct {
 	// descending CreatedAt. It contains at most maxRecentRecords
 	// entries.
 	RecentRecords []FeedbackRecord `json:"recent_records"`
+
+	// Candidate counts by lifecycle state. Pending candidates are not used
+	// for recommendations.
+	PendingCandidates    int `json:"pending_candidates"`
+	PublishedCandidates  int `json:"published_candidates"`
+	RejectedCandidates   int `json:"rejected_candidates"`
+	RolledBackCandidates int `json:"rolled_back_candidates"`
+	// NegativeSamples is the number of retained failure/rollback outcomes.
+	NegativeSamples int `json:"negative_samples"`
 }
 
 // --- PatternStat -------------------------------------------------------------
