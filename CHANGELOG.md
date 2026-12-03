@@ -9,6 +9,13 @@
 - `browser-check-probe.sh` 现在每轮启动全新 mock gateway。gateway 是有状态的：7z 用例在 round 1 把 `run-1004` 从 `approved` 改成 `running`；复用进程时 round 2 起打开的是已开始的变更，`开始执行` 按钮自然不存在。2026-11-28..12-03 连续 5 天的 `run-1 全过 / run-2..5 同一行失败` 是这个状态泄漏，不是 disabled 按钮竞态；master 上 `7123318` 的 enabled 等待修不了它。
 - 失败分类从裸 `grep "settle"` 收窄为 `settle timeout after`，避免普通断言失败被误记成模式 A。结构守卫新增“每轮隔离 gateway”与精确 settle 判据两条断言。
 
+### 新增（P0-4：学习候选人工策展）
+
+- 反馈学习不再把单次成功直接写成正式知识：成功只生成 `pending` 候选及适用条件、来源证据；只有人工发布后才进入推荐 KnowledgeBase。旧版快照中的自动学习模式升级时隔离为待审候选，不再自动恢复为正式知识。
+- 候选状态机覆盖 `pending/published/rejected/rolled_back`：发布版本递增，回退立即从推荐目录移除，完整保留操作人、理由、时间与历史；失败/回滚作为负样本独立保留，不生成正样本。
+- 新增 `GET /api/v1/knowledge/candidates`、`GET .../negative-samples` 与 `publish/reject/rollback` 路径；`levee knowledge list/show/publish/reject/rollback/negative` 走同一在线学习者，不在运行中的服务背后改写 `feedback.json`。
+- 新增 `knowledge:curate` 权限，读候选需 `view`，写决策需策展权限；`service:` 身份不得代替人类做最终发布。候选决策目前持久化于学习快照，**未接入防篡改审计哈希链**，不把该快照当作审计权威。
+
 ### 新增（P0-3：AI ChangeProposal 接收与真实 Change/Plan）
 
 - `POST /api/v1/ai-change/proposals`：持久 `ai_proposal_acceptances`（tenant+proposal_id+revision 唯一、idempotency key 唯一、编译租约+fencing），同键同内容重放返回同一 Change，同键异内容 409；`GET .../{proposal_id}?revision=` 返回当前 Acceptance。

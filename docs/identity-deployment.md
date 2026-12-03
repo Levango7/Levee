@@ -121,7 +121,7 @@ teams:
         actions: [view, plan, apply, rollback]   # 其他环境全流程
 ```
 
-动作词表（`internal/permission/matrix.go`）：`plan` `apply` `approve` `rollback` `pause` `resume` `pause_all` `resume_all` `cancel` `view` `admin`。`admin` 是超集，覆盖其余全部。
+动作词表（`internal/permission/matrix.go`）：`plan` `apply` `approve` `rollback` `pause` `resume` `pause_all` `resume_all` `cancel` `view` `admin` `knowledge:curate`。`admin` 是超集，覆盖其余全部。`knowledge:curate` 只允许人工发布、拒绝或回退学习候选知识，按 `permission.default_env` 判定；它不授予任何 `apply` 执行权，`service:` 身份即使持有该权限也不能代替人类做最终策展。
 
 两条硬规则，加载时就执行：
 
