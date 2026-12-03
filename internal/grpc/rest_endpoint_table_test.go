@@ -85,9 +85,16 @@ var documentedRoutes = map[string]string{
 	// --- ai-change (rest_proposal.go dispatchAIChange) ---
 	"POST /ai-change/proposals":             "rest_proposal.go acceptAIProposal",
 	"GET /ai-change/proposals/:proposal_id": "rest_proposal.go getAIProposalAcceptance (revision query)",
-	"POST /changes/deeplink/approve":        "rest.go deeplink approve",
-	"POST /changes/deeplink/reject":         "rest.go deeplink reject",
-	"GET /alerts/stream":                    "sse_alerts.go handleAlertsStream",
+	// --- knowledge curation (rest_knowledge.go dispatchKnowledge) ---
+	"GET /knowledge/candidates":               "rest_knowledge.go handleKnowledgeCandidates",
+	"GET /knowledge/candidates/:id":           "rest_knowledge.go handleKnowledgeCandidateGet",
+	"POST /knowledge/candidates/:id/publish":  "rest_knowledge.go handleKnowledgeDecision publish",
+	"POST /knowledge/candidates/:id/reject":   "rest_knowledge.go handleKnowledgeDecision reject",
+	"POST /knowledge/candidates/:id/rollback": "rest_knowledge.go handleKnowledgeDecision rollback",
+	"GET /knowledge/negative-samples":         "rest_knowledge.go handleKnowledgeNegativeSamples",
+	"POST /changes/deeplink/approve":          "rest.go deeplink approve",
+	"POST /changes/deeplink/reject":           "rest.go deeplink reject",
+	"GET /alerts/stream":                      "sse_alerts.go handleAlertsStream",
 	// --- templates (rest.go dispatchTemplate) ---
 	"POST /templates":             "rest.go dispatchTemplate handleTemplateCreate",
 	"GET /templates":              "rest.go dispatchTemplate handleTemplateList",

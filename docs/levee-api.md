@@ -911,6 +911,12 @@ RESTful 风格，支持两套路径：
 | GET | `/changes/:id/events` | —（SSE；与 `WatchChange` 同源同序） | 实时事件流（`text/event-stream`，终态即收流，见 13.2b） | — |
 | POST | `/ai-change/proposals` | —（REST-only，ai-change/v1） | 接收 OpsMesh 高危 `ChangeProposal`：仅 `service:opsmesh` 凭据；持久幂等快照后创建真实 draft Change/计划，不批准不执行 | — |
 | GET | `/ai-change/proposals/:proposal_id` | —（REST-only，ai-change/v1） | 读取已接收提案的当前 `ProposalAcceptance`（`?revision=` 选择修订，同一服务身份与租户，不提供跨租户枚举） | — |
+| GET | `/knowledge/candidates` | —（REST-only） | 列出学习候选（`?status=pending/published/rejected/rolled_back&limit=`）；读需 `view`，未发布候选不参与推荐 | `levee knowledge list` |
+| GET | `/knowledge/candidates/:id` | —（REST-only） | 候选详情：适用条件、证据、当前版本与完整人工决策历史 | `levee knowledge show` |
+| POST | `/knowledge/candidates/:id/publish` | —（REST-only） | 人工发布候选进入正式知识库；需 `knowledge:curate` 与人类身份，body `{"reason":"..."}`，版本递增 | `levee knowledge publish` |
+| POST | `/knowledge/candidates/:id/reject` | —（REST-only） | 人工拒绝候选；保留证据但不进入正式知识库 | `levee knowledge reject` |
+| POST | `/knowledge/candidates/:id/rollback` | —（REST-only） | 回退已发布候选，立即从推荐目录移除；历史保留，可再次发布为新版本 | `levee knowledge rollback` |
+| GET | `/knowledge/negative-samples` | —（REST-only） | 失败/回滚负样本（`?limit=`），不因未形成正样本而丢弃 | `levee knowledge negative` |
 | GET | `/alerts/stream` | —（SSE；与 `SubscribeAlerts` 同源） | 告警实时流（环快照先回放再转实时，见 13.2b） | — |
 | POST | `/changes/deeplink/approve` | — | 一键审批（移动端，一次性 token 认证，见 13.3） | — |
 | POST | `/changes/deeplink/reject` | — | 一键驳回（移动端，一次性 token 认证，见 13.3） | — |
