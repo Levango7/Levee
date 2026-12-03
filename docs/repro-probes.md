@@ -93,7 +93,8 @@ env_failures=0
 ```
 
 - `launch_failures`：模式 B（Chrome 没起来）。
-- `settle_failures`：模式 A（页面没 settle）。
+- `settle_failures`：模式 A（页面没 settle），只匹配 `settle timeout after` 这条
+  `settleDiagnosis` 证据；普通断言失败即使日志里出现 `settle` 字样，也不会被算进模式 A。
 - `assert_failures`：控制台断言真的失败了——那不是这两个偶发问题，是**新问题**，
   要当回归处理。
 - `env_failures`：探针自己的环境缺东西（没装 puppeteer-core、机器上没有浏览器）。
@@ -103,6 +104,17 @@ env_failures=0
 （Chrome 自己的 stdout/stderr）在 `logs/run-N.log` 里——探针用
 `BROWSER_CHECK_DUMPIO=1` 打开浏览器进程的输出采集，正常 CI 不开（免得日志变吵）。
 
+### 每轮必须重启 mock gateway
+
+mock gateway 是**有状态**的：7z 用例在 round 1 里会把 `run-1004` 从 `approved`
+改成 `running`，并增加 `startAttempts`。如果五轮复用同一个 gateway 进程，
+round 2 打开的是一个已经开始的变更，`开始执行` 按钮当然不存在——探针会把自己
+制造的状态泄漏报成产品/断言失败。2026-11-28..12-03 的连续红色就是这个形状
+（run-1 全过，run-2..5 在 `[7z]` 同一行失败）。
+
+因此每轮都启动一个新的 gateway，并保存 `logs/mock-gateway-run-N.log`；这是探针
+的隔离边界，不是产品行为。vite 可以复用（它没有业务状态），但 gateway 不能。
+
 ## 结构守卫
 
 `scripts/test_repro_probe.py`（随 Python 门禁跑）读**入库文本**，断言探针仍然
@@ -110,7 +122,8 @@ env_failures=0
 
 1. **重复跑**（一次 run 只能回答「这次红了」，频率才是这类问题的关键信息）；
 2. **失败时照样上传产物**（`if: always()`——只在成功时上传等于永远没有证据）；
-3. **不洗绿、也不进门禁**（探针红了以非零退出，但不在主线的 required checks 里）。
+3. **不洗绿、也不进门禁**（探针红了以非零退出，但不在主线的 required checks 里）；
+4. **每轮隔离 mock gateway**（有状态服务不能跨轮复用，否则探针会复现自己的状态泄漏）。
 
 这三条都只写在文本里，没有别的机制保证它们不被改掉：有人删掉 `if: always()`、
 把循环改成跑一次、或者把探针加进主线门禁，别的东西不会因此变红，而「证据悄悄

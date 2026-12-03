@@ -181,6 +181,32 @@ class ReproProbeScriptsTest(unittest.TestCase):
         self.assertRegex(text, r'export VITE_API_TARGET="http://127\.0\.0\.1:\$\{MOCK_PORT\}"',
                          "VITE_API_TARGET must name the probe's own mock port")
 
+    def test_browser_probe_restarts_the_stateful_mock_gateway_each_round(self) -> None:
+        """每一轮都必须拿到一个新的 mock gateway。
+
+        Why: the gateway is stateful. Round 1's 7z flow starts run-1004 and flips
+        its in-memory status to running; reusing that process makes round 2 open
+        an already-running change, so the StartChange button is absent. The probe
+        then reports a failure that is its own state leak, not the flake it is
+        meant to observe. The 2026-11-28..12-03 failures were exactly this.
+        """
+        text = BROWSER_PROBE.read_text(encoding="utf-8")
+        self.assertIn("start_mock", text,
+                      "each round must start its own mock gateway")
+        self.assertIn("stop_mock", text,
+                      "the previous gateway must be stopped before the next round")
+        self.assertIn("mock-gateway-run-${i}.log", text,
+                      "per-round gateway logs are part of the isolation evidence")
+        loop = text.split('for i in $(seq 1 "$RUNS"); do', 1)
+        self.assertEqual(len(loop), 2, "the browser probe must keep its round loop")
+        body = loop[1]
+        self.assertLess(body.index("start_mock"), body.index("node scripts/browser-check.mjs"),
+                        "the fresh gateway must be up before the browser check runs")
+        self.assertNotIn('grep -qs "settle" "$log"', body,
+                         "bare 'settle' matches ordinary assertion logs and misclassifies them as mode A")
+        self.assertIn('grep -qs "settle timeout after" "$log"', body,
+                      "mode A must be identified by the settleDiagnosis line, not any mention of settle")
+
     def test_browser_probe_fails_loudly_when_it_reproduces(self) -> None:
         text = BROWSER_PROBE.read_text(encoding="utf-8")
         self.assertIn("REPRODUCED", text)
