@@ -51,6 +51,10 @@ var (
 	// ErrCandidateInvalidState is returned when a decision is not valid for
 	// the candidate's current state.
 	ErrCandidateInvalidState = errors.New("feedback: candidate state does not allow this decision")
+	// ErrCandidateVersionConflict is returned when a decision was based on a
+	// stale candidate version. It prevents a delayed request from overriding a
+	// newer human decision.
+	ErrCandidateVersionConflict = errors.New("feedback: candidate version conflict")
 )
 
 // CandidateApplicability records the conditions under which a candidate was
@@ -132,6 +136,25 @@ func normalizedReason(reason string) string {
 	return reason
 }
 
+// candidateStateCopy snapshots mutable candidate fields for compensation when
+// a decision cannot be persisted. History is copied because append may reuse
+// its backing array.
+func candidateStateCopy(c *KnowledgeCandidate) KnowledgeCandidate {
+	cp := *c
+	cp.History = append([]CandidateDecision(nil), c.History...)
+	return cp
+}
+
+// requireCandidateVersion rejects a decision based on stale state before any
+// KnowledgeBase mutation happens.
+func requireCandidateVersion(c *KnowledgeCandidate, expected int) error {
+	if c.Version != expected {
+		return fmt.Errorf("feedback: candidate %s expected version %d, current %d: %w",
+			c.ID, expected, c.Version, ErrCandidateVersionConflict)
+	}
+	return nil
+}
+
 // ListCandidates returns candidates newest first. An empty status returns all
 // states; an unknown status returns no entries.
 func (l *FeedbackLearner) ListCandidates(status CandidateStatus) []KnowledgeCandidate {
@@ -167,8 +190,11 @@ func (l *FeedbackLearner) GetCandidate(id string) (*KnowledgeCandidate, error) {
 
 // PublishCandidate adds the candidate's pattern and incident to the live
 // KnowledgeBase. Only a pending or previously rolled-back candidate can be
-// published. Each publish increments the version.
-func (l *FeedbackLearner) PublishCandidate(id, actor, reason string) (*KnowledgeCandidate, error) {
+// published, and expectedVersion must match the version the reviewer saw.
+// Each publish increments the version. A decision is successful only after its
+// snapshot is durably written; otherwise memory and the KnowledgeBase are
+// compensated back to their previous state.
+func (l *FeedbackLearner) PublishCandidate(id, actor, reason string, expectedVersion int) (*KnowledgeCandidate, error) {
 	actor, err := normalizedActor(actor)
 	if err != nil {
 		return nil, err
@@ -177,13 +203,16 @@ func (l *FeedbackLearner) PublishCandidate(id, actor, reason string) (*Knowledge
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.publishCandidateLocked(id, actor, reason)
+	return l.publishCandidateLocked(id, actor, reason, expectedVersion)
 }
 
-func (l *FeedbackLearner) publishCandidateLocked(id, actor, reason string) (*KnowledgeCandidate, error) {
+func (l *FeedbackLearner) publishCandidateLocked(id, actor, reason string, expectedVersion int) (*KnowledgeCandidate, error) {
 	c := l.candidates[id]
 	if c == nil {
 		return nil, fmt.Errorf("feedback: publish candidate %s: %w", id, ErrCandidateNotFound)
+	}
+	if err := requireCandidateVersion(c, expectedVersion); err != nil {
+		return nil, err
 	}
 	if c.Status != CandidatePending && c.Status != CandidateRolledBack {
 		return nil, fmt.Errorf("feedback: publish candidate %s from %s: %w", id, c.Status, ErrCandidateInvalidState)
@@ -191,6 +220,7 @@ func (l *FeedbackLearner) publishCandidateLocked(id, actor, reason string) (*Kno
 	if l.kb == nil {
 		return nil, errors.New("feedback: knowledge base not configured")
 	}
+	before := candidateStateCopy(c)
 	if err := l.kb.AddPattern(c.Pattern); err != nil {
 		return nil, fmt.Errorf("feedback: publish candidate %s: add pattern: %w", id, err)
 	}
@@ -213,7 +243,18 @@ func (l *FeedbackLearner) publishCandidateLocked(id, actor, reason string) (*Kno
 	c.History = append(c.History, decision)
 	l.patterns[c.Pattern.ID] = c.Pattern
 	l.incidents[c.Incident.ID] = c.Incident
-	l.persistLocked()
+	if err := l.persistSnapshotLocked(); err != nil {
+		*c = before
+		delete(l.patterns, c.Pattern.ID)
+		delete(l.incidents, c.Incident.ID)
+		if rmErr := l.kb.RemoveIncident(c.Incident.ID); rmErr != nil {
+			l.log.Warn("feedback: unpersisted publish incident compensation failed", "candidate_id", id, "error", rmErr)
+		}
+		if rmErr := l.kb.RemovePattern(c.Pattern.ID); rmErr != nil {
+			l.log.Warn("feedback: unpersisted publish pattern compensation failed", "candidate_id", id, "error", rmErr)
+		}
+		return nil, fmt.Errorf("feedback: publish candidate %s was not persisted and has been compensated: %w", id, err)
+	}
 	cp := *c
 	l.log.Info("feedback: candidate published",
 		"candidate_id", id, "version", c.Version, "actor", actor)
@@ -221,8 +262,10 @@ func (l *FeedbackLearner) publishCandidateLocked(id, actor, reason string) (*Kno
 }
 
 // RejectCandidate records a human rejection. It never mutates the live
-// knowledge base.
-func (l *FeedbackLearner) RejectCandidate(id, actor, reason string) (*KnowledgeCandidate, error) {
+// knowledge base. expectedVersion is checked so a delayed rejection cannot
+// override a newer publish/rollback decision. The rejection must be durable
+// before it is reported as successful.
+func (l *FeedbackLearner) RejectCandidate(id, actor, reason string, expectedVersion int) (*KnowledgeCandidate, error) {
 	actor, err := normalizedActor(actor)
 	if err != nil {
 		return nil, err
@@ -235,24 +278,32 @@ func (l *FeedbackLearner) RejectCandidate(id, actor, reason string) (*KnowledgeC
 	if c == nil {
 		return nil, fmt.Errorf("feedback: reject candidate %s: %w", id, ErrCandidateNotFound)
 	}
+	if err := requireCandidateVersion(c, expectedVersion); err != nil {
+		return nil, err
+	}
 	if c.Status != CandidatePending {
 		return nil, fmt.Errorf("feedback: reject candidate %s from %s: %w", id, c.Status, ErrCandidateInvalidState)
 	}
+	before := candidateStateCopy(c)
 	now := time.Now().UTC()
 	decision := CandidateDecision{Action: CandidateActionReject, Actor: actor, Reason: reason, At: now}
 	c.Status = CandidateRejected
 	c.Decision = &decision
 	c.History = append(c.History, decision)
-	l.persistLocked()
+	if err := l.persistSnapshotLocked(); err != nil {
+		*c = before
+		return nil, fmt.Errorf("feedback: reject candidate %s was not persisted and has been compensated: %w", id, err)
+	}
 	cp := *c
 	l.log.Info("feedback: candidate rejected", "candidate_id", id, "actor", actor)
 	return &cp, nil
 }
 
 // RollbackCandidate removes a published candidate from the live catalogue.
-// The candidate and its history remain durable so the rollback is auditable
-// and the decision can be reversed by publishing a later version.
-func (l *FeedbackLearner) RollbackCandidate(id, actor, reason string) (*KnowledgeCandidate, error) {
+// expectedVersion must match the version the reviewer saw, so a delayed
+// rollback cannot remove a newer publication. The decision is reported only
+// after it is durable; a write failure restores memory and the live catalogue.
+func (l *FeedbackLearner) RollbackCandidate(id, actor, reason string, expectedVersion int) (*KnowledgeCandidate, error) {
 	actor, err := normalizedActor(actor)
 	if err != nil {
 		return nil, err
@@ -265,12 +316,16 @@ func (l *FeedbackLearner) RollbackCandidate(id, actor, reason string) (*Knowledg
 	if c == nil {
 		return nil, fmt.Errorf("feedback: rollback candidate %s: %w", id, ErrCandidateNotFound)
 	}
+	if err := requireCandidateVersion(c, expectedVersion); err != nil {
+		return nil, err
+	}
 	if c.Status != CandidatePublished {
 		return nil, fmt.Errorf("feedback: rollback candidate %s from %s: %w", id, c.Status, ErrCandidateInvalidState)
 	}
 	if l.kb == nil {
 		return nil, errors.New("feedback: knowledge base not configured")
 	}
+	before := candidateStateCopy(c)
 	// Remove the incident first. If the pattern removal then fails, put the
 	// incident back so the live catalogue does not keep an orphan.
 	if err := l.kb.RemoveIncident(c.Incident.ID); err != nil {
@@ -293,7 +348,18 @@ func (l *FeedbackLearner) RollbackCandidate(id, actor, reason string) (*Knowledg
 	c.History = append(c.History, decision)
 	delete(l.patterns, c.Pattern.ID)
 	delete(l.incidents, c.Incident.ID)
-	l.persistLocked()
+	if err := l.persistSnapshotLocked(); err != nil {
+		*c = before
+		l.patterns[c.Pattern.ID] = c.Pattern
+		l.incidents[c.Incident.ID] = c.Incident
+		if addErr := l.kb.AddIncident(c.Incident); addErr != nil {
+			l.log.Warn("feedback: unpersisted rollback incident compensation failed", "candidate_id", id, "error", addErr)
+		}
+		if addErr := l.kb.AddPattern(c.Pattern); addErr != nil {
+			l.log.Warn("feedback: unpersisted rollback pattern compensation failed", "candidate_id", id, "error", addErr)
+		}
+		return nil, fmt.Errorf("feedback: rollback candidate %s was not persisted and has been compensated: %w", id, err)
+	}
 	cp := *c
 	l.log.Info("feedback: candidate rolled back",
 		"candidate_id", id, "version", c.Version, "actor", actor)

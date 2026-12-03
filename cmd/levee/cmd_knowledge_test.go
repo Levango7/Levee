@@ -20,12 +20,15 @@ func saveKnowledgeGlobals(t *testing.T) {
 	t.Helper()
 	api, token, asJSON, quiet := optAPIURL, optAPIToken, optJSON, optQuiet
 	status, limit, reason := knowledgeOptStatus, knowledgeOptLimit, knowledgeOptReason
+	expectedVersion := knowledgeOptExpectedVersion
 	t.Cleanup(func() {
 		optAPIURL, optAPIToken, optJSON, optQuiet = api, token, asJSON, quiet
 		knowledgeOptStatus, knowledgeOptLimit, knowledgeOptReason = status, limit, reason
+		knowledgeOptExpectedVersion = expectedVersion
 	})
 	optAPIURL, optAPIToken, optJSON, optQuiet = "", "", false, false
 	knowledgeOptReason = ""
+	knowledgeOptExpectedVersion = -1
 }
 
 func testCandidate() feedback.KnowledgeCandidate {
@@ -74,9 +77,10 @@ func TestKnowledgePublishCmd_SendsTokenAndReason(t *testing.T) {
 		require.Equal(t, http.MethodPost, r.Method)
 		require.Equal(t, "/knowledge/candidates/cand-1/publish", r.URL.Path)
 		require.Equal(t, "Bearer secret", r.Header.Get("Authorization"))
-		var body map[string]string
+		var body map[string]any
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 		require.Equal(t, "reviewed lab run", body["reason"])
+		require.Equal(t, float64(0), body["expected_version"])
 		c := testCandidate()
 		c.Status = feedback.CandidatePublished
 		c.Version = 1
@@ -89,6 +93,7 @@ func TestKnowledgePublishCmd_SendsTokenAndReason(t *testing.T) {
 	cmd := newKnowledgePublishCmd()
 	cmd.SetOut(io.Discard)
 	knowledgeOptReason = "reviewed lab run"
+	knowledgeOptExpectedVersion = 0
 	require.NoError(t, runKnowledgeDecision(cmd, "cand-1", "publish"))
 }
 
@@ -117,6 +122,7 @@ func TestKnowledgeRequest_RequiresAPIAndSurfacesHTTPError(t *testing.T) {
 	publish := newKnowledgePublishCmd()
 	publish.SetOut(io.Discard)
 	knowledgeOptReason = "x"
+	knowledgeOptExpectedVersion = 0
 	err = runKnowledgeDecision(publish, "cand-1", "publish")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "403")

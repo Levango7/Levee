@@ -231,7 +231,7 @@ func TestLearn_NewPatternCreatesPendingCandidate(t *testing.T) {
 	}
 
 	// Human publication is what makes it live.
-	published, err := l.PublishCandidate(rec.CandidateID, "alice", "reviewed")
+	published, err := l.PublishCandidate(rec.CandidateID, "alice", "reviewed", 0)
 	if err != nil {
 		t.Fatalf("PublishCandidate: %v", err)
 	}
@@ -314,7 +314,7 @@ func TestLearn_FailurePattern(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RecordAndLearn #1: %v", err)
 	}
-	if _, err := l.PublishCandidate(rec1.CandidateID, "alice", "reviewed"); err != nil {
+	if _, err := l.PublishCandidate(rec1.CandidateID, "alice", "reviewed", 0); err != nil {
 		t.Fatalf("PublishCandidate: %v", err)
 	}
 	pid := rec1.CandidateID
@@ -361,7 +361,7 @@ func TestLearn_SuccessWithExistingPattern(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RecordAndLearn #1: %v", err)
 	}
-	if _, err := l.PublishCandidate(rec1.CandidateID, "alice", "reviewed"); err != nil {
+	if _, err := l.PublishCandidate(rec1.CandidateID, "alice", "reviewed", 0); err != nil {
 		t.Fatalf("PublishCandidate: %v", err)
 	}
 	pid := rec1.CandidateID
@@ -624,7 +624,7 @@ func TestExportPatterns(t *testing.T) {
 		if err != nil {
 			t.Fatalf("RecordAndLearn %d: %v", i, err)
 		}
-		if _, err := l.PublishCandidate(rec.CandidateID, "alice", "reviewed"); err != nil {
+		if _, err := l.PublishCandidate(rec.CandidateID, "alice", "reviewed", 0); err != nil {
 			t.Fatalf("PublishCandidate %d: %v", i, err)
 		}
 	}
@@ -736,7 +736,7 @@ func TestPublishCandidate_RollsBackPatternWhenIncidentConflicts(t *testing.T) {
 	if err := l.kb.AddIncident(recommend.HistoricalIncident{ID: c.Incident.ID, Title: "collision"}); err != nil {
 		t.Fatalf("AddIncident collision: %v", err)
 	}
-	if _, err := l.PublishCandidate(c.ID, "alice", "reviewed"); err == nil {
+	if _, err := l.PublishCandidate(c.ID, "alice", "reviewed", 0); err == nil {
 		t.Fatal("expected publish to fail on the incident collision")
 	}
 	matches, err := l.kb.MatchPatterns(c.Pattern.Condition, nil, nil)

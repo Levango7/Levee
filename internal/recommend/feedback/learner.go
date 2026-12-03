@@ -607,10 +607,21 @@ func evidenceIDs(records []*FeedbackRecord, patternID string) []string {
 // persistLocked writes the snapshot atomically (temp file + rename). The
 // caller must hold l.mu. Failures are logged, never returned: persistence is
 // durability of LEARNING, and a failed write must not fail the run outcome
-// that produced it.
+// that produced it. Human curation decisions use persistSnapshotLocked
+// instead, because reporting an unpersisted publish/rollback as successful is
+// not safe.
 func (l *FeedbackLearner) persistLocked() {
+	if err := l.persistSnapshotLocked(); err != nil {
+		l.log.Warn("feedback: persist snapshot failed", "path", l.persistPath, "error", err)
+	}
+}
+
+// persistSnapshotLocked durably commits the snapshot or returns an error. The
+// caller must hold l.mu. An empty persistPath is an intentional in-memory
+// configuration and succeeds; curation callers use that only in tests.
+func (l *FeedbackLearner) persistSnapshotLocked() error {
 	if l.persistPath == "" {
-		return
+		return nil
 	}
 	snap := feedbackSnapshot{
 		SchemaVersion: feedbackSnapshotVersion,
@@ -622,17 +633,16 @@ func (l *FeedbackLearner) persistLocked() {
 	}
 	raw, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
-		l.log.Warn("feedback: marshal snapshot failed", "error", err)
-		return
+		return fmt.Errorf("marshal snapshot: %w", err)
 	}
 	tmp := l.persistPath + ".tmp"
 	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		l.log.Warn("feedback: write snapshot failed", "path", tmp, "error", err)
-		return
+		return fmt.Errorf("write snapshot: %w", err)
 	}
 	if err := os.Rename(tmp, l.persistPath); err != nil {
-		l.log.Warn("feedback: rename snapshot failed", "path", l.persistPath, "error", err)
+		return fmt.Errorf("rename snapshot: %w", err)
 	}
+	return nil
 }
 
 // LoadInto restores a persisted snapshot into kb without constructing a

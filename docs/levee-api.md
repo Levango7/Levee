@@ -913,9 +913,9 @@ RESTful 风格，支持两套路径：
 | GET | `/ai-change/proposals/:proposal_id` | —（REST-only，ai-change/v1） | 读取已接收提案的当前 `ProposalAcceptance`（`?revision=` 选择修订，同一服务身份与租户，不提供跨租户枚举） | — |
 | GET | `/knowledge/candidates` | —（REST-only） | 列出学习候选（`?status=pending/published/rejected/rolled_back&limit=`）；读需 `view`，未发布候选不参与推荐 | `levee knowledge list` |
 | GET | `/knowledge/candidates/:id` | —（REST-only） | 候选详情：适用条件、证据、当前版本与完整人工决策历史 | `levee knowledge show` |
-| POST | `/knowledge/candidates/:id/publish` | —（REST-only） | 人工发布候选进入正式知识库；需 `knowledge:curate` 与人类身份，body `{"reason":"..."}`，版本递增 | `levee knowledge publish` |
-| POST | `/knowledge/candidates/:id/reject` | —（REST-only） | 人工拒绝候选；保留证据但不进入正式知识库 | `levee knowledge reject` |
-| POST | `/knowledge/candidates/:id/rollback` | —（REST-only） | 回退已发布候选，立即从推荐目录移除；历史保留，可再次发布为新版本 | `levee knowledge rollback` |
+| POST | `/knowledge/candidates/:id/publish` | —（REST-only） | 人工发布候选进入正式知识库；需 `knowledge:curate` 与人类身份，body `{"reason":"...","expected_version":N}`，版本不匹配 409，落盘成功才返回成功 | `levee knowledge publish --expected-version N` |
+| POST | `/knowledge/candidates/:id/reject` | —（REST-only） | 人工拒绝候选；保留证据但不进入正式知识库；同样要求 `expected_version` 防止过期决策 | `levee knowledge reject --expected-version N` |
+| POST | `/knowledge/candidates/:id/rollback` | —（REST-only） | 回退已发布候选，立即从推荐目录移除；要求 `expected_version`，写盘失败时补偿内存/KB，不允许重启后复活 | `levee knowledge rollback --expected-version N` |
 | GET | `/knowledge/negative-samples` | —（REST-only） | 失败/回滚负样本（`?limit=`），不因未形成正样本而丢弃 | `levee knowledge negative` |
 | GET | `/alerts/stream` | —（SSE；与 `SubscribeAlerts` 同源） | 告警实时流（环快照先回放再转实时，见 13.2b） | — |
 | POST | `/changes/deeplink/approve` | — | 一键审批（移动端，一次性 token 认证，见 13.3） | — |

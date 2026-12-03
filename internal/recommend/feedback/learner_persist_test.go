@@ -58,7 +58,7 @@ func TestFeedbackLearner_PersistsAcrossRestart(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, matches, "an unpublished candidate must not be live knowledge")
 
-	published, err := l1.PublishCandidate(rec.CandidateID, "alice", "reviewed lab evidence")
+	published, err := l1.PublishCandidate(rec.CandidateID, "alice", "reviewed lab evidence", 0)
 	require.NoError(t, err)
 	require.Equal(t, CandidatePublished, published.Status)
 
@@ -113,11 +113,70 @@ func TestFeedbackLearner_LegacySnapshotIsQuarantined(t *testing.T) {
 	assert.Equal(t, "legacy-p1", candidates[0].ID)
 
 	// Curation can still turn it into live knowledge.
-	_, err = l.PublishCandidate("legacy-p1", "alice", "reviewed legacy pattern")
+	_, err = l.PublishCandidate("legacy-p1", "alice", "reviewed legacy pattern", 0)
 	require.NoError(t, err)
 	matches, err = kb.MatchPatterns("old root", nil, nil)
 	require.NoError(t, err)
 	assert.NotEmpty(t, matches, "a reviewed legacy candidate can be published")
+}
+
+// TestFeedbackLearner_NonPublishedStatesStayOfflineAfterRestart is the
+// reverse-direction guard: pending, rejected and rolled-back candidates must
+// retain their state and history without ever being restored as live patterns.
+func TestFeedbackLearner_NonPublishedStatesStayOfflineAfterRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "feedback.json")
+	kb1 := recommend.NewKnowledgeBase()
+	l1 := NewFeedbackLearner(FeedbackLearnerConfig{KnowledgeBase: kb1, PersistPath: path})
+	outcome := func(root string) FixOutcome {
+		o := sampleOutcome(true)
+		o.RootCause = root
+		return o
+	}
+
+	pending, err := l1.RecordAndLearn(outcome("pending-root"))
+	require.NoError(t, err)
+	rejected, err := l1.RecordAndLearn(outcome("rejected-root"))
+	require.NoError(t, err)
+	_, err = l1.RejectCandidate(rejected.CandidateID, "alice", "not applicable", 0)
+	require.NoError(t, err)
+	rolled, err := l1.RecordAndLearn(outcome("rolled-root"))
+	require.NoError(t, err)
+	_, err = l1.PublishCandidate(rolled.CandidateID, "alice", "publish", 0)
+	require.NoError(t, err)
+	_, err = l1.RollbackCandidate(rolled.CandidateID, "bob", "rollback", 1)
+	require.NoError(t, err)
+	live, err := l1.RecordAndLearn(outcome("live-root"))
+	require.NoError(t, err)
+	_, err = l1.PublishCandidate(live.CandidateID, "alice", "control", 0)
+	require.NoError(t, err)
+
+	kb2 := recommend.NewKnowledgeBase()
+	l2 := NewFeedbackLearner(FeedbackLearnerConfig{KnowledgeBase: kb2, PersistPath: path})
+	for _, tc := range []struct {
+		name   string
+		root   string
+		id     string
+		status CandidateStatus
+		live   bool
+	}{
+		{name: "pending", root: "pending-root", id: pending.CandidateID, status: CandidatePending},
+		{name: "rejected", root: "rejected-root", id: rejected.CandidateID, status: CandidateRejected},
+		{name: "rolled_back", root: "rolled-root", id: rolled.CandidateID, status: CandidateRolledBack},
+		{name: "published control", root: "live-root", id: live.CandidateID, status: CandidatePublished, live: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			matches, err := kb2.MatchPatterns(tc.root, nil, nil)
+			require.NoError(t, err)
+			assert.Equal(t, tc.live, len(matches) > 0, "live state after restart")
+			got, err := l2.GetCandidate(tc.id)
+			require.NoError(t, err)
+			assert.Equal(t, tc.status, got.Status)
+		})
+	}
+	rolledGot, err := l2.GetCandidate(rolled.CandidateID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, rolledGot.Version)
+	assert.Len(t, rolledGot.History, 2, "rollback history must survive restart")
 }
 
 // TestFeedbackLearner_CorruptSnapshotStartsFresh pins the best-effort load
