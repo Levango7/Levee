@@ -192,7 +192,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
 
 口径不变：**这仍是虚拟机，不是裸机**；对外引用必须写「统信 UOS 桌面专业版 V25（2500）× amd64（虚拟机，非物理裸机）」，并附加两条限定：该 VM 为跑未签名二进制已切「允许任意应用」；drill 走用户态 sshd。`LEVEE_AUDIT_HMAC_KEY` 未设，审计摘要为无口令 SHA-256（实验室口径）。License/激活形态未验证。
 
-## 11. 2026-12-04 追加：麒麟 V10 WSL2 用户态复跑（当前 master `2eb6cc03`）
+## 11. 2026-12-04 追加：麒麟 V10 WSL2 用户态复跑（合并 #480/#481/#482 前的基线 `2eb6cc03`）
 
 结论先行：**当前发布候选基线在麒麟 V10 WSL2 用户态能装、能跑、能走完治理链**；但这是 **WSL2 用户态**，不是裸机，不能把 A-4 的「裸机」格勾掉。
 
@@ -206,3 +206,18 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
 - 环境坑（不是产品缺陷）：该 WSL 的 22 端口被 Windows `wslrelay.exe` 占用，Kylin 的 systemd sshd `Bind ... Address already in use`；drill 用独立 `/usr/sbin/sshd -p 2222` 并以 `--port 2222` 完成。若在真机上跑，不要照搬这个端口，先做端口归属预检。
 
 边界不变：**WSL2 用户态 ≠ 裸机**；A-4 的四环境安装演练仍未完成，平台矩阵「麒麟/统信 × amd64（裸机）」不因本节改状态；这次只证明当前 master 的二进制与治理链在该用户态可运行。
+
+## 12. 2026-12-04 追加：收口批合并后的复跑（代码基线 `899fe2a8`）
+
+结论先行：把 #480（Windows 插件沙箱 Job Object 硬限额）、#481（gRPC 原生端口限流）与 #482（租户列表 SQL 下推）合并进候选后，同一麒麟 V10 WSL2 用户态仍能装、能跑、能走完治理链。**WSL2 用户态 ≠ 裸机，A-4 仍未完成。**
+
+- 二进制：`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags '-s -w'`，sha256 `a21bacb796b31a7c6f50f8d7167019fdb27361e13c116aae168707586c6aaec3`。该 sha 由 `6db29a5c` 与 `899fe2a8` 两次独立构建得到（#493 只改测试载体与 CHANGELOG，生产二进制逐字节相同）。
+- guest：Kylin Linux Advanced Server V10 (Sword)，`x86_64`，内核 `6.6.87.2-microsoft-standard-WSL2`，glibc **2.28**，systemd **239**，`is-system-running=running`。
+- `levee system doctor`：**healthy**（config/database/permission_matrix 全 OK）。
+- 变更：`run-996874e2f558e0ea`，`plan → approve → apply → rollback` 顺序完成；状态 `approved → completed → rolled_back`，回滚 run `rb-c3e3b4d20c0033e1`。
+- 目标文件：`v1 → v2 → v1`（`04/05/06` 文件分别为 `v1`/`v2`/`v1`）。
+- 快照：`snap-a96ec604c89933fe`；`files/root_tmp_levee-drill-state.txt` 内容为 `v1`，`paths.json` 映射 `/tmp/levee-drill-state.txt`。
+- 审计：`audit/verify` `valid=true`、`entriesVerified=3`、`unsealed=0`、`failures=[]`。
+- 环境坑（不是产品缺陷）：同 §11，该 WSL 的 22 端口被 Windows `wslrelay.exe` 占用；drill 走独立 `/usr/sbin/sshd -p 2222`，以 `--port 2222` 完成。
+
+边界不变：**WSL2 用户态 ≠ 裸机**；A-4 的四环境安装演练仍未完成，平台矩阵「麒麟/统信 × amd64（裸机）」不因本节改状态；这次只证明收口批合并后的候选二进制与治理链在该用户态可运行。
