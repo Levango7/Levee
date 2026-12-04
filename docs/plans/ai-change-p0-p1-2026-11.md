@@ -50,7 +50,7 @@ P1 只验证一个价值切片，不扩大场景数量。
 | OPS-AI-P0-01 | OpsMesh | AI 修复输出改为 `ChangeProposal`，不得创建可领取任务；旧执行入口返回明确拒绝/兼容迁移错误 | 无 | token/unit 证明 AI 路径不再调用 `CreateTask`；现有确定性任务路径不变 |
 | OPS-AI-P0-02 | OpsMesh | 自动化规则中的 AI `AutoExecute: true` 路径关闭或降级为仅提案/通知 | 无 | 规则命中时无新任务；提案/告警可见；无 `autoExecute` 授权旁路 |
 | OPS-AI-P0-03 | OpsMesh | 模型提供的 `riskLevel`/`requiresConfirm` 不再作为授权依据；先用确定性策略计算 `ApprovalRequired` | ADR-010 | 模型把 high 说成 low 不会降低审批；模型把 low 说成 high 可提高 |
-| LEV-API-P0-00 | LEVEE | 为提案接收端点预留 fail-closed 模式（未实现时拒绝，不是静默接受） | ADR-010 | 未完成接线前，OpsMesh 不会假装提交成功 |
+| LEV-API-P0-00 | LEVEE | 为提案接收端点预留 fail-closed 模式（未实现时拒绝，不是静默接受） | ADR-010 | 未完成接线前，OpsMesh 不会假装提交成功。**订正（2026-12-04 账实核对）：已落地，本行不再作为待办**。证据：`internal/grpc/rest_proposal.go` 的 `dispatchAIChange`/`acceptAIProposal`/`getAIProposalAcceptance` 与 `internal/grpc/proposal_intake.go` 的 `ChangeService.AcceptAIProposal`；两层 fail-closed——端点层 `gw.change == nil` 即 503，服务层 store 不实现 `state.ProposalAcceptanceStore` 即 `ErrAIProposalUnavailable` 503（注释明写拒绝优于重启即消失的进程内幂等）。**超出本行要求的额外收紧**：`internal/grpc/rest.go` 的 AI 提案凭据被 path-scope 限定只能访问 `/ai-change/proposals`（3686 行附近），调其他 API 直接 403，故该凭据不能当万能钥匙；错误码逐一定义（403/409/410/422/400/404），未落 500 兜底。 |
 
 **P0-0 退出条件**：攻击性测试显示 AI 无法直接产生可领取任务；现有手工/确定性任务功能不回归。
 
