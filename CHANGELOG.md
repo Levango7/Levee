@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [v1.27.0-rc.1] - 2026-12-05
+
+> **发布状态：预发布（release candidate）。** 用于受控试点/POC，不是 GA；A-4 裸机安装、A-5 多节点浸泡与 D-2 运营资产仍未闭合。
+
 ### 修复（CI 稳定性：插件沙箱重启用例）
 
 - `TestSandboxRestartReplacesJobObject` 改为 `AppendHostEnv` 注入 marker 变量，不再用只含 marker 的 stripped env 启动 `cmd.exe`；等待窗口从 10s 放宽到 20s。现象是 windows-latest 上 `Condition never satisfied`（本机 50 次连跑通过，旧 runner 曾通过）；产品重启逻辑未改，本批只修测试载体。
