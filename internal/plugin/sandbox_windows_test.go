@@ -155,7 +155,7 @@ func TestSandboxRestartReplacesJobObject(t *testing.T) {
 	cfg.RestartDelay = 10 * time.Millisecond
 
 	sb := NewSandbox("job-restart", bin, nil,
-		[]string{"PLUGIN_RESTART_MARKER=" + marker}, cfg, nil)
+		AppendHostEnv([]string{"PLUGIN_RESTART_MARKER=" + marker}), cfg, nil)
 	require.NoError(t, sb.Start(context.Background()))
 	oldJob := sb.resource.job
 	require.NotZero(t, oldJob)
@@ -164,7 +164,7 @@ func TestSandboxRestartReplacesJobObject(t *testing.T) {
 		sb.mu.Lock()
 		defer sb.mu.Unlock()
 		return sb.CrashCount() >= 1 && sb.resource.job != 0
-	}, 10*time.Second, 20*time.Millisecond,
+	}, 20*time.Second, 20*time.Millisecond,
 		"the sandbox should restart the crashing plugin")
 
 	sb.mu.Lock()

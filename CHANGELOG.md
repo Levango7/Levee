@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 修复（CI 稳定性：插件沙箱重启用例）
+
+- `TestSandboxRestartReplacesJobObject` 改为 `AppendHostEnv` 注入 marker 变量，不再用只含 marker 的 stripped env 启动 `cmd.exe`；等待窗口从 10s 放宽到 20s。现象是 windows-latest 上 `Condition never satisfied`（本机 50 次连跑通过，旧 runner 曾通过）；产品重启逻辑未改，本批只修测试载体。
+
 ### 修复（Repro Probe 自身状态泄漏，非产品缺陷）
 
 - `browser-check-probe.sh` 现在每轮启动全新 mock gateway。gateway 是有状态的：7z 用例在 round 1 把 `run-1004` 从 `approved` 改成 `running`；复用进程时 round 2 起打开的是已开始的变更，`开始执行` 按钮自然不存在。2026-11-28..12-03 连续 5 天的 `run-1 全过 / run-2..5 同一行失败` 是这个状态泄漏，不是 disabled 按钮竞态；master 上 `7123318` 的 enabled 等待修不了它。
