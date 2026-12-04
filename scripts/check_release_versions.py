@@ -84,6 +84,23 @@ def parse_version(tag: str) -> tuple[int, ...]:
     return tuple(int(x) for x in re.findall(r"\d+", tag))
 
 
+def version_key(tag: str) -> tuple[int, ...]:
+    """Order released versions, with a GA release after its prereleases.
+
+    `parse_version` keeps the historical all-digits behaviour used by rule 1
+    (appVersion vs image.tag equality). Ordering needs the prerelease suffix to
+    sort *before* the GA release: v1.27.0-rc.1 is older than v1.27.0. Without
+    this, `max(tags, key=parse_version)` would keep choosing the rc forever
+    once the GA tag exists, and rule 5 would require the README to name the rc.
+    """
+    raw = tag[1:] if tag.startswith("v") else tag
+    core, sep, pre = raw.partition("-")
+    nums = tuple(int(x) for x in re.findall(r"\d+", core))
+    if not sep:
+        return nums + (1,)
+    return nums + (0,) + tuple(int(x) for x in re.findall(r"\d+", pre))
+
+
 def with_v(version: str) -> str:
     """Normalise a version spelling to a git tag name."""
     return version if version.startswith("v") else f"v{version}"
@@ -249,8 +266,8 @@ def main() -> int:
         )
         return report()
 
-    newest_tag = max(tags, key=parse_version)
-    newest_v = parse_version(newest_tag)
+    newest_tag = max(tags, key=version_key)
+    newest_v = version_key(newest_tag)
 
     # Rule 2a — the image reference the rendered Deployment pulls must name a tag
     # that exists. Literal, no synthesised prefix: release.yml publishes the image
@@ -276,7 +293,7 @@ def main() -> int:
     for version, body in changelog_sections(log_text):
         if f"v{version}" in tags:
             continue
-        if parse_version(version) > newest_v:
+        if version_key(version) > newest_v:
             if PENDING_DECLARATION.search(body):
                 note(f"CHANGELOG v{version} is declared {PENDING_MARKER} (no tag v{version} yet)")
                 continue
@@ -294,7 +311,7 @@ def main() -> int:
         note(
             "CHANGELOG has historical sections with no matching tag (older than "
             f"{newest_tag}, so they do not affect what deploys): "
-            + ", ".join("v" + v for v in sorted(legacy, key=parse_version))
+            + ", ".join("v" + v for v in sorted(legacy, key=version_key))
             + " — recorded rather than silently accepted"
         )
 
@@ -312,7 +329,10 @@ def main() -> int:
     # one document a reader trusts first.
     if readme.is_file():
         readme_text = readme.read_text(encoding="utf-8")
-        m = re.search(r"^当前版本\s+v?([0-9][0-9.]*)\s*[。.]", readme_text, re.MULTILINE)
+        # Accept a prerelease suffix: an RC tag is still the version the front
+        # door describes. Rule 1 keeps comparing numeric cores, while rule 5
+        # uses version_key so 1.27.0-rc.1 and v1.27.0-rc.1 are the same release.
+        m = re.search(r"^当前版本\s+v?([0-9][0-9A-Za-z.\-]*)\s*[。.]", readme_text, re.MULTILINE)
         if not m:
             fail(
                 f"README.md does not state the current version (expected a line "
@@ -321,7 +341,7 @@ def main() -> int:
             )
         else:
             readme_version = m.group(1)
-            if parse_version(readme_version) != newest_v:
+            if version_key(readme_version) != newest_v:
                 fail(
                     f"README.md states 当前版本 v{readme_version} but the newest "
                     f"released tag on {source} is {newest_tag}; the README is the "
@@ -341,7 +361,7 @@ def main() -> int:
     details, detail_source = tag_details()
     release_notes_dir = notes_dir
     checked_notes = 0
-    for tag in sorted(tags, key=parse_version):
+    for tag in sorted(tags, key=version_key):
         notes = release_notes_dir / f"{tag}.md"
         if not notes.is_file():
             fail(
