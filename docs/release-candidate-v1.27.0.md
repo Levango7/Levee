@@ -19,12 +19,13 @@
 | 四腿 browser-check | chrome/firefox × ubuntu/windows success | 同上 |
 | gosec / govulncheck / trivy / CodeQL | success | 同上；CodeQL 为同 head 的另一条 workflow |
 | lint / vet / proto / docs / delivery | success | 同上 |
-| 发布版本一致性 | **PASS** | `python scripts/check_release_versions.py`（chart=1.26.1、tag=v1.26.1、notes_checked=18） |
+| 发布版本一致性 | **PASS** | `python scripts/check_release_versions.py`（chart=1.27.0-rc.1、tag=v1.27.0-rc.1、notes_checked=19） |
 | 本地构建 | `go build ./...` RC=0 | 本机 Go `1.26.11` |
 | Repro Probe（5 轮 browser + calendar） | **success**，browser `failed_runs=none` | run `47051109636`，基线 `59015d76`；其后为 AI 提案接收、文档与依赖提交，`scripts/browser-check-probe.sh` / `browser-check.mjs` / `mock-gateway.mjs` 未被改动 |
 | 收口批 PR 门禁 | 三批各自 required checks 全绿后 rebase 合并 | PR #480 / #481 / #482（main 合并提交 `6db29a5c`） |
 | Windows 测试载体假失败 | 修复后 Windows 腿 success、聚合 success | PR #493；`TestSandboxRestartReplacesJobObject` 改用 `AppendHostEnv` + 20s |
 | Kylin V10 WSL2 复跑 | **success**（WSL2 用户态，非裸机） | 二进制 sha256 `a21bacb796b31a7c6f50f8d7167019fdb27361e13c116aae168707586c6aaec3`；`run-996874e2f558e0ea` `approved→completed→rolled_back`；`audit valid=true entriesVerified=3` |
+| 发布资产验收（v1.27.0-rc.1） | **success**（WSL2 用户态，非裸机） | `checksums.txt` 校验 OK；发布 tarball 在 Kylin WSL2 跑通 `run-64495cacf972aed6`（`v1→v2→v1`、`audit valid`）；发布二进制 sha256 `5f221399b41bed2388ed5c6a0bf40721b65e8bfb1e986465d1c699df5df742a6` |
 
 注：Repro Probe 的基线早于上述收口批，但三批与 #493 均未改动 `scripts/browser-check-probe.sh` / `browser-check.mjs` / `mock-gateway.mjs`；Kylin 复跑是 WSL2 用户态证据，不是 A-4 裸机安装。
 
