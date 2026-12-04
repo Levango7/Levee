@@ -50,7 +50,7 @@ P1 只验证一个价值切片，不扩大场景数量。
 | OPS-AI-P0-01 | OpsMesh | AI 修复输出改为 `ChangeProposal`，不得创建可领取任务；旧执行入口返回明确拒绝/兼容迁移错误 | 无 | token/unit 证明 AI 路径不再调用 `CreateTask`；现有确定性任务路径不变 |
 | OPS-AI-P0-02 | OpsMesh | 自动化规则中的 AI `AutoExecute: true` 路径关闭或降级为仅提案/通知 | 无 | 规则命中时无新任务；提案/告警可见；无 `autoExecute` 授权旁路 |
 | OPS-AI-P0-03 | OpsMesh | 模型提供的 `riskLevel`/`requiresConfirm` 不再作为授权依据；先用确定性策略计算 `ApprovalRequired` | ADR-010 | 模型把 high 说成 low 不会降低审批；模型把 low 说成 high 可提高 |
-| LEV-API-P0-00 | LEVEE | 为提案接收端点预留 fail-closed 模式（未实现时拒绝，不是静默接受） | ADR-010 | 未完成接线前，OpsMesh 不会假装提交成功 |
+| LEV-API-P0-00 | LEVEE | 为提案接收端点预留 fail-closed 模式（未实现时拒绝，不是静默接受） | ADR-010 | 未完成接线前，OpsMesh 不会假装提交成功。**订正（2026-12-04 账实核对）：已落地，本行不再作为待办**。证据：`internal/grpc/rest_proposal.go` 的 `dispatchAIChange`/`acceptAIProposal`/`getAIProposalAcceptance` 与 `internal/grpc/proposal_intake.go` 的 `ChangeService.AcceptAIProposal`；两层 fail-closed——端点层 `gw.change == nil` 即 503，服务层 store 不实现 `state.ProposalAcceptanceStore` 即 `ErrAIProposalUnavailable` 503（注释明写拒绝优于重启即消失的进程内幂等）。**超出本行要求的额外收紧**：`internal/grpc/rest.go` 的 AI 提案凭据被 path-scope 限定只能访问 `/ai-change/proposals`（3686 行附近），调其他 API 直接 403，故该凭据不能当万能钥匙；错误码逐一定义（403/409/410/422/400/404），未落 500 兜底。 |
 
 **P0-0 退出条件**：攻击性测试显示 AI 无法直接产生可领取任务；现有手工/确定性任务功能不回归。
 
@@ -61,7 +61,7 @@ P1 只验证一个价值切片，不扩大场景数量。
 | LEV-CTC-P0-01 | LEVEE | 冻结 `contracts/ai-change/v1`：schema、样例、摘要算法、版本规则；生成/手写 Go 类型并严格校验 | ADR-010 | 合法样例通过，非法字段/枚举/版本被拒；两仓样例一致 |
 | LEV-API-P0-01 | LEVEE | 新增 `POST /api/v1/ai-change/proposals` 与状态读取；幂等、租户、过期、revision、摘要校验 | LEV-CTC-P0-01 | 重放同键同内容返回原结果；同键异内容 409；跨租户拒绝；数据库失败不产生半条 Change |
 | LEV-API-P0-02 | LEVEE | 提案经 parse/validate/compile 后只创建 draft Change；返回 `ProposalAcceptance` | LEV-API-P0-01 | 非法 workflow 不创建 Change；创建后不自动 plan/apply |
-| LEV-API-P0-03 | LEVEE | 预案/计划/回滚/目标/策略/证据摘要进入 `ApprovalManifest`；审批接口绑定 `manifest_digest` | LEV-API-P0-02 | 改目标/命令/回滚/关键证据后旧审批失效；GET manifest 可复核 |
+| LEV-API-P0-03 | LEVEE | 预案/计划/回滚/目标/策略/证据摘要进入 `ApprovalManifest`；审批接口绑定 `manifest_digest` | LEV-API-P0-02 | 改目标/命令/回滚/关键证据后旧审批失效；GET manifest 可复核。**订正（2026-12-04 账实核对）：本行缺的是「聚合绑定层」，不是底层治理不变式——不要因为这一行就推断审批链没落地**。契约 §6.2 的八条不变式已逐条对到代码：① 风险地板与审批等级由 `internal/grpc/proposal_intake.go` 的 `proposalApprovalFloorIssue` 强制，且比契约更严——地板由 `route=levee` 推导而非读 producer 自报的 `routing_context.risk_floor`，注释明写“a proposal that calls itself low must not thereby earn a weaker approval chain”；② 精确匹配 `high` 而不用 MaxLevel，因为 emergency 是单人快速通道，让 AI 声明它是“包装成升级的降级”；③ 审批人以 `service:` 开头即拒（“AI proposals require human approvers”）；④ `plan_hash` 由 `PlanChange` 从已解析目标确定性重算，不采用模型自报值；⑤ targets 经 `proposalTargetHosts` → `PlanChange` 落到 run，非模型自由文本；⑥ 凭据只允许不透明引用（契约层 `ErrProposalSecret`）。**仍缺的就是把这些已存在的字段聚合成带 `manifest_digest` 的单一对象，并让执行前一次性校验 manifest 未过期/审批仍有效/证据仍满足策略**——即 §6.2 末条“执行前必须同时校验”的那一层；这部分与本仓 2026-12-03 在下方“实现状态”里自行记录的一致（原文：“`ApprovalManifest` 与审批绑定尚未实现，P0-1 退出条件 draft + manifest 尚未满足”）。因此本行不是零起步：先读 §6.2 与上面的既有记录，再决定是做只读聚合视图（从 run/approval/proposal 现算、无 schema 变更）还是新的持久化对象（要定 schema 与迁移），后者是设计决策。 |
 | OPS-OUT-P0-01 | OpsMesh | 向 LEVEE 提交提案的客户端与持久化 outbox：服务身份、幂等键、重试、退避、可观测 | LEV-API-P0-01 | LEVEE 成功前告警保持未解决；5xx/超时重试；4xx 不无限重试；重启不丢 |
 | JOINT-CTC-P0-01 | 两仓 | 双向契约测试：schema、样例、摘要、错误码、版本拒绝 | LEV-CTC-P0-01 | 两仓 CI 任一契约摘要漂移即红 |
 
