@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 修复（StartChange 并发用例的异步窗口）
+
+- `TestStartChangeConcurrentSameKeyExecutesOnce` 不再在 12 个 `StartChange` 返回后立刻断言 engine 调用次数：`StartChange` 先返回 202、执行在 goroutine 里，macOS 负载下 goroutine 可能尚未到达 engine（实测一次 expected 1 / actual 0，rerun 转绿）。改为 `require.Eventually` 等 engine 到达，并在执行结束后再钉 exactly-once（1）；本机 50 次连跑通过。
+
 ### 修复（发布镜像 latest 只跟稳定 tag）
 
 - `release.yml` 的 image job 原先把 `:latest` 无条件推到每个 tag，切 `v1.27.0-rc.1` 时 GHCR `latest` 被 RC 覆盖。现由 `scripts/release_image_tags.py` 计算 tag 列表：`latest` 只在 ref 不含 `-`（稳定版）时追加；脚本带 5 条单测。已发布的 RC 不追溯重打 latest，下一个稳定 tag 纠正。
