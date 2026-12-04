@@ -191,3 +191,18 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
 3. **文件通道**：guest 网络 ens3=10.0.2.15 通；宿主起 `python -m http.server 18080 --directory G:\levee-vm`，guest `curl http://10.0.2.2:18080/...` 下发文件；证据回传用宿主 18081 上传服务 `curl -X POST --data-binary @file`。RFB 直发 keysym 时 `:` 等 Shift 符号需用 Shift_L+基础键输入（见 `gtype2.py`）。
 
 口径不变：**这仍是虚拟机，不是裸机**；对外引用必须写「统信 UOS 桌面专业版 V25（2500）× amd64（虚拟机，非物理裸机）」，并附加两条限定：该 VM 为跑未签名二进制已切「允许任意应用」；drill 走用户态 sshd。`LEVEE_AUDIT_HMAC_KEY` 未设，审计摘要为无口令 SHA-256（实验室口径）。License/激活形态未验证。
+
+## 11. 2026-12-04 追加：麒麟 V10 WSL2 用户态复跑（当前 master `2eb6cc03`）
+
+结论先行：**当前发布候选基线在麒麟 V10 WSL2 用户态能装、能跑、能走完治理链**；但这是 **WSL2 用户态**，不是裸机，不能把 A-4 的「裸机」格勾掉。
+
+- 二进制：`CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags '-s -w'`，sha256 `f00785c9cd1ce67164c6fae5f93ca6f0cc0e2b93466b9316dd0615eae98ff0c8`，源码 `2eb6cc03`。
+- guest：Kylin Linux Advanced Server V10 (Sword)，`x86_64`，内核 `6.6.87.2-microsoft-standard-WSL2`，glibc **2.28**，systemd **239**，`is-system-running=running`。
+- `levee system doctor`：**healthy**（config/database/permission_matrix 全 OK）。
+- 变更：`run-cc60b67051d875ac`，`plan → approve → apply → rollback` 顺序完成；状态 `approved → completed → rolled_back`，回滚 run `rb-d957edb9eec86a67`。
+- 目标文件：`v1 → v2 → v1`（三份 `04/05/06` 文件分别为 `v1`/`v2`/`v1`）。
+- 快照：`snap-deac17cdbe90313b`；`files/root_tmp_levee-drill-state.txt` 内容为 `v1`，`paths.json` 映射 `/tmp/levee-drill-state.txt`。
+- 审计：`audit/verify` `valid=true`、`entriesVerified=3`、`unsealed=0`、`failures=[]`。
+- 环境坑（不是产品缺陷）：该 WSL 的 22 端口被 Windows `wslrelay.exe` 占用，Kylin 的 systemd sshd `Bind ... Address already in use`；drill 用独立 `/usr/sbin/sshd -p 2222` 并以 `--port 2222` 完成。若在真机上跑，不要照搬这个端口，先做端口归属预检。
+
+边界不变：**WSL2 用户态 ≠ 裸机**；A-4 的四环境安装演练仍未完成，平台矩阵「麒麟/统信 × amd64（裸机）」不因本节改状态；这次只证明当前 master 的二进制与治理链在该用户态可运行。
