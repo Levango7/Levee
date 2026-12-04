@@ -221,3 +221,13 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
 - 环境坑（不是产品缺陷）：同 §11，该 WSL 的 22 端口被 Windows `wslrelay.exe` 占用；drill 走独立 `/usr/sbin/sshd -p 2222`，以 `--port 2222` 完成。
 
 边界不变：**WSL2 用户态 ≠ 裸机**；A-4 的四环境安装演练仍未完成，平台矩阵「麒麟/统信 × amd64（裸机）」不因本节改状态；这次只证明收口批合并后的候选二进制与治理链在该用户态可运行。
+
+## 13. 2026-12-05 追加：发布资产（v1.27.0-rc.1 linux/amd64）复验
+
+结论先行：**已发布的 Release 资产本身能装、能跑、能走完治理链**，不是只验本地构建。仍是 WSL2 用户态，不是裸机。
+
+- 资产：`levee_1.27.0-rc.1_linux_amd64.tar.gz`（GitHub Release），`checksums.txt` 对应行 `1d57e8b27ee0dfdffdb48b54eeab9d6768f716b333cb0283e0e793a91772d13d` 校验 **OK**；解包 ELF 为静态 x86-64。
+- 二进制：goreleaser 构建，sha256 `5f221399b41bed2388ed5c6a0bf40721b65e8bfb1e986465d1c699df5df742a6`；`levee version` = `1.27.0-rc.1`，commit `cbb3c812754ea9954037207cd5d0e70a59e4bd21`，build `2026-12-04T20:51:44Z`，go1.26.11。
+- guest：同 §11/§12（Kylin Linux Advanced Server V10 (Sword)，`6.6.87.2-microsoft-standard-WSL2`，glibc 2.28，systemd 239，`is-system-running=running`）。
+- `levee system doctor`：**healthy**；变更 `run-64495cacf972aed6`，状态 `approved → completed → rolled_back`，回滚 run `rb-066f27fc17e44dc7`；目标文件 `v1 → v2 → v1`；快照文件内容 `v1`；`audit valid=true entriesVerified=3 unsealed=0`。
+- 边界不变：**WSL2 用户态 ≠ 裸机**；A-4 仍未完成。本节只证明**发布出来的 tarball** 与同一治理链在该用户态可运行。
