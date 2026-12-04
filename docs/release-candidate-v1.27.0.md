@@ -3,16 +3,16 @@
 **状态：候选，未打 tag，未发布 Release。**
 本文件把“代码门禁已绿”和“可以对外交付”分开记账；它不替代 release notes，也不把未验证的外部环境写成已完成。
 
-- 候选基线：`origin/master` = `32a7a00`（`chore(deps): bump aws-sdk-go-v2/service/kms`）
+- 候选代码基线：`origin/master` = `899fe2a8`（`fix(plugin): inherit host env in restart test`）
 - 上一发布：`v1.26.1`（2026-11-17）
-- `v1.26.1..32a7a00`：**106 个提交**
-- 当前开放 PR：11 个（其中包含功能、修复与 Dependabot；不全是本候选的阻塞项）
+- `v1.26.1..899fe2a8`：**117 个提交**
+- 当前开放 PR：8 个（其中包含功能、修复与 Dependabot；不全是本候选的阻塞项）
 
 ## 1. 已经具备的代码门禁证据
 
 | 门禁 | 结果 | 证据 |
 | --- | --- | --- |
-| 主线聚合计 `check (all jobs passed)` | **success** | main push run `47124884170` |
+| 主线聚合计 `check (all jobs passed)` | **success** | main push run `47311027705`（`899fe2a8`） |
 | 测试矩阵 | ubuntu / macos / windows 三腿 success | 同上 |
 | 构建矩阵 | linux/macos/windows × amd64/arm64 六腿 success | 同上 |
 | 集成与真实 PostgreSQL | success | 同上 |
@@ -22,6 +22,11 @@
 | 发布版本一致性 | **PASS** | `python scripts/check_release_versions.py`（chart=1.26.1、tag=v1.26.1、notes_checked=18） |
 | 本地构建 | `go build ./...` RC=0 | 本机 Go `1.26.11` |
 | Repro Probe（5 轮 browser + calendar） | **success**，browser `failed_runs=none` | run `47051109636`，基线 `59015d76`；其后为 AI 提案接收、文档与依赖提交，`scripts/browser-check-probe.sh` / `browser-check.mjs` / `mock-gateway.mjs` 未被改动 |
+| 收口批 PR 门禁 | 三批各自 required checks 全绿后 rebase 合并 | PR #480 / #481 / #482（main 合并提交 `6db29a5c`） |
+| Windows 测试载体假失败 | 修复后 Windows 腿 success、聚合 success | PR #493；`TestSandboxRestartReplacesJobObject` 改用 `AppendHostEnv` + 20s |
+| Kylin V10 WSL2 复跑 | **success**（WSL2 用户态，非裸机） | 二进制 sha256 `a21bacb796b31a7c6f50f8d7167019fdb27361e13c116aae168707586c6aaec3`；`run-996874e2f558e0ea` `approved→completed→rolled_back`；`audit valid=true entriesVerified=3` |
+
+注：Repro Probe 的基线早于上述收口批，但三批与 #493 均未改动 `scripts/browser-check-probe.sh` / `browser-check.mjs` / `mock-gateway.mjs`；Kylin 复跑是 WSL2 用户态证据，不是 A-4 裸机安装。
 
 ## 2. 本候选可宣称的范围
 
@@ -31,6 +36,7 @@
 - 数据库变更恢复：MySQL schema restore、PostgreSQL schema/full-row 恢复切片及其诚实边界（分区、混合 DDL+DML、生产 HA 不宣称）。
 - MySQL GTID 副本改指向安全链。
 - Repro Probe 自身状态泄漏修复（每轮隔离 mock gateway，分类收窄）。
+- 安全与并发收口（#480/#481/#482）：Windows 插件沙箱 Job Object 硬限额（内存/进程数/CPU 速率、kill-on-close）；gRPC 原生端口与 REST 网关共享同一令牌桶（认证失败不消耗令牌，健康检查仍受限流保护）；租户列表查询 SQL 下推（capability + 内存回退）。
 - 文档/版本门禁、依赖升级与前端/契约同步。
 
 具体逐条以 `CHANGELOG.md` 和后续 release notes 为准；本文件不复制一份会漂移的条目表。
