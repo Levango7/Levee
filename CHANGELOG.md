@@ -8,6 +8,21 @@
 
 - `release.yml` 的 image job 原先把 `:latest` 无条件推到每个 tag，切 `v1.27.0-rc.1` 时 GHCR `latest` 被 RC 覆盖。现由 `scripts/release_image_tags.py` 计算 tag 列表：`latest` 只在 ref 不含 `-`（稳定版）时追加；脚本带 5 条单测。已发布的 RC 不追溯重打 latest，下一个稳定 tag 纠正。
 
+### 修复（编译期类型表补全：10 个动作退出豁免）
+
+- `internal/dsl` 的动作签名表此前对 10 个可执行动作（`file.template`、`pkg.remove`、`user.add` / `user.remove` / `user.modify`、`svc.start` / `svc.enable` / `svc.disable` / `svc.reload`、`shell.script`）只登记豁免、不做编译期参数类型检查，错误参数类型推迟到运行期才暴露。本笔按各模块运行时校验器补齐签名并清空豁免注册表（保留机制供未来动作使用）。签名推导：`file.template` 收 src/dest/mode/owner/group（`vars` 为异构 `map[string]any`，类型系统无 any 值 map 且空 map 字面量会被 `TypeMap` 误拒，留运行时）；`user.*` 的 `groups` 为 `string | []string` 联合，类型系统无联合类型，留运行时；`uid` 按规范为 int（弱兼容收数值字符串）。**未做**「拒绝未知参数」（行为变更，另立项）。
+- 新增守卫测试：`TestCheckCompletedActionsRejectWrongUidType` / `TestCheckCompletedActionsAcceptCorrectTypes` 证明补全的签名非空键（能拒错的 `uid` 类型、能收正确类型，含弱兼容数值字符串）；ratchet 的豁免注册表现为空。
+
+### 修复（配置守卫：审计旋钮「已知未接线」入账）
+
+- `cmd/levee/d11_config_wiring_test.go` 新增审计配置面守卫：反射枚举 `AuditConfig` 全部字段，每个字段要么被生产代码消费、要么登记进 `knownUnwiredAuditConfig` 并写明理由。实测 `hash_chain` / `worm_storage` / `retention_days` 三个旋钮均被加载时校验、默认化与 `LEVEE_*` 环境绑定，但**零生产消费者**——审计哈希链由 `internal/audit.HashChainBuilder` 无条件构建、WORM 由存储层触发器（`internal/state/migrate.go` `worm_prevent_*`）无条件强制、留存无老化/清理消费者。接线或删除是产品决策（改变防篡改保证、触及招标 M-02 审计留存要求），本笔只登记「已知未接线」防静默复辟，不接线、不删字段。
+
+### 文档（卫生订正）
+
+- `internal/errors/errors.go` 与 `internal/plan/targetcaps.go` 三处注释指向的「blocked-items E-3」已过期（E-3 现指插件动作三态分类）；订正为自足陈述：LE107 于 2026-10-31 撤回、无待办行承接。
+- `docs/mvp-tasks.md` 附录B 周次表由 12 周基线改为方案 B 的 16 周（W1-W4 缓冲 + W5-W16 各阶段后延 4 周），第 5 章里程碑周次同步（M1→W8、M2→W11、M3→W14、M4→W16），并注明第 3 章任务表周次列保留基线编号；`docs/review-report.md` P1-05 残留销账。
+- `scripts/check_blocked_items.py` 的行数注释由过期的「14 行」订正为实测 23 行。
+
 ## [v1.27.0-rc.1] - 2026-12-05
 
 > **发布状态：预发布（release candidate）。** 用于受控试点/POC，不是 GA；A-4 裸机安装、A-5 多节点浸泡与 D-2 运营资产仍未闭合。
