@@ -8,6 +8,10 @@
 
 - `TestStartChangeConcurrentSameKeyExecutesOnce` 不再在 12 个 `StartChange` 返回后立刻断言 engine 调用次数：`StartChange` 先返回 202、执行在 goroutine 里，macOS 负载下 goroutine 可能尚未到达 engine（实测一次 expected 1 / actual 0，rerun 转绿）。改为 `require.Eventually` 等 engine 到达，并在执行结束后再钉 exactly-once（1）；本机 50 次连跑通过。
 
+### 修复（audit export CSV 的写错误被吞）
+
+- `levee audit export --format csv` 原先 `defer csv.Writer.Flush()` 不检查 `Error()`：底层 writer 在 Flush 时失败（磁盘满、管道断开）仍返回成功并留下截断文件。现在 Flush 后显式检查并返回错误；新增失败 writer 回归测试与 detail 含逗号/引号/换行的转义回归测试。仅错误路径与测试，不改 CSV 列与输出内容。
+
 ### 修复（发布镜像 latest 只跟稳定 tag）
 
 - `release.yml` 的 image job 原先把 `:latest` 无条件推到每个 tag，切 `v1.27.0-rc.1` 时 GHCR `latest` 被 RC 覆盖。现由 `scripts/release_image_tags.py` 计算 tag 列表：`latest` 只在 ref 不含 `-`（稳定版）时追加；脚本带 5 条单测。已发布的 RC 不追溯重打 latest，下一个稳定 tag 纠正。
