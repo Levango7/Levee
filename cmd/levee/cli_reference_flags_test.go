@@ -78,6 +78,12 @@ func TestDocumentedFlagsAreRegistered(t *testing.T) {
 		// same shape as levee-api.md: bare `levee …` invocations a reader runs
 		// verbatim, with nothing in CI ever opening the file.
 		filepath.Join("..", "..", "docs", "identity-deployment.md"),
+		// opsmesh-integration-design.md carries a copy-paste `levee alert …`
+		// CLI block that had drifted from the registered flags (--port /
+		// --status / --days, and `silence` used as a leaf instead of the
+		// `silence add` subcommand). It was outside this scan, so nothing
+		// in CI ever opened the file.
+		filepath.Join("..", "..", "docs", "opsmesh-integration-design.md"),
 	} {
 		src, err := os.ReadFile(doc)
 		require.NoError(t, err, "the docs the gate reads must exist: %s", doc)

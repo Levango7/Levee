@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 修复（配置面与文档的「假旋钮 / 陈旧调用」诚实化）
+
+- `lock.*`（`ttl` / `retry_interval` / `max_retry`）与 `executor.*`（`default_concurrency` / `max_concurrency` / `connect_timeout` / `exec_timeout` / `rate_limit.{per_target,per_channel,global}`）共 11 个旋钮在加载时被校验、默认化与 `LEVEE_*` 环境绑定，但**零生产消费者**——锁管理器硬编码 `DefaultTTL = 1h`，执行器用自有默认值。新增 `cmd/levee/lock_config_wiring_test.go` 与 `executor_config_wiring_test.go` 反射枚举各自配置面并登记「已知未接线」及理由，防静默复辟；不接线、不删字段（接线是产品决策）。
+- `docs/opsmesh-integration-design.md` 的 `levee alert …` CLI 块五处旗标与真实注册不符（`--port`→`--addr`、`--status`→仅 `--server`、`silence` 叶子→`silence add` 子命令、`--days`→`--server/--limit`）；订正并把该文件加入 `cli_reference_flags_test.go` 的扫描列表（此前无任何 CI 打开过它）。
+- 新增诚实守卫钉住「无生产调用方」现状：`internal/approval/setconfig_unwired_guard_test.go`（`LevelManager.SetConfig` 仅测试调用，docgen 生成的审批级表据此声称默认值即真实行为）与 `internal/lock/production_callers_guard_test.go`（`CheckAndAcquire` / `CleanExpired` 仅测试调用，包文档宣传的预检与过期清扫生产从不运行）。守卫变红即要求同步重生成文档，不擅自接线。
+
 ### 修复（StartChange 并发用例的异步窗口）
 
 - `TestStartChangeConcurrentSameKeyExecutesOnce` 不再在 12 个 `StartChange` 返回后立刻断言 engine 调用次数：`StartChange` 先返回 202、执行在 goroutine 里，macOS 负载下 goroutine 可能尚未到达 engine（实测一次 expected 1 / actual 0，rerun 转绿）。改为 `require.Eventually` 等 engine 到达，并在执行结束后再钉 exactly-once（1）；本机 50 次连跑通过。
