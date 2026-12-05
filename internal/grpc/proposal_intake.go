@@ -317,7 +317,7 @@ func (s *ChangeService) compileReservedProposal(ctx context.Context, store state
 	// accompanied by change_id + plan_hash, so writing it earlier would forge a
 	// snapshot; writing it here binds the deterministic approval decision
 	// (tier, approvers, targets, evidence) to the exact plan that was compiled.
-	if err := s.persistAIProposalManifest(ctx, store, rec, proposal, run, approvals, wf); err != nil {
+	if err := s.persistAIProposalManifest(ctx, store, rec, proposal, run, wf); err != nil {
 		item := aichange.ErrorItem{
 			Code: "manifest_binding_failed", Retryable: false,
 			Message: truncateProposalError(err.Error()),
@@ -340,10 +340,17 @@ func (s *ChangeService) compileReservedProposal(ctx context.Context, store state
 // PlanChange, digests from the proposal and the compiled plan. Nothing is taken
 // from the model's self-reported risk or routing hints, which is ADR-009
 // 2.3(3) applied to storage.
-func (s *ChangeService) persistAIProposalManifest(ctx context.Context, store state.ProposalAcceptanceStore, rec *state.ProposalAcceptanceRecord, proposal *aichange.ChangeProposal, run *state.Run, approvals []*state.Approval, wf *dsl.Workflow) error {
+func (s *ChangeService) persistAIProposalManifest(ctx context.Context, store state.ProposalAcceptanceStore, rec *state.ProposalAcceptanceRecord, proposal *aichange.ChangeProposal, run *state.Run, wf *dsl.Workflow) error {
 	manifestStore, ok := store.(state.AIProposalManifestStore)
 	if !ok {
 		return nil
+	}
+	// Resolve the credential dependencies before anything is written: a
+	// manifest naming a credential that does not exist would put an approval
+	// on the footing of "this change needs credential X" when X is not there.
+	credentialRefs := aiProposalCredentialRefs(proposal)
+	if err := s.verifyAIProposalCredentialRefs(ctx, rec.TenantID, credentialRefs); err != nil {
+		return err
 	}
 	digests, err := aiProposalManifestDigests(proposal, run)
 	if err != nil {
@@ -367,7 +374,7 @@ func (s *ChangeService) persistAIProposalManifest(ctx context.Context, store sta
 		TargetHosts:       proposalTargetHosts(proposal),
 		ExcludeInitiator:  aiProposalExcludeInitiator(wf),
 		ManifestExpiresAt: aiProposalManifestExpiry(proposal),
-		CredentialRefs:    aiProposalCredentialRefs(proposal),
+		CredentialRefs:    credentialRefs,
 	}
 	// The manifest digest is computed LAST, over the assembled body with the
 	// digest field absent, exactly as contracts/ai-change/v1 section 5
