@@ -8,6 +8,9 @@
 
 - `verify.prometheus_url` 是死字段：`VerifyConfig.PrometheusURL` 被解析并文档化（`config.example.yaml`），但**零生产读取方**——SLO 门禁运行时的 Prometheus 地址来自 `--engine-gate-prometheus` 旗标（`cmd_serve.go` → `wiring.WithGatePrometheusURL`），不是这个配置键。新增 `cmd/levee/verify_config_wiring_test.go` 反射登记该字段为「已知未接线」防静默复辟；`docs/gates.md` 两处把 `verify.prometheus_url` 写成生效配置键的假声明订正为指向旗标。**未做**：运行时错误串（`internal/engine/step_gates.go`、`internal/grpc/rest_gate.go`、`internal/wiring/plan.go`）仍指向该死键——它们被 `gate_executability_test` / `gate_position_wiring_test` / `plan_gate_refusal_test` 钉住，改动须 owner 拍板（接线该键或改串指向旗标），本笔只在板面登记此 follow-up。
 - `tracing.endpoint` 是「plumbed but ignored」字段：`cmd_serve.go` 把 `cfg.Tracing.Endpoint` 传入 `tracing.Config`，但 `internal/tracing` 包内零读取方（`tracing.go` 注释自承「reserved for the future OTLP exporter and ignored」）。新增 `internal/tracing/endpoint_unwired_guard_test.go` 钉住包内零读取；`docs/deployment.md` 把 `endpoint` 列为生效旋钮的表述订正为「为未来 OTLP 预留、当前被忽略」。不实现 OTLP（产品决策）。
+### 修复（slo 门禁错误串指向死配置键）
+
+- 三处 slo 门禁错误串此前指向 `verify.prometheus_url`——一个被解析、文档化但**零生产读取方**的配置键（上一笔已登记为已知未接线）。真实来源是 `--engine-gate-prometheus` 旗标（`cmd_serve.go` → `wiring.WithGatePrometheusURL` 供引擎，`grpc.NewGateService` 供 REST 网关）。本笔把错误串与注释改指旗标：`internal/engine/step_gates.go`（错误串 + 两处注释）、`internal/grpc/rest_gate.go`、`internal/wiring/plan.go`（去掉死键、保留旗标）。同步更新五处测试断言（`gate_executability_test`、`gate_position_wiring_test`、`step_gates_test`、`plan_gate_refusal_test`）。零行为变更——只改措辞，判定逻辑与失败关闭语义不变。
 
 ### 修复（配置面与文档的「假旋钮 / 陈旧调用」诚实化）
 

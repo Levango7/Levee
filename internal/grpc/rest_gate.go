@@ -323,7 +323,7 @@ func (s *GateService) compileGate(name string, req *GateVerifyRequest) (verify.G
 			return nil, fmt.Errorf("gate verify: slo check requires a \"query\" param")
 		}
 		if s.prometheusURL == "" {
-			return nil, fmt.Errorf("gate verify: slo check requires the gateway's Prometheus URL (verify.prometheus_url); refusing to guess")
+			return nil, fmt.Errorf("gate verify: slo check requires the gateway's Prometheus URL (--engine-gate-prometheus); refusing to guess")
 		}
 		threshold, ok := looseFloatParam(req.Params["threshold"])
 		if !ok {

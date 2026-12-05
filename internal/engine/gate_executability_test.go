@@ -74,7 +74,7 @@ func TestExecutabilityProblemIsBidirectional(t *testing.T) {
 	}{
 		{name: "human without approver", check: humanCheck(), phase: verify.PhasePostApply, rt: GateRuntime{}, blocked: true, want: "requires an approver"},
 		{name: "human with approver", check: humanCheck(), phase: verify.PhasePostApply, rt: GateRuntime{Approver: scriptedApprover{approved: true}}, blocked: false},
-		{name: "slo without prometheus", check: sloCheck(), phase: verify.PhasePostBatch, rt: GateRuntime{}, blocked: true, want: "verify.prometheus_url"},
+		{name: "slo without prometheus", check: sloCheck(), phase: verify.PhasePostBatch, rt: GateRuntime{}, blocked: true, want: "--engine-gate-prometheus"},
 		{name: "slo with prometheus", check: sloCheck(), phase: verify.PhasePostBatch, rt: GateRuntime{PrometheusURL: "http://prom:9090"}, blocked: false},
 		// An slo check in a phase the engine never evaluates is the second
 		// unexecutable shape: it registers a gate nobody runs, which reads as a
@@ -206,7 +206,7 @@ func TestMaterialiseStillFailsClosed(t *testing.T) {
 		want  string
 	}{
 		{"human", humanCheck(), "requires an approver"},
-		{"slo", sloCheck(), "requires verify.prometheus_url configuration"},
+		{"slo", sloCheck(), "requires --engine-gate-prometheus configuration"},
 	} {
 		gm := verify.NewGateManager()
 		p := gatePlan(plan.PlanStep{Name: "s", Gate: &dsl.GateSpec{
