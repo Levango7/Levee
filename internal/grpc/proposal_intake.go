@@ -312,8 +312,83 @@ func (s *ChangeService) compileReservedProposal(ctx context.Context, store state
 		return s.finishProposalCompilation(ctx, store, rec, owner, aichange.AcceptanceNeedsRepair,
 			aichange.ApprovalNotCompiled, planDigest, []aichange.ErrorItem{item})
 	}
+	// The governance snapshot is written only here, after change_id and plan_hash
+	// are both persisted. The contract layer requires manifest_digest to be
+	// accompanied by change_id + plan_hash, so writing it earlier would forge a
+	// snapshot; writing it here binds the deterministic approval decision
+	// (tier, approvers, targets, evidence) to the exact plan that was compiled.
+	if err := s.persistAIProposalManifest(ctx, store, rec, proposal, run, wf); err != nil {
+		item := aichange.ErrorItem{
+			Code: "manifest_binding_failed", Retryable: false,
+			Message: truncateProposalError(err.Error()),
+		}
+		return s.finishProposalCompilation(ctx, store, rec, owner, aichange.AcceptanceNeedsRepair,
+			aichange.ApprovalNotCompiled, planDigest, []aichange.ErrorItem{item})
+	}
 	stateName, approvalState := proposalLifecycle(run, approvals)
 	return s.finishProposalCompilation(ctx, store, rec, owner, stateName, approvalState, planDigest, nil)
+}
+
+// persistAIProposalManifest records the governance snapshot for one accepted
+// proposal revision. It is a no-op on stores that lack the capability: the
+// intake already gates on ProposalAcceptanceStore, so a degraded deployment
+// fails at identity/tenant checks rather than silently skipping the binding.
+//
+// Every governance input comes from the deterministic path: tier and approvers
+// from the compiled workflow (already floor-checked by
+// proposalApprovalFloorIssue), targets from proposalTargetHosts, plan_hash from
+// PlanChange, digests from the proposal and the compiled plan. Nothing is taken
+// from the model's self-reported risk or routing hints, which is ADR-009
+// 2.3(3) applied to storage.
+func (s *ChangeService) persistAIProposalManifest(ctx context.Context, store state.ProposalAcceptanceStore, rec *state.ProposalAcceptanceRecord, proposal *aichange.ChangeProposal, run *state.Run, wf *dsl.Workflow) error {
+	manifestStore, ok := store.(state.AIProposalManifestStore)
+	if !ok {
+		return nil
+	}
+	// Resolve the credential dependencies before anything is written: a
+	// manifest naming a credential that does not exist would put an approval
+	// on the footing of "this change needs credential X" when X is not there.
+	credentialRefs := aiProposalCredentialRefs(proposal)
+	if err := s.verifyAIProposalCredentialRefs(ctx, rec.TenantID, credentialRefs); err != nil {
+		return err
+	}
+	digests, err := aiProposalManifestDigests(proposal, run)
+	if err != nil {
+		return fmt.Errorf("compute governance snapshot digests: %w", err)
+	}
+	approvers, tier, minApprovers := aiProposalApprovalTerms(wf)
+	m := &state.AIProposalManifest{
+		TenantID:          rec.TenantID,
+		ProposalID:        rec.ProposalID,
+		Revision:          rec.Revision,
+		ChangeID:          rec.ChangeID,
+		PlanHash:          run.PlanHash,
+		TargetDigest:      digests.target,
+		WorkflowDigest:    digests.workflow,
+		RollbackDigest:    digests.rollback,
+		EvidenceDigest:    digests.evidence,
+		PolicyRiskLevel:   aiProposalRiskFloor(proposal, wf),
+		ApprovalTier:      tier,
+		MinApprovers:      minApprovers,
+		Approvers:         approvers,
+		TargetHosts:       proposalTargetHosts(proposal),
+		ExcludeInitiator:  aiProposalExcludeInitiator(wf),
+		ManifestExpiresAt: aiProposalManifestExpiry(proposal),
+		CredentialRefs:    credentialRefs,
+	}
+	// The manifest digest is computed LAST, over the assembled body with the
+	// digest field absent, exactly as contracts/ai-change/v1 section 5
+	// specifies: manifest_digest = SHA-256(JCS(manifest without
+	// manifest_digest)). Ordering matters -- computing it from the components
+	// instead would not bind the approval terms, targets or expiry into the
+	// snapshot, which are precisely the fields ADR-009 2.3(3) takes off the
+	// model.
+	digest, err := aiProposalManifestDigest(m)
+	if err != nil {
+		return fmt.Errorf("digest governance snapshot: %w", err)
+	}
+	m.ManifestDigest = digest
+	return manifestStore.PutAIProposalManifest(ctx, m)
 }
 
 // GetAIProposalAcceptance returns the current acceptance snapshot for one

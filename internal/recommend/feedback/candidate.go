@@ -255,6 +255,7 @@ func (l *FeedbackLearner) publishCandidateLocked(id, actor, reason string, expec
 		}
 		return nil, fmt.Errorf("feedback: publish candidate %s was not persisted and has been compensated: %w", id, err)
 	}
+	l.auditCurationLocked("knowledge:publish", actor, c)
 	cp := *c
 	l.log.Info("feedback: candidate published",
 		"candidate_id", id, "version", c.Version, "actor", actor)
@@ -294,6 +295,7 @@ func (l *FeedbackLearner) RejectCandidate(id, actor, reason string, expectedVers
 		*c = before
 		return nil, fmt.Errorf("feedback: reject candidate %s was not persisted and has been compensated: %w", id, err)
 	}
+	l.auditCurationLocked("knowledge:reject", actor, c)
 	cp := *c
 	l.log.Info("feedback: candidate rejected", "candidate_id", id, "actor", actor)
 	return &cp, nil
@@ -360,6 +362,7 @@ func (l *FeedbackLearner) RollbackCandidate(id, actor, reason string, expectedVe
 		}
 		return nil, fmt.Errorf("feedback: rollback candidate %s was not persisted and has been compensated: %w", id, err)
 	}
+	l.auditCurationLocked("knowledge:rollback", actor, c)
 	cp := *c
 	l.log.Info("feedback: candidate rolled back",
 		"candidate_id", id, "version", c.Version, "actor", actor)

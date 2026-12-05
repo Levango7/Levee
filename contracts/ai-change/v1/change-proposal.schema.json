@@ -130,6 +130,12 @@
           "maxItems": 64,
           "items": { "$ref": "common.schema.json#/$defs/resource_id" }
         },
+        "credential_refs": {
+          "type": "array",
+          "maxItems": 64,
+          "items": { "$ref": "common.schema.json#/$defs/resource_id" },
+          "description": "Opaque IDs of the credentials this change needs, resolved against LEVEE's credential store at intake. References only: credential material stays out of the proposal (ErrProposalSecret)."
+        },
         "dry_run_ref": { "$ref": "common.schema.json#/$defs/resource_id" }
       }
     },
