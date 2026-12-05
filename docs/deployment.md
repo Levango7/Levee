@@ -249,7 +249,7 @@ scrape_configs:
 
 若采集器无法携带凭据，才在 `levee serve` 上加 `--metrics-public`，并建议用网络策略限制该端口的访问来源。
 
-链路追踪：`serve` 启动时初始化 OpenTelemetry（`tracing` 配置段：`enabled` / `exporter` / `endpoint`，默认关闭），失败时优雅降级为 noop。
+链路追踪：`serve` 启动时初始化 OpenTelemetry（`tracing` 配置段：`enabled` / `exporter` / `endpoint`，默认关闭），失败时优雅降级为 noop。注意 `endpoint` 为未来 OTLP 导出器预留，当前被忽略——设置它不产生任何效果。
 
 ## 10. 数据备份与恢复
 

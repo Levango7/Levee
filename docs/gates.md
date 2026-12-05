@@ -64,7 +64,7 @@ which both the plan-time refusal and `engine.WithGateRuntime(...)` read:
 
 | Field | Backs | Configuration pointer |
 |---|---|---|
-| `PrometheusURL string` | `slo` gates | `verify.prometheus_url` config key (e.g. `http://prom:9090`) |
+| `PrometheusURL string` | `slo` gates | `--engine-gate-prometheus` flag (e.g. `http://prom:9090`). The `verify.prometheus_url` config key is parsed but has no consumer — do not set it expecting an effect. |
 | `Approver verify.HumanApprover` | `human` gates | approver transport implementation wired by the host process |
 
 The zero `GateRuntime` is valid for plans that only declare `cmd` / `probe`
@@ -172,8 +172,10 @@ error. Declare it where the position reaches that phase — `batches.gate:`, a
 step `verify:` block with `position: post_batch`, or a `gates:` entry with the
 same position (see `examples/gate-templates/redis.yaml` for the shape).
 
-Requires `GateRuntime.PrometheusURL` (config key `verify.prometheus_url`);
-without it materialisation fails with
+Requires `GateRuntime.PrometheusURL`, sourced from the
+`--engine-gate-prometheus` flag (the `verify.prometheus_url` config
+key is parsed but has no consumer — do not set it expecting an
+effect); without it materialisation fails with
 `slo gate "<name>" requires verify.prometheus_url configuration`.
 
 | Param | Type | Default | Notes |

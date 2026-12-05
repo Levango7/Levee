@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 修复（verify/tracing 死字段登记与文档订正）
+
+- `verify.prometheus_url` 是死字段：`VerifyConfig.PrometheusURL` 被解析并文档化（`config.example.yaml`），但**零生产读取方**——SLO 门禁运行时的 Prometheus 地址来自 `--engine-gate-prometheus` 旗标（`cmd_serve.go` → `wiring.WithGatePrometheusURL`），不是这个配置键。新增 `cmd/levee/verify_config_wiring_test.go` 反射登记该字段为「已知未接线」防静默复辟；`docs/gates.md` 两处把 `verify.prometheus_url` 写成生效配置键的假声明订正为指向旗标。**未做**：运行时错误串（`internal/engine/step_gates.go`、`internal/grpc/rest_gate.go`、`internal/wiring/plan.go`）仍指向该死键——它们被 `gate_executability_test` / `gate_position_wiring_test` / `plan_gate_refusal_test` 钉住，改动须 owner 拍板（接线该键或改串指向旗标），本笔只在板面登记此 follow-up。
+- `tracing.endpoint` 是「plumbed but ignored」字段：`cmd_serve.go` 把 `cfg.Tracing.Endpoint` 传入 `tracing.Config`，但 `internal/tracing` 包内零读取方（`tracing.go` 注释自承「reserved for the future OTLP exporter and ignored」）。新增 `internal/tracing/endpoint_unwired_guard_test.go` 钉住包内零读取；`docs/deployment.md` 把 `endpoint` 列为生效旋钮的表述订正为「为未来 OTLP 预留、当前被忽略」。不实现 OTLP（产品决策）。
+
 ### 修复（配置面与文档的「假旋钮 / 陈旧调用」诚实化）
 
 - `lock.*`（`ttl` / `retry_interval` / `max_retry`）与 `executor.*`（`default_concurrency` / `max_concurrency` / `connect_timeout` / `exec_timeout` / `rate_limit.{per_target,per_channel,global}`）共 11 个旋钮在加载时被校验、默认化与 `LEVEE_*` 环境绑定，但**零生产消费者**——锁管理器硬编码 `DefaultTTL = 1h`，执行器用自有默认值。新增 `cmd/levee/lock_config_wiring_test.go` 与 `executor_config_wiring_test.go` 反射枚举各自配置面并登记「已知未接线」及理由，防静默复辟；不接线、不删字段（接线是产品决策）。
