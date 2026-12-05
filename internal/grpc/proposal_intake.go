@@ -349,7 +349,7 @@ func (s *ChangeService) persistAIProposalManifest(ctx context.Context, store sta
 	if err != nil {
 		return fmt.Errorf("compute governance snapshot digests: %w", err)
 	}
-	approvers, tier, minApprovers := aiProposalApprovalTerms(wf, approvals)
+	approvers, tier, minApprovers := aiProposalApprovalTerms(wf)
 	m := &state.AIProposalManifest{
 		TenantID:          rec.TenantID,
 		ProposalID:        rec.ProposalID,

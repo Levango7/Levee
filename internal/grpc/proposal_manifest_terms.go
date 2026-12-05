@@ -35,11 +35,10 @@ import (
 	"github.com/nexus/levee/internal/state"
 )
 
-// manifestDigests 是治理快照的五个 digest。manifest_digest 覆盖其余四个,
-// 任一变化都会使它变化, 这正是契约"改目标/命令/回滚/关键证据后旧审批失效"
-// 的存储依据。
+// manifestDigests 是治理快照除 manifest_digest 外的四个分量 digest。
+// manifest_digest 本身在装配完整个快照体之后单独算(契约 §5), 因为它
+// 覆盖的还有审批等级、审批人、目标集合和过期时刻 —— 不只是这四个分量。
 type manifestDigests struct {
-	manifest string
 	target   string
 	workflow string
 	rollback string
@@ -114,7 +113,7 @@ func aiProposalManifestDigests(proposal *aichange.ChangeProposal, run *state.Run
 // proposalApprovalFloorIssue 已经拒绝过"模型自称低风险"和"紧急通道",
 // 所以这里读到的一定是守门后的值。当 workflow 缺失审批段时退回空而非猜测:
 // 上层会把这种提案停在 needs_repair。
-func aiProposalApprovalTerms(wf *dsl.Workflow, approvals []*state.Approval) (approvers []string, tier string, minApprovers int) {
+func aiProposalApprovalTerms(wf *dsl.Workflow) (approvers []string, tier string, minApprovers int) {
 	if wf == nil || wf.Approval == nil {
 		return nil, "", 0
 	}
