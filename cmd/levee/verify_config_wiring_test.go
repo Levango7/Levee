@@ -46,11 +46,16 @@ import (
 // load-bearing: a bare "not wired" would rot into "we forgot", and
 // this file is the only place that says so.
 //
+// As of 2026-12-06 the registry is empty: Verify.PrometheusURL is
+// wired (cmd/levee/cmd_serve.go resolveGatePrometheusURL feeds it
+// into wiring.WithGatePrometheusURL and grpc.NewGateService as the
+// fallback behind --engine-gate-prometheus). It stays so a future
+// verify-config field that cannot be wired is registered here WITH
+// a reason, or TestVerifyConfigFieldsAreWiredOrRegistered goes red.
+//
 // Keys are the selector the wiring check looks for, i.e.
 // `Verify.<Field>`.
-var knownUnwiredVerifyConfig = map[string]string{
-	"Verify.PrometheusURL": "the SLO gate runtime is sourced from the --engine-gate-prometheus flag (cmd_serve.go), not verify.prometheus_url; the field is parsed but never read",
-}
+var knownUnwiredVerifyConfig = map[string]string{}
 
 // verifyConfigSelectors enumerates every field of VerifyConfig by
 // reflection, so a field added to the config struct shows up here
@@ -123,4 +128,26 @@ func TestVerifyConfigInventoryIsNotEmpty(t *testing.T) {
 	assert.GreaterOrEqual(t, len(selectors), 1,
 		"the verify config inventory shrank — the probe no longer covers the "+
 			"fields it is supposed to police")
+}
+
+// TestResolveGatePrometheusURL pins the precedence the serve
+// wiring relies on: the explicit --engine-gate-prometheus flag
+// wins, verify.prometheus_url is the fallback, and both empty
+// keeps slo gates fail-closed.
+func TestResolveGatePrometheusURL(t *testing.T) {
+	cases := []struct {
+		name      string
+		flagURL   string
+		configURL string
+		want      string
+	}{
+		{"flag wins", "http://flag:9090", "http://cfg:9090", "http://flag:9090"},
+		{"config fallback", "", "http://cfg:9090", "http://cfg:9090"},
+		{"both empty fails closed", "", "", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, resolveGatePrometheusURL(tc.flagURL, tc.configURL))
+		})
+	}
 }

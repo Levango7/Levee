@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 修复（verify.prometheus_url 死键接线）
+
+- `verify.prometheus_url` 此前是被解析、文档化但**零生产读取方**的死键（#507 登记为已知未接线，#508 把错误串改指 `--engine-gate-prometheus` 旗标）。本笔把它接成生效配置来源：`cmd/levee/cmd_serve.go` 新增 `resolveGatePrometheusURL`——`--engine-gate-prometheus` 旗标显式优先，`verify.prometheus_url` 配置文件回退，均空则 slo 门禁继续失败关闭；解析结果同时喂给引擎侧 `wiring.WithGatePrometheusURL` 与 REST 网关侧 `grpc.NewGateService`（此前两处都只消费裸旗标）。`cmd/levee/verify_config_wiring_test.go` 移除 `Verify.PrometheusURL` 的「已知未接线」登记（字段已接线），并新增 `TestResolveGatePrometheusURL` 钉住优先级（旗标赢 / 配置回退 / 均空→空）。
+- 三处 slo 错误串与 `internal/engine/step_gates.go` 两处注释同步改指双来源（`--engine-gate-prometheus` 或 `verify.prometheus_url`），五处测试断言同步更新；`docs/gates.md` 的配置指针与错误串引用同步订正（`verify.prometheus_url` 不再是「无消费者」，:179 对旧错误串的引用同时消 stale）。
+
 ### 修复（死导出 API 诚实守卫：五族零生产调用方）
 
 - 五族导出的生产 API 编译并自带测试，但**零生产调用方**——读者会误以为已接线/已注册。新增五个守卫各钉一族（均不改生产代码）：`internal/permission` 的 8 个 Check* 便捷包装 + `AllowAny`/`AllowAll`（真实授权路径是 `Check`/`Allow`）；`internal/alert` 的 Nagios/Zabbix 适配器（生产只注册 prometheus/custom）；`internal/notify` 的 `RollbackNotifier.NotifyTriggered`/`NotifySucceeded`（回滚通知只覆盖失败/部分失败）；`internal/verify` 的 18 个选项构造器（门禁恒跑默认值，已用的 `WithSLOSource`/`WithSLOTimeout` 等除外）；`internal/conversation` 的 `IMAdapter.BroadcastToChannel`/`SendCardToChannel`（平台不主动推送）。接线/注册任一者均是产品决策，本批只登记死状态防静默复辟。

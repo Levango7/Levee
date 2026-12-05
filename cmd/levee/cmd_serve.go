@@ -1245,6 +1245,18 @@ type serveServices struct {
 // outgrown the lint budget: the behaviour here is the same code, but an
 // enabled-but-unusable notify.webhook channel now comes back as an error so the
 // caller can refuse the boot instead of installing a channel that never delivers.
+// resolveGatePrometheusURL resolves the Prometheus HTTP base URL
+// the slo verification gates query. The explicit CLI flag
+// --engine-gate-prometheus wins; when it is empty the
+// verify.prometheus_url config key is the fallback. Both empty
+// yields the empty string, which keeps slo gates fail-closed.
+func resolveGatePrometheusURL(flagURL, configURL string) string {
+	if flagURL != "" {
+		return flagURL
+	}
+	return configURL
+}
+
 func buildEngineServeOptions(cfg *config.Config, store state.Store,
 	credResolver *serveCredentialResolver, execGuard *cluster.ExecutionGuard,
 	approvalSvc *approval.Service, notifyMgr *notify.NotificationManager) ([]wiring.Option, error) {
@@ -1258,9 +1270,10 @@ func buildEngineServeOptions(cfg *config.Config, store state.Store,
 	if serveOptEngineMaxParallel > 0 {
 		opts = append(opts, wiring.WithMaxParallelRuns(serveOptEngineMaxParallel))
 	}
-	if serveOptEngineGatePrometheus != "" {
-		opts = append(opts, wiring.WithGatePrometheusURL(serveOptEngineGatePrometheus))
-		log.Info("execution engine slo gates will query Prometheus", "url", serveOptEngineGatePrometheus)
+	gatePrometheusURL := resolveGatePrometheusURL(serveOptEngineGatePrometheus, cfg.Verify.PrometheusURL)
+	if gatePrometheusURL != "" {
+		opts = append(opts, wiring.WithGatePrometheusURL(gatePrometheusURL))
+		log.Info("execution engine slo gates will query Prometheus", "url", gatePrometheusURL)
 	} else {
 		log.Info("execution engine slo gates have no Prometheus URL: declared slo gates fail closed")
 	}
@@ -1875,7 +1888,7 @@ func buildServeServices(ctx context.Context, store state.Store, runEvents *wirin
 		// permission on the target's environment, like the engine's
 		// own dial. Without an authorizer the endpoint keeps the
 		// deployment-wide no-policy default every other service uses.
-		gateSvc = grpc.NewGateService(store, eng.Dial, serveOptEngineGatePrometheus).
+		gateSvc = grpc.NewGateService(store, eng.Dial, resolveGatePrometheusURL(serveOptEngineGatePrometheus, cfg.Verify.PrometheusURL)).
 			WithAuthorizer(authzSvc)
 	}
 	return serveServices{
