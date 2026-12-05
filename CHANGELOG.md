@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 修复（死导出 API 诚实守卫：五族零生产调用方）
+
+- 五族导出的生产 API 编译并自带测试，但**零生产调用方**——读者会误以为已接线/已注册。新增五个守卫各钉一族（均不改生产代码）：`internal/permission` 的 8 个 Check* 便捷包装 + `AllowAny`/`AllowAll`（真实授权路径是 `Check`/`Allow`）；`internal/alert` 的 Nagios/Zabbix 适配器（生产只注册 prometheus/custom）；`internal/notify` 的 `RollbackNotifier.NotifyTriggered`/`NotifySucceeded`（回滚通知只覆盖失败/部分失败）；`internal/verify` 的 18 个选项构造器（门禁恒跑默认值，已用的 `WithSLOSource`/`WithSLOTimeout` 等除外）；`internal/conversation` 的 `IMAdapter.BroadcastToChannel`/`SendCardToChannel`（平台不主动推送）。接线/注册任一者均是产品决策，本批只登记死状态防静默复辟。
+
 ### 修复（verify/tracing 死字段登记与文档订正）
 
 - `verify.prometheus_url` 是死字段：`VerifyConfig.PrometheusURL` 被解析并文档化（`config.example.yaml`），但**零生产读取方**——SLO 门禁运行时的 Prometheus 地址来自 `--engine-gate-prometheus` 旗标（`cmd_serve.go` → `wiring.WithGatePrometheusURL`），不是这个配置键。新增 `cmd/levee/verify_config_wiring_test.go` 反射登记该字段为「已知未接线」防静默复辟；`docs/gates.md` 两处把 `verify.prometheus_url` 写成生效配置键的假声明订正为指向旗标。**未做**：运行时错误串（`internal/engine/step_gates.go`、`internal/grpc/rest_gate.go`、`internal/wiring/plan.go`）仍指向该死键——它们被 `gate_executability_test` / `gate_position_wiring_test` / `plan_gate_refusal_test` 钉住，改动须 owner 拍板（接线该键或改串指向旗标），本笔只在板面登记此 follow-up。
