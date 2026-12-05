@@ -373,6 +373,11 @@ var actionSignatures = map[string]map[string]Type{
 		"cmd":     TypeString{},
 		"timeout": TypeDuration{},
 	},
+	// shell.script writes args["script"] to a temp file on the
+	// target and runs it with sh; the body is a single string.
+	"shell.script": {
+		"script": TypeString{},
+	},
 	"file.copy": {
 		"src":  TypeString{},
 		"dest": TypeString{},
@@ -386,6 +391,21 @@ var actionSignatures = map[string]map[string]Type{
 	"file.delete": {
 		"path": TypeString{},
 	},
+	// file.template renders args["src"] with args["vars"] and uploads
+	// the result to args["dest"]; the optional mode/owner/group are
+	// applied post-upload (file.uploadIfChanged). `vars` is deliberately
+	// NOT declared: it is a heterogeneous map[string]any, and the type
+	// system has no any-valued map — declaring map<string,string> would
+	// rely on weak compatibility for values but still falsely reject an
+	// empty `vars: {}` literal (inferType yields a nil value type that
+	// TypeMap.Compatible refuses). Its shape stays a runtime concern.
+	"file.template": {
+		"src":   TypeString{},
+		"dest":  TypeString{},
+		"mode":  TypeString{},
+		"owner": TypeString{},
+		"group": TypeString{},
+	},
 	"svc.restart": {
 		"name":    TypeString{},
 		"timeout": TypeDuration{},
@@ -394,6 +414,43 @@ var actionSignatures = map[string]map[string]Type{
 		"name":    TypeString{},
 		"timeout": TypeDuration{},
 	},
+	"svc.start": {
+		"name": TypeString{},
+	},
+	"svc.enable": {
+		"name": TypeString{},
+	},
+	"svc.disable": {
+		"name": TypeString{},
+	},
+	"svc.reload": {
+		"name": TypeString{},
+	},
+	// user.* manage local OS users. `groups` is deliberately NOT
+	// declared: the runtime accepts a comma-separated string OR a
+	// []string (buildUseraddCmd / buildUsermodCmd), and the type
+	// system has no union, so declaring one shape would refuse
+	// workflows the module would have run.
+	"user.add": {
+		"name":     TypeString{},
+		"uid":      TypeInt{},
+		"shell":    TypeString{},
+		"home":     TypeString{},
+		"password": TypeString{},
+		"ssh_key":  TypeString{},
+	},
+	"user.remove": {
+		"name": TypeString{},
+	},
+	"user.modify": {
+		"name":     TypeString{},
+		"uid":      TypeInt{},
+		"shell":    TypeString{},
+		"home":     TypeString{},
+		"group":    TypeString{},
+		"password": TypeString{},
+		"ssh_key":  TypeString{},
+	},
 	"pkg.upgrade": {
 		"name":    TypeString{},
 		"version": TypeString{},
@@ -401,6 +458,9 @@ var actionSignatures = map[string]map[string]Type{
 	"pkg.install": {
 		"name":    TypeString{},
 		"version": TypeString{},
+	},
+	"pkg.remove": {
+		"name": TypeString{},
 	},
 	"mysql.query": {
 		"sql":      TypeString{},

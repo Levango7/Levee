@@ -310,7 +310,7 @@ P2 级问题可在评审后迭代修复，不影响评审通过。
 | P1-02 | P1 | 模板实例化 `--set` vs `--params` 不一致 | **已修复/已过时** | levee-design.md:277、levee-api.md:58/66、mvp-tasks.md:269/280 统一为 `--params key=val,...`；代码 cmd/levee/cmd_new.go:35 |
 | P1-03 | P1 | 单台重跑 `retry --target` vs `retry-host` 不一致 | **已修复/已过时** | levee-design.md:417/506、levee-api.md:236/1087 统一为 `retry-host`；代码 cmd/levee/cmd_retry.go |
 | P1-04 | P1 | API 第4章缺 remove/unmanage 命令 | **已修复/已过时**（文档已补；代码侧现状：cmd_target.go 子命令为 list/import/freeze/unfreeze/retire/history/check，无 remove/unmanage，与 T081 "remove 延后 V1" 一致） | levee-api.md:429-449（4.4 target remove）、:451-470（4.5 target unmanage）；cmd/levee/cmd_target.go:56-140 |
-| P1-05 | P1 | MVP 估时 196 人天超可用 180 人天 | **已修复/已过时**（已选方案 B：16 周/240 人天；残留：附录B 周次表仍只列 W1-W12 未反映 16 周） | mvp-tasks.md 附录A.1 估时方案对照表及"方案选定：采用方案 B" |
+| P1-05 | P1 | MVP 估时 196 人天超可用 180 人天 | **已修复**（已选方案 B：16 周/240 人天；附录B 周次表已按方案 B 重排为 W1-W16，里程碑表周次同步后延 4 周；第 3 章任务表的周次列保留 12 周基线编号，附录B 已注明「方案 B 周次 = 基线周次 + 4」的换算） | mvp-tasks.md 附录A.1 估时方案对照表、第 5 章里程碑表、附录B |
 | P1-06 | P1 | MVP T080-T085 命令名与 API 文档系统性偏离（6 组） | **已修复/已过时** | mvp-tasks.md:296-301（全部标注"对齐 API"）；代码 cmd_template.go:52-95、cmd_secret.go:51-108、cmd_user/cmd_team.go、cmd_system.go:49-130、cmd_audit.go、cmd_target.go |
 | P1-07 | P1 | DSL 第9章示例引用未定义动作模块 | **已修复/已过时** | leveelang-spec.md:787（svc.reload 入 MVP 表）、:807（patch.scan）、:811-813（net.config-backup/commit/restore 入 V1 扩展表） |
 | P1-08 | P1 | MVP 缺 file/pkg/svc/user 模块实现任务 | **已修复/已过时** | mvp-tasks.md:185-188（T017.1-T017.4）；代码 internal/executor/modules/{file,pkg,svc,user} 均存在 |

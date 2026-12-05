@@ -15,8 +15,11 @@ package plan
 // Why the generator and not the validator: the spec says the check happens at
 // PLAN time, and only the generator knows the resolved target set. The
 // validator (compile time) has no targets yet, so it can only refuse a
-// meaningless DECLARATION — see docs/blocked-items.md E-3 (LE107 withdrawn
-// 2026-10-31; will be re-registered when dsl.validateTargetCaps lands).
+// meaningless DECLARATION — LE107 was withdrawn on 2026-10-31 and has no
+// pending blocked-items row (the former E-3 designation was re-used on
+// 2026-11-07 for the delivered plugin action three-state classification).
+// The numbering collision with the delivered D-2 target-caps batch is
+// registered in docs/blocked-items.md (编号消歧 2026-11-01).
 //
 // Counting rule, stated plainly because the alternative is a guess:
 //
