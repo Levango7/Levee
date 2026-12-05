@@ -114,7 +114,7 @@ func (e *Engine) GeneratePlan(ctx context.Context, changeID string, targetHosts 
 	// plan), which is what keeps a failed change always recoverable.
 	if blockers := engine.PlanGateBlockers(p, e.gateRuntime()); len(blockers) > 0 {
 		return nil, nil, fmt.Errorf("%w: %s — fix by wiring the named capability "+
-			"(--engine-gate-prometheus, or a human-gate approver), "+
+			"(--engine-gate-prometheus or verify.prometheus_url, or a human-gate approver), "+
 			"or by removing the declaration",
 			engine.ErrGateNotExecutable, strings.Join(blockers, "; "))
 	}

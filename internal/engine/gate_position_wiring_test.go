@@ -243,5 +243,5 @@ steps:
 	// The other half of the same judge stays true: no endpoint, no gate.
 	blockers := PlanGateBlockers(p, GateRuntime{})
 	require.Len(t, blockers, 1)
-	assert.Contains(t, blockers[0], "requires --engine-gate-prometheus")
+	assert.Contains(t, blockers[0], "requires a Prometheus URL")
 }
