@@ -59,6 +59,11 @@ var (
 	alertOptSource   string
 )
 
+// alertHTTPClient bounds every CLI request to the alert gateway. The default
+// http.Client has no timeout, so a half-open gateway would hang these commands
+// forever; 30s matches the other remote CLI helpers (see knowledgeRequest).
+var alertHTTPClient = &http.Client{Timeout: 30 * time.Second}
+
 func init() {
 	RegisterCommand(newAlertCmd())
 }
@@ -174,7 +179,7 @@ func runAlertShow(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("alert show: --server is required [exit=2]")
 	}
 	id := args[0]
-	resp, err := http.Get(alertOptServer + "/alerts")
+	resp, err := alertHTTPClient.Get(alertOptServer + "/alerts")
 	if err != nil {
 		return fmt.Errorf("alert show: %w", err)
 	}
@@ -246,7 +251,7 @@ func runAlertSilenceAdd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("alert silence add: marshal: %w", err)
 	}
-	resp, err := http.Post(alertOptServer+"/silences", "application/json", strings.NewReader(string(body)))
+	resp, err := alertHTTPClient.Post(alertOptServer+"/silences", "application/json", strings.NewReader(string(body)))
 	if err != nil {
 		return fmt.Errorf("alert silence add: %w", err)
 	}
@@ -305,8 +310,13 @@ func runAlertSilenceRemove(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("alert silence remove: --server is required [exit=2]")
 	}
 	id := args[0]
-	req, _ := http.NewRequest(http.MethodDelete, alertOptServer+"/silences/"+id, nil)
-	resp, err := http.DefaultClient.Do(req)
+	req, err := http.NewRequest(http.MethodDelete, alertOptServer+"/silences/"+id, nil)
+	if err != nil {
+		// A malformed operator-supplied --server must be an error, not a
+		// nil-request panic from the client.
+		return fmt.Errorf("alert silence remove: build request: %w", err)
+	}
+	resp, err := alertHTTPClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("alert silence remove: %w", err)
 	}
@@ -343,7 +353,7 @@ func runAlertHistory(cmd *cobra.Command, args []string) error {
 	if alertOptServer == "" {
 		return fmt.Errorf("alert history: --server is required [exit=2]")
 	}
-	resp, err := http.Get(alertOptServer + "/alerts")
+	resp, err := alertHTTPClient.Get(alertOptServer + "/alerts")
 	if err != nil {
 		return fmt.Errorf("alert history: %w", err)
 	}
@@ -368,7 +378,7 @@ func runAlertHistory(cmd *cobra.Command, args []string) error {
 
 // alertGetAndPrint fetches url and forwards the JSON body to PrintJSON.
 func alertGetAndPrint(url string) error {
-	resp, err := http.Get(url) // #nosec G107 -- URL is operator-supplied via CLI flag/config
+	resp, err := alertHTTPClient.Get(url) // #nosec G107 -- URL is operator-supplied via CLI flag/config
 	if err != nil {
 		return fmt.Errorf("alert http: %w", err)
 	}

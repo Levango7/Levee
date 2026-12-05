@@ -8,6 +8,11 @@
 
 - `TestStartChangeConcurrentSameKeyExecutesOnce` 不再在 12 个 `StartChange` 返回后立刻断言 engine 调用次数：`StartChange` 先返回 202、执行在 goroutine 里，macOS 负载下 goroutine 可能尚未到达 engine（实测一次 expected 1 / actual 0，rerun 转绿）。改为 `require.Eventually` 等 engine 到达，并在执行结束后再钉 exactly-once（1）；本机 50 次连跑通过。
 
+### 修复（alert CLI 远端调用无超时 + 非法 server URL 可 panic）
+
+- `levee alert list` / `silence add` / `silence remove` / `history` 使用 `http.Get` / `http.Post` / `http.DefaultClient`：默认客户端没有超时，网关半开时命令会无限挂起。现统一走包内 `alertHTTPClient`（30s，与 knowledge CLI 对齐）。
+- `silence remove` 的 `http.NewRequest` 错误原先被丢弃；`--server` 非法（如 `http://[::1`）会得到 nil request，随后客户端调用 panic。现在显式返回 `build request` 错误。新增超时与非法 URL 回归测试。
+
 ### 修复（alert silence add 的远端响应错误被吞）
 
 - `levee alert silence add --server` 在 201 响应体无法解码时原先打印 `{"data": null}` 并以 0 退出——规则可能已在网关上创建，却没有任何失败信号；非 201 错误路径的 body 读取错误也被吞成空消息。现在 `io.ReadAll`、`json.Unmarshal` 与错误体读取失败均返回显式错误。新增远端 add happy-path 与不可解码 201 的回归测试。

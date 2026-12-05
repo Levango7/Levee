@@ -181,6 +181,37 @@ func TestAlertSilenceRemoveNotFound(t *testing.T) {
 	require.Error(t, err)
 }
 
+// TestAlertListTimesOutWhenGatewayHangs pins that the CLI client is bounded:
+// a gateway that accepts the connection but never answers must not hang the
+// command (the previous http.Get used the default client, which has no timeout).
+func TestAlertListTimesOutWhenGatewayHangs(t *testing.T) {
+	oldClient := alertHTTPClient
+	alertHTTPClient = &http.Client{Timeout: 50 * time.Millisecond}
+	t.Cleanup(func() { alertHTTPClient = oldClient })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+	}))
+	defer srv.Close()
+
+	alertOptServer = srv.URL
+	err := runAlertList(nil, nil)
+	require.Error(t, err)
+}
+
+// TestAlertSilenceRemoveRejectsMalformedServerURL pins that a malformed
+// operator-supplied --server is reported, not turned into a nil-request panic:
+// http.NewRequest returns (nil, err) and the old code discarded err.
+func TestAlertSilenceRemoveRejectsMalformedServerURL(t *testing.T) {
+	alertOptServer = "http://[::1"
+	t.Cleanup(func() { alertOptServer = "" })
+
+	var err error
+	require.NotPanics(t, func() { err = runAlertSilenceRemove(nil, []string{"silence-1"}) })
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "build request")
+}
+
 // TestAlertHistoryAgainstServer exercises the history command.
 func TestAlertHistoryAgainstServer(t *testing.T) {
 	g := alert.NewAlertGateway(alert.GatewayConfig{Addr: ":0"}, nil)
