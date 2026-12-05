@@ -418,6 +418,39 @@ CREATE TABLE IF NOT EXISTS ai_proposal_acceptances (
     UNIQUE (tenant_id, idempotency_key)
 );
 
+-- ai_proposal_manifests (v14): the governance snapshot one AI proposal revision
+-- entered execution with. Mirrors the block in schema.sql; see that file for
+-- why the table is separate from ai_proposal_acceptances.
+-- ADR-009 2.3(4) forbids the model from deciding approval tier, approvers,
+-- target scope, permissions, batches or budget, and contracts/ai-change/v1
+-- 6.2 binds those deterministic outputs into one object carrying
+-- manifest_digest so execution can check expiry, approval validity and
+-- evidence policy in a single step.
+CREATE TABLE IF NOT EXISTS ai_proposal_manifests (
+    tenant_id             TEXT NOT NULL,
+    proposal_id           TEXT NOT NULL,
+    revision              INTEGER NOT NULL,
+    change_id             TEXT NOT NULL,
+    plan_hash             TEXT NOT NULL,
+    manifest_digest       TEXT NOT NULL,
+    target_digest         TEXT NOT NULL DEFAULT '',
+    workflow_digest       TEXT NOT NULL DEFAULT '',
+    rollback_digest       TEXT NOT NULL DEFAULT '',
+    evidence_digest       TEXT NOT NULL DEFAULT '',
+    policy_risk_level     TEXT NOT NULL,
+    approval_tier         TEXT NOT NULL,
+    min_approvers         INTEGER NOT NULL,
+    approvers_json        TEXT NOT NULL DEFAULT '[]',
+    target_hosts_json     TEXT NOT NULL DEFAULT '[]',
+    exclude_initiator     SMALLINT NOT NULL DEFAULT 0,   -- 0/1
+    manifest_expires_at   TIMESTAMPTZ NOT NULL,
+    credential_refs_json  TEXT NOT NULL DEFAULT '[]',
+    updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (tenant_id, proposal_id, revision)
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_manifests_change ON ai_proposal_manifests (tenant_id, change_id);
+
 -- ---------------------------------------------------------------------------
 -- Agent registry (v8): the LEVEE agents that have registered with the master.
 -- Mirrors the identical block in schema.sql; only the types differ

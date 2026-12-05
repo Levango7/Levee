@@ -466,3 +466,47 @@ CREATE TABLE IF NOT EXISTS agents (
 );
 
 CREATE INDEX IF NOT EXISTS idx_agents_status ON agents (status);
+
+-- ai_proposal_manifests (v14): the governance snapshot one AI proposal revision
+-- entered execution with. ADR-009 section 2.3 forbids the model from deciding
+-- approval tier, approvers, target scope, permissions, batches or budget, and
+-- contracts/ai-change/v1 section 6.2 binds those deterministic outputs into a
+-- single object carrying manifest_digest so that execution can check manifest
+-- expiry, approval validity and evidence policy in one step.
+--
+-- This is not a second approval state machine: approvals still live in
+-- runs/approvals. The row answers only "what did the governance chain look
+-- like when this revision was reserved for execution". Changing any of the
+-- four digests (target/workflow/rollback/evidence) changes manifest_digest, so
+-- the contract's "editing targets/commands/rollback/key evidence invalidates
+-- the old approval" is carried by plan_hash plus this snapshot together.
+--
+-- One row per (tenant, proposal, revision): a second write with different
+-- content is refused rather than overwriting, because an overwritten digest
+-- would be a false statement. approvers_json / target_hosts_json hold JSON
+-- arrays so "AI cannot choose approvers" is checkable per item (e.g. refusing
+-- a service:-prefixed approver) rather than only as one opaque string.
+CREATE TABLE IF NOT EXISTS ai_proposal_manifests (
+    tenant_id             TEXT    NOT NULL,
+    proposal_id           TEXT    NOT NULL,
+    revision              INTEGER NOT NULL,
+    change_id             TEXT    NOT NULL,
+    plan_hash             TEXT    NOT NULL,
+    manifest_digest       TEXT    NOT NULL,
+    target_digest         TEXT    NOT NULL DEFAULT '',
+    workflow_digest       TEXT    NOT NULL DEFAULT '',
+    rollback_digest       TEXT    NOT NULL DEFAULT '',
+    evidence_digest       TEXT    NOT NULL DEFAULT '',
+    policy_risk_level     TEXT    NOT NULL,
+    approval_tier         TEXT    NOT NULL,
+    min_approvers         INTEGER NOT NULL,
+    approvers_json        TEXT    NOT NULL DEFAULT '[]',   -- JSON []string, human approvers only
+    target_hosts_json     TEXT    NOT NULL DEFAULT '[]',   -- JSON []string, resolved targets
+    exclude_initiator     INTEGER NOT NULL DEFAULT 0,      -- 0/1, booleans are ints here
+    manifest_expires_at   DATETIME NOT NULL,               -- expiry bound for this snapshot
+    credential_refs_json  TEXT    NOT NULL DEFAULT '[]',   -- JSON, opaque refs only, never material
+    updated_at            DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (tenant_id, proposal_id, revision)
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_manifests_change ON ai_proposal_manifests (tenant_id, change_id);

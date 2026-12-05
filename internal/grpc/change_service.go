@@ -1249,6 +1249,23 @@ func (s *ChangeService) prepareApplyWithTransition(ctx context.Context, req *pb.
 		return nil, err
 	}
 
+	// Governance gate for AI proposals (contracts/ai-change/v1 §6.2 final clause;
+	// ADR-009 §2.3(4)). Runs ahead of the state guard and every CAS, so a refusal
+	// leaves the run untouched.
+	//
+	// Scope, decided with the product owner: only Changes that arrived through AI
+	// intake are governed, identified by a row in ai_proposal_manifests. A Change
+	// with no manifest is not gated at all — manual Changes and pre-upgrade
+	// deployments keep their current behaviour.
+	//
+	// fail-closed on purpose: a store that cannot serve the manifest means the
+	// governance chain cannot be proven, which is refused rather than waved
+	// through, matching ErrAIProposalUnavailable. Accepting here would let an
+	// AI-proposed Change execute with no verifiable binding to its approval.
+	if err := s.verifyAIProposalGovernance(ctx, run); err != nil {
+		return nil, err
+	}
+
 	// State guard: without auto-approve only approved runs may be applied.
 	// Drafts deliberately require autoApprove too — treating "draft" as an
 	// applyable state let unreviewed changes reach production whenever a

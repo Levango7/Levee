@@ -26,7 +26,7 @@ const baseSchemaVersion = 1
 // to migrations. It must always equal the version of the highest step (or
 // baseSchemaVersion when the list is empty), and schema.sql must be kept in
 // sync so that a fresh database built from it lands on this version.
-const currentSchemaVersion = 13
+const currentSchemaVersion = 14
 
 // migrationStep is one forward schema upgrade, identified by the version it
 // brings the database TO. stmts are plain single DDL/DML statements executed
@@ -434,6 +434,41 @@ END`,
 				`updated_at DATETIME NOT NULL, ` +
 				`PRIMARY KEY (tenant_id, proposal_id, revision), ` +
 				`UNIQUE (tenant_id, idempotency_key))`,
+		},
+	},
+	{
+		// ADR-009 2.3(4) + contracts/ai-change/v1 section 6.2: the governance
+		// snapshot one AI proposal revision entered execution with. A new table
+		// rather than columns on ai_proposal_acceptances, because a manifest is
+		// immutable once accepted and has its own digest-verification lifecycle;
+		// folding it into the acceptance row would make "already accepted" and
+		// "snapshot changed" indistinguishable. Fresh databases get the table from
+		// schema.sql directly; this step only runs on databases built before
+		// schema.sql gained it.
+		version: 14,
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS ai_proposal_manifests (` +
+				`tenant_id TEXT NOT NULL, ` +
+				`proposal_id TEXT NOT NULL, ` +
+				`revision INTEGER NOT NULL, ` +
+				`change_id TEXT NOT NULL, ` +
+				`plan_hash TEXT NOT NULL, ` +
+				`manifest_digest TEXT NOT NULL, ` +
+				`target_digest TEXT NOT NULL DEFAULT '', ` +
+				`workflow_digest TEXT NOT NULL DEFAULT '', ` +
+				`rollback_digest TEXT NOT NULL DEFAULT '', ` +
+				`evidence_digest TEXT NOT NULL DEFAULT '', ` +
+				`policy_risk_level TEXT NOT NULL, ` +
+				`approval_tier TEXT NOT NULL, ` +
+				`min_approvers INTEGER NOT NULL, ` +
+				`approvers_json TEXT NOT NULL DEFAULT '[]', ` +
+				`target_hosts_json TEXT NOT NULL DEFAULT '[]', ` +
+				`exclude_initiator INTEGER NOT NULL DEFAULT 0, ` +
+				`manifest_expires_at DATETIME NOT NULL, ` +
+				`credential_refs_json TEXT NOT NULL DEFAULT '[]', ` +
+				`updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, ` +
+				`PRIMARY KEY (tenant_id, proposal_id, revision))`,
+			`CREATE INDEX IF NOT EXISTS idx_ai_manifests_change ON ai_proposal_manifests (tenant_id, change_id)`,
 		},
 	},
 }

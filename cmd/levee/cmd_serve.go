@@ -594,15 +594,20 @@ func stopServeChatOps(mgr *chatops.BotManager) {
 // engine never saw (serve passed no KnowledgeBase, the engine built a
 // private one), so the learning loop was silently open. The learner persists
 // under the data dir so learned patterns survive a restart.
-func buildServeKnowledgeBase(cfg *config.Config, changeSvc *grpc.ChangeService) (*recommend.KnowledgeBase, *feedback.FeedbackLearner) {
+func buildServeKnowledgeBase(cfg *config.Config, store state.Store, changeSvc *grpc.ChangeService) (*recommend.KnowledgeBase, *feedback.FeedbackLearner) {
 	kb := recommend.NewKnowledgeBaseWithDefaults()
 	persistPath := ""
 	if cfg != nil {
 		persistPath = filepath.Join(cfg.Server.DataDir, "feedback.json")
 	}
+	// AuditStore is the same WORM store the rest of serve writes to, so a
+	// curation decision lands on the same hash chain a run's audit rows do.
+	// The snapshot still answers "what was decided"; the chain answers
+	// "who decided it, provably" — the half the roadmap left open.
 	learner := feedback.NewFeedbackLearner(feedback.FeedbackLearnerConfig{
 		KnowledgeBase: kb,
 		PersistPath:   persistPath,
+		AuditStore:    store,
 	})
 	if changeSvc != nil {
 		changeSvc.SetFeedbackLearner(learner)
@@ -1850,7 +1855,7 @@ func buildServeServices(ctx context.Context, store state.Store, runEvents *wirin
 	// ai.llm section is enabled. Split out of this function (whose cyclomatic
 	// complexity sits at the lint budget) — see installServeDiagnosisReasoner.
 	installServeDiagnosisReasoner(diagSvc, cfg)
-	kb, feedbackLearner := buildServeKnowledgeBase(cfg, changeSvc)
+	kb, feedbackLearner := buildServeKnowledgeBase(cfg, store, changeSvc)
 	convEngine, convErr := newServeConvEngine(cfg, changeSvc, kb)
 	if convErr != nil {
 		return serveServices{}, convErr
