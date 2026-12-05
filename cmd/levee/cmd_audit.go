@@ -525,7 +525,6 @@ func exportTracesJSON(w io.Writer, traces []*state.Trace) error {
 // exportTracesCSV exports traces as CSV.
 func exportTracesCSV(w io.Writer, traces []*state.Trace) error {
 	cw := csv.NewWriter(w)
-	defer cw.Flush()
 
 	header := []string{"id", "run_id", "event", "actor", "detail", "prev_hash", "curr_hash", "timestamp"}
 	if err := cw.Write(header); err != nil {
@@ -548,6 +547,14 @@ func exportTracesCSV(w io.Writer, traces []*state.Trace) error {
 		}
 	}
 
+	// csv.Writer buffers writes: Flush has no return value, and the first
+	// underlying write error is only observable through Error(). Without this
+	// check a full disk or a closed pipe would still exit 0 and leave a
+	// truncated export behind — the exact "fake success" this CLI avoids.
+	cw.Flush()
+	if err := cw.Error(); err != nil {
+		return fmt.Errorf("flush csv export: %w", err)
+	}
 	return nil
 }
 

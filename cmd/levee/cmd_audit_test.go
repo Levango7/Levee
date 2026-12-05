@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -232,6 +235,55 @@ func TestExportTracesCSV(t *testing.T) {
 	require.NoError(t, exportTracesCSV(&buf, traces))
 	assert.Contains(t, buf.String(), "id,run_id,event")
 	assert.Contains(t, buf.String(), "trace-001")
+}
+
+// failingWriter fails on the first underlying write. csv.Writer buffers, so
+// small records reach this writer only on Flush — exactly the error path the
+// exporter must surface (a truncated export must not exit 0).
+type failingWriter struct{ err error }
+
+func (f failingWriter) Write([]byte) (int, error) { return 0, f.err }
+
+func TestExportTracesCSV_SurfacesFlushError(t *testing.T) {
+	traces := []*state.Trace{{
+		ID:        "trace-001",
+		RunID:     "run-001",
+		Event:     "step_execute",
+		Actor:     "system",
+		Detail:    `{"step":"restart"}`,
+		CurrHash:  "abc123",
+		Timestamp: time.Unix(0, 0).UTC(),
+	}}
+
+	err := exportTracesCSV(failingWriter{err: errors.New("disk full")}, traces)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "disk full")
+}
+
+// TestExportTracesCSV_DetailEscaping pins that detail bytes containing commas,
+// quotes and newlines stay a single, round-trippable CSV field. Hand-rolled
+// quoting would silently corrupt exports; csv.Writer handles it, and this test
+// keeps a future refactor honest.
+func TestExportTracesCSV_DetailEscaping(t *testing.T) {
+	detail := "{\"note\":\"a,b \\\"quoted\\\"\\nline2\"}"
+	traces := []*state.Trace{{
+		ID:        "trace-001",
+		RunID:     "run-001",
+		Event:     "step_execute",
+		Actor:     "system",
+		Detail:    detail,
+		PrevHash:  "",
+		CurrHash:  "abc123",
+		Timestamp: time.Unix(0, 0).UTC(),
+	}}
+
+	var buf bytes.Buffer
+	require.NoError(t, exportTracesCSV(&buf, traces))
+
+	records, err := csv.NewReader(bytes.NewReader(buf.Bytes())).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, records, 2)
+	assert.Equal(t, detail, records[1][4], "detail must round-trip as one field")
 }
 
 // TestAuditExportEmptyJSON_ArrayNotNull guards the CLI JSON contract:
