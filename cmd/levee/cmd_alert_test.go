@@ -101,6 +101,49 @@ func TestAlertSilenceAddInProcess(t *testing.T) {
 	assert.Contains(t, out, "maintenance")
 }
 
+// TestAlertSilenceAddAgainstServer exercises the remote add path: the gateway
+// answers 201 with a JSON body and the CLI must print the decoded payload.
+func TestAlertSilenceAddAgainstServer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":"silence-test","rule":{"reason":"maintenance"}}`))
+	}))
+	defer srv.Close()
+
+	alertOptServer = srv.URL
+	alertOptMatch = []string{"host=n1", "env=prod"}
+	alertOptDuration = time.Hour
+	alertOptReason = "maintenance"
+	alertOptSource = "prometheus"
+
+	out, err := captureStdout(func() error { return runAlertSilenceAdd(nil, nil) })
+	require.NoError(t, err)
+	assert.Contains(t, out, "silence-test")
+	assert.Contains(t, out, "maintenance")
+}
+
+// TestAlertSilenceAddRejectsUndecodable201 pins that a 201 whose body cannot be
+// decoded is an error, not {"data": null} with exit 0. The rule may exist on
+// the gateway, so silence about the failure is the one answer we cannot give.
+func TestAlertSilenceAddRejectsUndecodable201(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("not-json"))
+	}))
+	defer srv.Close()
+
+	alertOptServer = srv.URL
+	alertOptMatch = []string{"host=n1"}
+	alertOptDuration = time.Hour
+	alertOptReason = "maintenance"
+	alertOptSource = ""
+
+	err := runAlertSilenceAdd(nil, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "decode response")
+}
+
 // TestAlertSilenceListAgainstServer lists rules via HTTP.
 func TestAlertSilenceListAgainstServer(t *testing.T) {
 	g := alert.NewAlertGateway(alert.GatewayConfig{Addr: ":0"}, nil)

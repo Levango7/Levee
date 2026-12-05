@@ -251,12 +251,19 @@ func runAlertSilenceAdd(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("alert silence add: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("alert silence add: read response: %w", err)
+	}
 	if resp.StatusCode != http.StatusCreated {
 		return fmt.Errorf("alert silence add: http %d: %s [exit=1]", resp.StatusCode, string(respBody))
 	}
 	var out map[string]any
-	_ = json.Unmarshal(respBody, &out)
+	if err := json.Unmarshal(respBody, &out); err != nil {
+		// A 201 with a body we cannot decode must not print {"data": null}
+		// and exit 0: the rule may or may not exist, so say so instead.
+		return fmt.Errorf("alert silence add: decode response: %w", err)
+	}
 	return PrintJSON(os.Stdout, map[string]any{"data": out})
 }
 
@@ -308,7 +315,10 @@ func runAlertSilenceRemove(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("alert silence remove: %w: %q [exit=6]", alert.ErrAlertNotFound, id)
 	}
 	if resp.StatusCode != http.StatusNoContent {
-		body, _ := io.ReadAll(resp.Body)
+		body, readErr := io.ReadAll(resp.Body)
+		if readErr != nil {
+			return fmt.Errorf("alert silence remove: http %d (body unreadable: %w) [exit=1]", resp.StatusCode, readErr)
+		}
 		return fmt.Errorf("alert silence remove: http %d: %s [exit=1]", resp.StatusCode, string(body))
 	}
 	return PrintJSON(os.Stdout, map[string]any{"data": map[string]any{"removed": id}})
