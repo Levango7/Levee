@@ -18,6 +18,7 @@
 package feedback
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,8 +32,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/nexus/levee/internal/audit"
 	"github.com/nexus/levee/internal/log"
 	"github.com/nexus/levee/internal/recommend"
+	"github.com/nexus/levee/internal/state"
 )
 
 // --- Sentinel errors ---------------------------------------------------------
@@ -94,6 +97,19 @@ type FeedbackLearner struct {
 	// including rejected and rolled-back ones. Only published candidates are
 	// copied into patterns/incidents and the live KnowledgeBase.
 	candidates map[string]*KnowledgeCandidate
+	// auditStore, when non-nil, receives an audit row for every curation
+	// decision (publish / reject / rollback). The JSON snapshot records WHAT
+	// was decided but carries no hash, so a snapshot alone cannot answer
+	// "who changed this, and when" to a reader who suspects tampering --
+	// the roadmap registered exactly that gap ("尚未接入防篡改审计哈希链").
+	// Wiring decisions into the WORM audit chain means every curation now
+	// leaves a hash-chained row next to the snapshot.
+	auditStore state.Store
+	// lastAuditErr holds the most recent audit-write failure. A failure never
+	// blocks the decision (audit.Record is non-fatal for the same reason),
+	// but it must stay visible: an unrecorded curation is exactly the state
+	// the chain exists to prevent, so the caller and the UI need to see it.
+	lastAuditErr error
 	// persistPath is the JSON snapshot file. Empty disables persistence
 	// (the learner stays an in-memory object, useful for tests).
 	persistPath string
@@ -120,6 +136,14 @@ type FeedbackLearnerConfig struct {
 	// and treated as a fresh start: the learner is best-effort learning
 	// state, never the system of record (runs and the audit chain are).
 	PersistPath string
+
+	// AuditStore is the optional WORM-capable store that receives a
+	// hash-chained audit row for every curation decision. When nil, curations
+	// behave exactly as before (snapshot only) — CLI and other read-only
+	// consumers do not need it. PersistPath alone answers "what was
+	// decided" but cannot answer "who decided it, provably"; pairing the two
+	// is what closes the roadmap's "未接入防篡改审计哈希链" residual.
+	AuditStore state.Store
 }
 
 // NewFeedbackLearner returns a learner ready to record outcomes. The
@@ -139,12 +163,56 @@ func NewFeedbackLearner(cfg FeedbackLearnerConfig) *FeedbackLearner {
 		incidents:   make(map[string]recommend.HistoricalIncident),
 		candidates:  make(map[string]*KnowledgeCandidate),
 		persistPath: cfg.PersistPath,
+		auditStore:  cfg.AuditStore,
 		log:         l,
 	}
 	if lrn.persistPath != "" {
 		lrn.loadPersisted()
 	}
 	return lrn
+}
+
+// --- Curation audit ----------------------------------------------------------
+
+// LastAuditErr returns the most recent audit-write failure, or nil. A
+// curation decision that could not be audited still succeeds — the snapshot
+// is written, the catalogue changes — but the operator needs to know the
+// decision left no hash-chained evidence, which is a different and worse
+// state than "decided and recorded".
+func (l *FeedbackLearner) LastAuditErr() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.lastAuditErr
+}
+
+// auditCurationLocked records one curation decision on the WORM audit chain.
+// Callers must hold the write lock. A nil audit store is a no-op: CLI and
+// other consumers construct the learner without one.
+//
+// Failures are stored in lastAuditErr and logged, never returned — mirroring
+// audit.Record's own contract that an audit write is non-fatal for the
+// operation, because a lost row is preferable to a lost decision. The next
+// Verify surfaces the unsealed gap.
+func (l *FeedbackLearner) auditCurationLocked(action, actor string, candidate *KnowledgeCandidate) {
+	if l.auditStore == nil || candidate == nil {
+		return
+	}
+	entry := &state.Audit{
+		ID:     uuid.NewString(),
+		Action: action,
+		Actor:  actor,
+		Target: candidate.ID,
+		Result: string(candidate.Status),
+	}
+	if err := audit.Record(context.Background(), l.auditStore, entry); err != nil {
+		l.lastAuditErr = err
+		l.log.Warn("feedback: curation audit write failed",
+			"candidate_id", candidate.ID,
+			"action", action,
+			"error", err)
+		return
+	}
+	l.lastAuditErr = nil
 }
 
 // --- Record ------------------------------------------------------------------
