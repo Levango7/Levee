@@ -65,7 +65,7 @@ P1 只验证一个价值切片，不扩大场景数量。
 | OPS-OUT-P0-01 | OpsMesh | 向 LEVEE 提交提案的客户端与持久化 outbox：服务身份、幂等键、重试、退避、可观测 | LEV-API-P0-01 | LEVEE 成功前告警保持未解决；5xx/超时重试；4xx 不无限重试；重启不丢 |
 | JOINT-CTC-P0-01 | 两仓 | 双向契约测试：schema、样例、摘要、错误码、版本拒绝 | LEV-CTC-P0-01 | 两仓 CI 任一契约摘要漂移即红 |
 
-**2026-12-03 实现状态（P0-3 切片）**：LEV-API-P0-01/02 已落地——持久 `ai_proposal_acceptances`（tenant+proposal_id+revision 唯一、幂等键唯一、编译租约与 fencing、精确 proposal payload 快照）、`POST/GET /api/v1/ai-change/proposals`、仅 `service:opsmesh` 静态命名令牌且该令牌只能访问 intake REST、真实 `CreateChange → PlanChange`（生成 draft + 持久计划，不审批不执行）；`state=needs_repair` 在无引擎/计划失败时诚实返回，不伪造 `plan_hash`/审批。已接受提案过期后同 digest 重放返回原回执；计划已落库但审批链缺失时重放保持 needs_repair。真实跨进程验证（LEVEE `--engine-enabled`、目标已注册、OpsMesh 配置两位人类审批人）得到 `state=awaiting_approval`、64 位工件 SHA-256、run 审批等级 `high`；同一 payload 重放返回同一 Change。**LEV-API-P0-03 的 `ApprovalManifest` 与审批绑定尚未实现**，P0-1 退出条件“draft + manifest”尚未满足。生产 mTLS 证书 claim 到 `service:opsmesh` 的映射也未实现，当前以命名 Bearer 服务令牌承载身份。
+**2026-12-03 实现状态（P0-3 切片）**：LEV-API-P0-01/02 已落地——持久 `ai_proposal_acceptances`（tenant+proposal_id+revision 唯一、幂等键唯一、编译租约与 fencing、精确 proposal payload 快照）、`POST/GET /api/v1/ai-change/proposals`、仅 `service:opsmesh` 静态命名令牌且该令牌只能访问 intake REST、真实 `CreateChange → PlanChange`（生成 draft + 持久计划，不审批不执行）；`state=needs_repair` 在无引擎/计划失败时诚实返回，不伪造 `plan_hash`/审批。已接受提案过期后同 digest 重放返回原回执；计划已落库但审批链缺失时重放保持 needs_repair。真实跨进程验证（LEVEE `--engine-enabled`、目标已注册、OpsMesh 配置两位人类审批人）得到 `state=awaiting_approval`、64 位工件 SHA-256、run 审批等级 `high`；同一 payload 重放返回同一 Change。**LEV-API-P0-03 已实现并通过 PR #498 提交评审**（分支 `ai-change/approval-manifest-binding`，5 commits，OPEN）：schema v14 `ai_proposal_manifests` 双侧存储、intake 编译成功后写入治理快照、apply 前的执行门禁（过期/审批人数）。快照由确定性路径装配——tier/approvers/min_approvers/targets 取自编译产物，风险下限由 `route=levee` 推导而非 producer 自报；`manifest_digest` 最后按显式规范表计算，不用 struct marshal，避免零值与缺失混淆。**该 PR 合并后** P0-1 退出条件“draft + manifest”方满足。生产 mTLS 证书 claim 到 `service:opsmesh` 的映射也未实现，当前以命名 Bearer 服务令牌承载身份。
 
 **命名与范围说明**：本切片按“提案接收即编译计划”实现（否则 Acceptance 无法给出真实 `plan_hash`），但仍不自动批准、不自动 apply。`LEV-API-P0-02` 验收中“创建后不自动 plan”按上述决策调整为“不自动 approve/apply”；变更仍需人工审批。
 
@@ -83,7 +83,7 @@ P1 只验证一个价值切片，不扩大场景数量。
 
 **P0-2 退出条件**：变更结果可追溯、可重试、不可伪装成功；正式知识不会被一次成功自动污染。
 
-**2026-12-04 实现状态（LEV-KB-P0-01）**：学习器已落地候选状态机 `pending/published/rejected/rolled_back`。成功只生成候选及其适用条件、来源证据，不进入推荐目录；人工通过 `knowledge:curate` 发布后才进入正式 KnowledgeBase，发布版本递增，回退立即移除并保留完整决策历史。失败/回滚负样本独立保留。`GET /knowledge/candidates`、`GET /knowledge/negative-samples` 与 `publish/reject/rollback` REST 路径及 `levee knowledge` CLI 共用同一学习者；`service:` 身份不得策展。旧快照中未经策展的自动学习模式在加载时隔离为待审候选，不再自动恢复为正式知识。所有写决策要求 `expected_version`，过期请求返回 409；发布/拒绝/回退只有在快照落盘成功后才返回成功，写盘失败会补偿内存与 KnowledgeBase，重启不得复活已撤销知识。候选决策持久化于学习快照，**尚未接入防篡改审计哈希链**，不得把该快照当作审计权威。
+**2026-12-04 实现状态（LEV-KB-P0-01）**：学习器已落地候选状态机 `pending/published/rejected/rolled_back`。成功只生成候选及其适用条件、来源证据，不进入推荐目录；人工通过 `knowledge:curate` 发布后才进入正式 KnowledgeBase，发布版本递增，回退立即移除并保留完整决策历史。失败/回滚负样本独立保留。`GET /knowledge/candidates`、`GET /knowledge/negative-samples` 与 `publish/reject/rollback` REST 路径及 `levee knowledge` CLI 共用同一学习者；`service:` 身份不得策展。旧快照中未经策展的自动学习模式在加载时隔离为待审候选，不再自动恢复为正式知识。所有写决策要求 `expected_version`，过期请求返回 409；发布/拒绝/回退只有在快照落盘成功后才返回成功，写盘失败会补偿内存与 KnowledgeBase，重启不得复活已撤销知识。**2026-12-05 订正**：候选决策已接入 WORM 审计哈希链（PR #498 最后一提交 `55b1245`）——publish/reject/rollback 各落一条 `audit.Record`，带 actor、候选 ID 与结果状态。语义与 `audit.Record` 一致：审计写失败不阻塞决策（快照仍写），但失败经 `LastAuditErr()` 暴露，一次没留下证据的策展恰恰是链要防的状态。原文“尚未接入防篡改审计哈希链”已作废。
 
 ## 4. P1：MySQL 复制延迟闭环
 
@@ -174,3 +174,20 @@ P0 完成需同时满足：
 5. **证据**：默认 `internal`，只传引用、摘要和有界脱敏片段；`restricted` 不出部署边界，`confidential` 需显式 allowlist 和脱敏规则。
 
 除这些事项外，P0-0 安全止血可以立即开始。
+
+## 9. 后续项（契约已就绪，待消费方接入）
+
+| ID | 仓库 | 任务 | 依赖 | 状态 |
+| --- | --- | --- | --- | --- |
+| JOINT-CTC-P0-02 | 两仓 | OpsMesh 提交 `ChangeProposal` 时声明 `proposed_change.credential_refs` | ADR-010 两仓评审 | LEVEE 侧契约能力已就绪，消费方接入待定 |
+
+**背景**：`ApprovalManifest.credential_refs` 的存储、写入与引用校验已随 PR #498 落地（契约 `ProposedChange.CredentialRefs` + intake 校验每个引用真实存在于租户可见的 credential store）。但若 OpsMesh 侧不在提案中声明引用，该字段仍恒为空——追溯闭环依旧缺“这个 AI 变更消耗了哪些凭据”这一段，而 ADR-009 要的正是这一半。
+
+**为何不阻塞 P0**：LEVEE 侧不依赖任何 producer 填字段即可自洽。空 = “该变更不依赖凭据”，非空 = “依赖这些，且已逐个校验存在”，契约第一次能区分两种状态而非恒空地沉默。因此本项不进入 P0-1/P0-2 退出条件。
+
+**开门问题（需与 OpsMesh 确认）**：生产路径上真的会声明凭据依赖吗？
+
+- 会 → 字段兑现其追溯价值，按 ADR-010 走两仓契约测试。
+- 短期不会 → 契约能力已就绪、消费方后到即可，**不需要**为等人而改动契约或回退本项。
+
+**安全边界（已由测试固定）**：放行的是“声明依赖”这个动作，不是凭据材料。`ErrProposalSecret` 仍在 parse 前拦住材料；引用项逐项按 `resource_id` 形态校验；跨租户引用拒绝。
