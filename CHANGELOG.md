@@ -8,6 +8,10 @@
 
 - `TestStartChangeConcurrentSameKeyExecutesOnce` 不再在 12 个 `StartChange` 返回后立刻断言 engine 调用次数：`StartChange` 先返回 202、执行在 goroutine 里，macOS 负载下 goroutine 可能尚未到达 engine（实测一次 expected 1 / actual 0，rerun 转绿）。改为 `require.Eventually` 等 engine 到达，并在执行结束后再钉 exactly-once（1）；本机 50 次连跑通过。
 
+### 修复（alert silence add 的远端响应错误被吞）
+
+- `levee alert silence add --server` 在 201 响应体无法解码时原先打印 `{"data": null}` 并以 0 退出——规则可能已在网关上创建，却没有任何失败信号；非 201 错误路径的 body 读取错误也被吞成空消息。现在 `io.ReadAll`、`json.Unmarshal` 与错误体读取失败均返回显式错误。新增远端 add happy-path 与不可解码 201 的回归测试。
+
 ### 修复（audit export CSV 的写错误被吞）
 
 - `levee audit export --format csv` 原先 `defer csv.Writer.Flush()` 不检查 `Error()`：底层 writer 在 Flush 时失败（磁盘满、管道断开）仍返回成功并留下截断文件。现在 Flush 后显式检查并返回错误；新增失败 writer 回归测试与 detail 含逗号/引号/换行的转义回归测试。仅错误路径与测试，不改 CSV 列与输出内容。
