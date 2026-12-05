@@ -21,6 +21,7 @@ package grpc
 // 模型可以提议, 但这些字段的最终值都由 LEVEE 算。
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -169,7 +170,46 @@ func aiProposalManifestExpiry(proposal *aichange.ChangeProposal) time.Time {
 // (凭据在 LEVEE 的 credential store), 因此这里返回的是"本快照未绑定任何
 // 凭据"的空列表, 而不是编造。等到审批 manifest 真正携带凭据引用时, 由那个
 // 字段填充。
+// aiProposalCredentialRefs 只收集提案声明的凭据引用。契约的
+// credential_refs 是不透明 ID(见 common.schema.json 的 resource_id),
+// 凭据材料永远不进提案 —— ErrProposalSecret 已在 parse 前拦住前者,
+// 这里只负责把后者带进快照。空列表表示该提案不依赖任何凭据,
+// 是一个有意义的"无", 与"没填"不是一回事。
 func aiProposalCredentialRefs(proposal *aichange.ChangeProposal) []string {
+	if proposal == nil {
+		return nil
+	}
+	out := make([]string, 0, len(proposal.ProposedChange.CredentialRefs))
+	for _, ref := range proposal.ProposedChange.CredentialRefs {
+		name := strings.TrimSpace(ref)
+		if name == "" {
+			continue
+		}
+		out = append(out, name)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// verifyAIProposalCredentialRefs 校验提案声明的每个凭据引用都真实存在于
+// 租户可见的 credential store。一个指向不存在凭据的 manifest 会让执行时
+// 才失败, 而那时审批已经基于"这个变更需要凭据 X" 这个前提做出了 ——
+// 在 intake 阶段拒绝, 才是"未经绑定的变更不得进入执行"的落点。
+func (s *ChangeService) verifyAIProposalCredentialRefs(ctx context.Context, tenantID string, refs []string) error {
+	for _, ref := range refs {
+		cred, err := s.store.GetCredential(ctx, ref)
+		if err != nil {
+			return fmt.Errorf("%w: resolve credential %q: %v", ErrAIProposalForbidden, ref, err)
+		}
+		if cred == nil {
+			return fmt.Errorf("%w: credential %q does not exist", ErrAIProposalForbidden, ref)
+		}
+		if cred.TenantID != "" && cred.TenantID != tenantID {
+			return fmt.Errorf("%w: credential %q belongs to another tenant", ErrAIProposalForbidden, ref)
+		}
+	}
 	return nil
 }
 
