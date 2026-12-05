@@ -166,7 +166,7 @@ func TestMaterializeStepGates_SLOWithoutPrometheusURLErrors(t *testing.T) {
 	}}}
 	err := materializeStepGates(gm, p, GateRuntime{})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "verify.prometheus_url")
+	assert.Contains(t, err.Error(), "--engine-gate-prometheus")
 	assert.Empty(t, gm.Gates(verify.PhasePostBatch))
 }
 
