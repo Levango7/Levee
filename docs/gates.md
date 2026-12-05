@@ -247,10 +247,61 @@ dropped, missing liveness/readiness probes, and plaintext image registries.
 Every finding carries a stable `policy_id`, the field path it was found at,
 the reason, and the remediation.
 
-> **DSL 接线**：the engine accepts `k8spolicy` as a check type today; declaring
-> it in workflow YAML needs the `internal/dsl` parser to carry the type
-> through (separate coordination item). The gate's semantics do not depend on
-> that — it is a plain function over manifests.
+#### Declaring it in workflow YAML
+
+`internal/dsl` carries both declaration shapes through verbatim. A
+multi-document set uses `manifests`; the common single-object case can use
+`manifest`:
+
+```yaml
+gates:
+  - position: pre_apply
+    k8spolicy:
+      manifests:
+        - |
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: api
+          spec:
+            template:
+              spec:
+                containers:
+                  - name: api
+                    image: registry.example.com/api:1.2.3
+                    securityContext:
+                      privileged: false
+```
+
+```yaml
+steps:
+  - name: rollout
+    action: shell.exec
+    args:
+      cmd: "kubectl apply -f manifest.yaml"
+    verify:
+      position: post_apply
+      k8spolicy:
+        manifest: |
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: demo
+          spec:
+            containers:
+              - name: demo
+                image: demo:1
+```
+
+Rules:
+
+- Supply at least one of `manifests` / `manifest`; an empty block is refused
+  at plan time. If both are present, `manifests` wins.
+- The typed fields win over the same keys in `params`, so a `params.manifests`
+  entry cannot shadow what the block declared; other `params` keys ride along.
+- An empty block parses but is refused at plan time, and an unparsable
+  manifest fails the gate closed (`reason=manifest_unparsable`). A gate that
+  checked nothing must not look like a gate that found nothing.
 
 ## Script trust level
 
