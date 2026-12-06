@@ -1275,6 +1275,11 @@ func buildEngineServeOptions(cfg *config.Config, store state.Store,
 	if serveOptEngineMaxParallel > 0 {
 		opts = append(opts, wiring.WithMaxParallelRuns(serveOptEngineMaxParallel))
 	}
+	// lock.ttl bounds a held target lock; the per-run runner renews the
+	// lease at TTL/3, so the TTL is the crash-safety bound, not the hold
+	// duration. The config default (5m) matches the engine's previous
+	// hardcoded DefaultLockTTL, so wiring it changes no default behaviour.
+	opts = append(opts, wiring.WithLockTTL(cfg.Lock.TTL))
 	gatePrometheusURL := resolveGatePrometheusURL(serveOptEngineGatePrometheus, cfg.Verify.PrometheusURL)
 	if gatePrometheusURL != "" {
 		opts = append(opts, wiring.WithGatePrometheusURL(gatePrometheusURL))

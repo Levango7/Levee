@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 修复（配置 knob 裁决：接 lock.ttl + 删 audit.hash_chain/worm_storage）
+
+- `lock.ttl` **接线**：`buildEngineServeOptions` 传 `wiring.WithLockTTL(cfg.Lock.TTL)`（选项早已存在，serve 未传）；配置默认 `lock.ttl` 由 1h 改为 **5m 对齐引擎原硬编码 `DefaultLockTTL`**——TTL 是崩溃安全界（per-run runner 按 TTL/3 续期），默认行为零变化，显式设值自此生效。lock 守卫登记随之清空（保留以约束未来字段）。
+- `audit.hash_chain` / `audit.worm_storage` **删除**：哈希链与 WORM 保证本就无条件启用（`internal/audit.HashChainBuilder` / `internal/state/migrate.go worm_prevent_*`），两 knob 是 no-op 且误导（读者以为可关防篡改）；删除后保证不可关闭，对招标 M-02 防篡改有利。tender 证据包引"WORM＋哈希链"保证、未点名 knob。`audit.retention_days` **保留登记**——它是招标 M-02 留存声明的配置面，但留存清理特性未实现（证据包标"留存期声明未核查"），删除会隐藏该缺口。
+- `executor.*` 七 knob 保留登记：其消费面（`batch.PoolTuningConfig`、`channel.Limiter` 三级限流）本身未在 serve 构造，接 knob 须先做子系统集成，非机械接线，留 owner 立项。
+
 ### 修复（配置 knob 裁决：删 Lock.RetryInterval / Lock.MaxRetry）
 
 - `lock.retry_interval` 与 `lock.max_retry` 两个配置 knob **零消费方**，且**无可附着的重试循环**——`lock.Acquire` 得 `ErrLockHeld` 即返回，无重试路径（`internal/engine/closure.go:614` 直接传播错误）。knob 承诺一个不存在的特性，误导操作者以为可调配锁重试。删除（config 结构/校验/默认/env 绑定、lock 守卫登记与地板、config_test、config.example.yaml、configs/config.yaml 同步）。

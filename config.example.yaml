@@ -162,10 +162,6 @@ approval:
 # audit —— 防篡改审计子系统（对应 AuditConfig）
 # -----------------------------------------------------------------------------
 audit:
-  # 启用哈希链（tamper-evident）。 默认: true
-  hash_chain: true
-  # 启用 WORM（Write-Once-Read-Many）存储。 默认: true
-  worm_storage: true
   # 审计记录保留天数（> 0）。 默认: 90
   retention_days: 90
   # 审计导出格式: json | csv。 默认: json
@@ -566,8 +562,6 @@ state:
 #     pool_size: 5                 # 直接 ssh.NewPool 的回退上限；serve 当前不建 SSH 池
 #     become_method: ""            # 默认不提权；确需提权再用 sudo + 专用账号
 # audit:
-#   hash_chain: true               # 防篡改哈希链
-#   worm_storage: true             # 一次写入存储
 #   retention_days: 365            # 延长保留满足合规要求
 #   export_format: json
 # credential:
