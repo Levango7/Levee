@@ -89,11 +89,6 @@ type tlsConfig struct {
 	privateIP string //nolint:unused // unexported: invisible to the walker
 }
 
-type baseEmbedded struct {
-	Region   string `json:"region"`
-	APIToken string `json:"api_token"`
-}
-
 // BaseEmbedded is the exported twin: encoding/json promotes fields of
 // unexported embedded structs, but the walker's CanInterface visibility bar
 // (the design's "json.Marshal visible" approximation) cannot READ those

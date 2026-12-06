@@ -616,7 +616,7 @@ batches {
   }
 }
 
-# 按标签分组
+# 按标签分组（历史示例：by-tag 策略已从词表移除，见 §4.3「已移除的策略」；现行词表只有 percent / fixed / serial）
 batches {
   strategy: "by-tag"
   steps: [
@@ -1741,7 +1741,7 @@ workflow firewall-acl-update {
     days: ["Mon", "Tue", "Wed", "Thu", "Fri"]
   }
 
-  # 批次：先 canary 分组，后全量
+  # 批次：先 canary 分组，后全量（历史示例：by-tag 策略已从词表移除，见 §4.3「已移除的策略」）
   batches {
     strategy: "by-tag"
     steps: [
@@ -1837,7 +1837,7 @@ workflow firewall-acl-update {
 - input 声明 ACL 规则文件路径与 canary 分组标签。
 - target 选所有生产 Fortinet 防火墙。
 - window 限定工作日夜间维护窗口。
-- batches 用 by-tag 策略，先 canary 分组后 primary 分组。
+- batches 用 by-tag 策略（历史口径：该策略已从词表移除，见 §4.3「已移除的策略」），先 canary 分组后 primary 分组。
 - 批次间探针门禁（业务连通性）与 SLO 门禁（丢包率）。
 - approval 高危审批，防火墙全量变更属高危。
 - step backup 备份当前配置并输出备份路径，step update_acl 下发新 ACL，step commit 提交配置。

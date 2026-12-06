@@ -203,11 +203,15 @@ func (c *TypeChecker) checkSteps(steps []Step) []TypeError {
 // signature table.
 //
 // Only the args the table declares are checked; args outside the table are
-// skipped, in both modes. The table is deliberately partial ("Only the
-// well-known MVP actions are listed"), and the modules accept optional args
-// it does not mention (file.copy's owner/group, which the runtime tolerates
-// when they are not strings), so reporting unknown args as errors would
-// refuse workflows the runtime would have run.
+// skipped, in both modes. The table is COMPLETE for every action of the
+// registered modules (the untypedActions exemption registry in
+// action_signature_ratchet_test.go is empty as of 2026-12-05). A few arg
+// shapes stay undeclared BY DESIGN, not by omission: file.copy's optional
+// owner/group (which the runtime tolerates), file.template's vars
+// (heterogeneous map[string]any) and user.*'s groups (string | []string
+// union) — the type system cannot express them without refusing workflows
+// the runtime would have run, so reporting unknown args as errors would
+// still refuse those. The skip is deliberate, not partial.
 func (c *TypeChecker) checkStepArgs(base string, s Step) []TypeError {
 	sig, ok := actionSignatures[s.Module+"."+s.Action]
 	if !ok {
