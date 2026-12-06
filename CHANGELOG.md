@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 测试（tenant 隔离服务层 e2e）
+
+- 新增 `internal/grpc/tenant_isolation_e2e_test.go`：两个租户各经 `TenantStore`（resolver 启用）seed 一条 run，断言 `ChangeService.ListChanges` 在各自上下文下只见本租户 run（交叉不可见），且 `GetChange` 跨租户读被拒绝。store 层隔离此前已由 `internal/tenant/store_test.go` 十族全覆盖，但服务层跨租户读隔离无测试钉住——服务方法若读 base store 或把 tenant 从上下文丢掉，会在 store 层全绿时返回另一租户的行。本测钉住服务→store 的 scoping 缝（全 wire 路径 tenant 绑定 token → gRPC metadata → resolver 由 auth 层覆盖，不重复）。
+
 ### 修复（CI 稳定性：插件重启测试的句柄复用假失败）
 
 - `TestSandboxRestartReplacesJobObject` 在 windows-latest 上把 `oldJob != newJob` 当作「旧 job 已替换」的证据，但 Windows 会复用已关闭的句柄数值——实测 `old == new == 0x314`，测试假红（PR #515 的纯文档改动被它挡住）。改为用 `DuplicateHandle` 钉住旧 job 对象，重启后用 `IsProcessInJob` 断言替换进程不在旧 job、在新 job；仅在句柄值未被复用时再断言旧句柄已关闭。产品重启逻辑未改，本批只修测试断言。
