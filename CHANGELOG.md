@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 修复（死契约面诚实化：proto 死字段 + 前端死 API 簇）
+
+- 六个 proto 字段声明了但**零 Go 读写方**：`ListChangesRequest.sort_by` / `sort_order`（网关刻意不解析 sortBy/sortOrder 查询参数）、`RetryHostRequest.clear_state`（`cmd_retry.go` 构建请求不带它）、`Plan.estimated_duration` / `Plan.potential_conflicts`、`Batch.wait_after`。新增 `internal/grpc/proto_dead_fields_guard_test.go` 扫描 cmd/+internal/（排除生成 pb 与测试）断言六字段名零出现，带已用字段锚点证非空。**不删字段**（wire 契约变更属 owner 决策，须同批重生成 wire.json 与前端守卫）；proto 源文件不加注记——CI 的 proto regenerate 检查强制 pb 与 proto 字节一致，本机 protoc 缺官方 well-known include 无法重生成，故注记面由 Go 守卫承担。
+- `web/src/api/index.ts` 五个导出零 importer：`AgentRecord` / `RemoveAgentReply` / `agentsApi` / `AlertStatusReply` / `alertsApi`（AlertsView 走 `composables/useAlertStream.ts` 的 SSE，非 alertsApi）。新增 `web/src/api/dead_api_cluster_guard.spec.ts` 扫描 web/src（排除定义文件与测试文件）断言五符号零 importer，带已用 API 锚点证非空。**不删导出**（REST `/agents` 端点仍存在，删除属 owner 决策，须同批重生成 wire.json 快照）。
+
 ### 修复（verify.prometheus_url 死键接线）
 
 - `verify.prometheus_url` 此前是被解析、文档化但**零生产读取方**的死键（#507 登记为已知未接线，#508 把错误串改指 `--engine-gate-prometheus` 旗标）。本笔把它接成生效配置来源：`cmd/levee/cmd_serve.go` 新增 `resolveGatePrometheusURL`——`--engine-gate-prometheus` 旗标显式优先，`verify.prometheus_url` 配置文件回退，均空则 slo 门禁继续失败关闭；解析结果同时喂给引擎侧 `wiring.WithGatePrometheusURL` 与 REST 网关侧 `grpc.NewGateService`（此前两处都只消费裸旗标）。`cmd/levee/verify_config_wiring_test.go` 移除 `Verify.PrometheusURL` 的「已知未接线」登记（字段已接线），并新增 `TestResolveGatePrometheusURL` 钉住优先级（旗标赢 / 配置回退 / 均空→空）。
