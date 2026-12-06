@@ -196,6 +196,47 @@ func TestExecDeniesUnlistedProgram(t *testing.T) {
 	assert.ErrorIs(t, err, ErrPolicyDenied)
 }
 
+// WrapShell exists because modules such as mysql build pipelines and
+// here-documents (base64 -d <<EOF | mysql ...). Without this explicit policy
+// bit the local channel executes only the first program with the rest of the
+// line as argv — silently wrong for those modules. The bit must remain a
+// lab-only escape hatch: the first token still passes the allow-list.
+func TestExecWrapShellRunsCompoundCommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("local command execution is platform-gated on windows")
+	}
+	resetPolicy()
+	defer resetPolicy()
+	SetPolicy(Policy{
+		RootDir:   t.TempDir(),
+		Programs:  map[string]ArgPolicy{"printf": ArgShell},
+		WrapShell: true,
+	})
+
+	res, err := New().Exec(context.Background(), "printf 'one\ntwo\n' | tail -n 1")
+	require.NoError(t, err)
+	assert.Equal(t, 0, res.ExitCode)
+	assert.Equal(t, "two\n", res.Stdout)
+}
+
+func TestExecWrapShellStillEnforcesAllowList(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("local command execution is platform-gated on windows")
+	}
+	resetPolicy()
+	defer resetPolicy()
+	SetPolicy(Policy{
+		RootDir:   t.TempDir(),
+		Programs:  map[string]ArgPolicy{"printf": ArgShell},
+		WrapShell: true,
+	})
+
+	// The first token decides admission even though the rest is a shell line.
+	_, err := New().Exec(context.Background(), "sh -c 'echo bypass'")
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrPolicyDenied)
+}
+
 func TestExecEmptyCommand(t *testing.T) {
 	mustPolicy(t, t.TempDir(), map[string]ArgPolicy{"echo": ArgShell})
 	_, err := New().Exec(context.Background(), "   ")

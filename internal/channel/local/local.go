@@ -84,6 +84,22 @@ type Policy struct {
 
 	// Programs is the program allow-list with argument policies.
 	Programs map[string]ArgPolicy
+
+	// WrapShell executes the whole command line through /bin/sh -c after the
+	// first token passes the program allow-list. It exists because several
+	// modules (notably mysql) build compound commands with pipes and
+	// here-documents that cannot be expressed as a single program + argv —
+	// the SSH channel gets this for free from its login shell, while the
+	// local channel deliberately never shell-wraps by default.
+	//
+	// This is a full shell escape (the same power as granting
+	// "bash": ArgShell), so it is lab/CI-only: production never installs a
+	// policy at all. Because the shell owns everything after the first word,
+	// WrapShell also requires every allow-listed program to use ArgShell:
+	// mixing it with ArgPrefix/ArgNone would make those argument rules look
+	// like restrictions while the shell line ignores them. Exec fails closed
+	// on that combination.
+	WrapShell bool
 }
 
 // ArgPolicy describes what arguments a program accepts.
@@ -224,6 +240,8 @@ func (c *LocalChannel) Exec(ctx context.Context, cmd string) (*channel.ExecResul
 	// gate, and tests / callers branch on ErrDisabled).
 	policyMu.RLock()
 	on := enabled
+	wrapShell := policy.WrapShell
+	programs := policy.Programs
 	policyMu.RUnlock()
 	if !on {
 		return nil, ErrDisabled
@@ -234,6 +252,11 @@ func (c *LocalChannel) Exec(ctx context.Context, cmd string) (*channel.ExecResul
 	if !execSupported() {
 		return nil, fmt.Errorf("local: command execution is not supported on %s (os/exec builtin resolution cannot be allow-listed)", runtime.GOOS)
 	}
+	if wrapShell {
+		if err := validateWrapShellPolicy(programs); err != nil {
+			return nil, err
+		}
+	}
 	fields := strings.Fields(cmd)
 	if len(fields) == 0 {
 		return nil, fmt.Errorf("local: empty command")
@@ -243,16 +266,28 @@ func (c *LocalChannel) Exec(ctx context.Context, cmd string) (*channel.ExecResul
 	}
 
 	start := time.Now()
-	// Command resolved explicitly so that PATH tricks cannot substitute
-	// a same-named binary elsewhere: the allow-list keys are program
-	// names, and LookPath honours the *current* PATH — for a CI sandbox
-	// that is the same PATH the workflow author validated against.
-	path, err := exec.LookPath(fields[0])
-	if err != nil {
-		return nil, fmt.Errorf("local: resolve %q: %w", fields[0], err)
+	var path string
+	var args []string
+	if wrapShell {
+		// The allow-list above judged the first token; the rest of the line is
+		// handed to a real shell on purpose (see Policy.WrapShell). Resolve sh
+		// through PATH so the same policy/host rules apply as any other program.
+		shPath, err := exec.LookPath("sh")
+		if err != nil {
+			return nil, fmt.Errorf("local: resolve shell: %w", err)
+		}
+		path = shPath
+		args = []string{"-c", cmd}
+	} else {
+		resolved, err := exec.LookPath(fields[0])
+		if err != nil {
+			return nil, fmt.Errorf("local: resolve %q: %w", fields[0], err)
+		}
+		path = resolved
+		args = fields[1:]
 	}
 	var stdout, stderr bytes.Buffer
-	proc := exec.CommandContext(ctx, path, fields[1:]...) // #nosec G204 -- program already matched the CheckPolicy allow-list (exact program name + per-program arg rules) before LookPath resolution
+	proc := exec.CommandContext(ctx, path, args...) // #nosec G204 -- non-wrap path: the program matched the CheckPolicy allow-list before LookPath resolution; WrapShell path is an explicit lab-only full shell grant (see Policy.WrapShell)
 	proc.Stdout = &stdout
 	proc.Stderr = &stderr
 	runErr := proc.Run()
@@ -406,6 +441,18 @@ func CheckPolicy(ctx context.Context, program string, args []string) error {
 		// Any arguments allowed.
 	default:
 		return fmt.Errorf("%w: unknown argument policy for %q", ErrPolicyDenied, program)
+	}
+	return nil
+}
+
+// validateWrapShellPolicy rejects a policy that looks restrictive but is not:
+// once the shell owns the command line, ArgPrefix/ArgNone no longer constrain
+// what runs, so allowing that combination would silently weaken the gate.
+func validateWrapShellPolicy(programs map[string]ArgPolicy) error {
+	for program, argPolicy := range programs {
+		if argPolicy != ArgShell {
+			return fmt.Errorf("%w: WrapShell requires every allow-listed program to use ArgShell (program %q uses a restrictive argument policy)", ErrPolicyDenied, program)
+		}
 	}
 	return nil
 }
