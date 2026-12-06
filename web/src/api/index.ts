@@ -418,29 +418,17 @@ export const groupsApi = {
   remove: (id: string): Promise<void> => del<void>(`/groups/${id}`),
 }
 
-// Agent registry reads (AgentService). The three protocol writes
-// (register/heartbeat/deregister) are gRPC-only by design — an agent speaks
-// gRPC with its credential; RemoveAgent IS exposed (operator-facing) but its
-// refusal comes back as 200 with removed=false plus the reason, which is why
-// this wrapper returns the whole reply instead of throwing.
+// Agent registry read DTO. The registry list endpoint (/agents)
+// returns these as bare array elements (no envelope); the type is
+// pinned against the wire snapshot by wireContract.spec.ts
+// (agents.rootDto). The agent-management helpers that used to sit
+// here had zero callers and were removed.
 export interface AgentRecord {
   id: string
   address: string
   capabilities: string[]
   status: string
   last_heartbeat_unix?: number
-}
-
-export interface RemoveAgentReply {
-  removed: boolean
-  refusal: string
-}
-
-export const agentsApi = {
-  list: (params?: { capability?: string; status?: string }): Promise<AgentRecord[]> =>
-    get<AgentRecord[]>('/agents', { params }),
-  get: (id: string): Promise<AgentRecord> => get<AgentRecord>(`/agents/${id}`),
-  remove: (id: string): Promise<RemoveAgentReply> => del<RemoveAgentReply>(`/agents/${id}`),
 }
 
 // Alert service. The LIST lives on the SSE stream (/alerts/stream — ring
@@ -469,11 +457,6 @@ export interface AlertStatusReply {
   /** Unix seconds; omitted while the alert is firing. */
   endsAt?: string
   severity: string
-}
-
-export const alertsApi = {
-  status: (id: string): Promise<AlertStatusReply> =>
-    post<AlertStatusReply>('/AlertService/GetAlertStatus', { id }),
 }
 
 // ---------------------------------------------------------------------------

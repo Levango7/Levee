@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 修复（死契约面删除：proto 六死字段 + 前端三死导出）
+
+- 承接上批「死契约面诚实化」守卫，本批把已钉死的死面**删除**（wire 契约收缩，线上字节不变——被删字段本就零写入方，protojson 从不发送）。`proto/levee.proto` 移除六个字段：`ListChangesRequest.sort_by` / `sort_order`（网关刻意不解析 sortBy/sortOrder）、`RetryHostRequest.clear_state`（`cmd_retry.go` 不带它）、`Plan.estimated_duration` / `potential_conflicts`、`Batch.wait_after`。`internal/grpc/pb/levee.pb.go` 以钉版 protoc 27.0 + protoc-gen-go v1.36.12 + protoc-gen-go-grpc 1.6.2 重生成（字节一致，proto regenerate 检查通过）。
+- `web/src/api/index.ts` 移除三个零调用方的导出：`agentsApi` / `alertsApi` / `RemoveAgentReply`。`AgentRecord` 与 `AlertStatusReply` **保留**——它们是 `wireContract.spec.ts` 钉住的 DTO 契约（agents.rootDto / alert-status.dto），非死导出。
+- 守卫由「钉住死面仍在」改写为「钉住死面已删、不得复现」：`internal/grpc/proto_dead_fields_guard_test.go` 与 `web/src/api/dead_api_cluster_guard.spec.ts` 均改缺席断言 + 已用锚点证非空。`docs/levee-api.md` 与 `web/src/types/levee.ts` 的 Plan/Batch 注记同步为「字段已删」口径。
+
 ### 测试（tenant 隔离服务层 e2e）
 
 - 新增 `internal/grpc/tenant_isolation_e2e_test.go`：两个租户各经 `TenantStore`（resolver 启用）seed 一条 run，断言 `ChangeService.ListChanges` 在各自上下文下只见本租户 run（交叉不可见），且 `GetChange` 跨租户读被拒绝。store 层隔离此前已由 `internal/tenant/store_test.go` 十族全覆盖，但服务层跨租户读隔离无测试钉住——服务方法若读 base store 或把 tenant 从上下文丢掉，会在 store 层全绿时返回另一租户的行。本测钉住服务→store 的 scoping 缝（全 wire 路径 tenant 绑定 token → gRPC metadata → resolver 由 auth 层覆盖，不重复）。
