@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -95,7 +96,15 @@ type ProposedChange struct {
 	WorkflowDraft      string   `json:"workflow_draft"`
 	RollbackDraft      string   `json:"rollback_draft"`
 	ActionTemplateRefs []string `json:"action_template_refs,omitempty"`
-	DryRunRef          string   `json:"dry_run_ref,omitempty"`
+	// CredentialRefs are the opaque IDs of the credentials this change needs,
+	// resolved against LEVEE's credential store at intake. A reference is not
+	// a secret: ErrProposalSecret already rejects any field that carries
+	// credential MATERIAL. Declaring the dependency here is what lets the
+	// manifest's credential_refs mean something -- before this, a manifest
+	// could only ever say "none", so an executed change carried no record of
+	// which credentials it consumed.
+	CredentialRefs []string `json:"credential_refs,omitempty"`
+	DryRunRef      string   `json:"dry_run_ref,omitempty"`
 }
 
 type RiskHint struct {
@@ -224,18 +233,42 @@ func (p *ChangeProposal) validateSemantic(now time.Time) error {
 			return ErrEvidenceExpired
 		}
 	}
+
+	// credential_refs are opaque references, so each entry must look like a
+	// reference. This check lives here rather than in rejectSecretValues because
+	// the shape test needs to know the FIELD: applied to every list it would reject
+	// prose such as inference.assumptions, which the generic walker cannot tell
+	// apart from a malformed reference.
+	for _, ref := range p.ProposedChange.CredentialRefs {
+		if !isResourceID(ref) {
+			return fmt.Errorf("%w: credential_refs entry %q is not a resource id", ErrProposalSemantic, ref)
+		}
+	}
 	return nil
 }
 
 func sensitiveProposalKey(key string) bool {
 	normalized := strings.NewReplacer("_", "", "-", "", ".", "").Replace(strings.ToLower(key))
+	// credential_refs is the one credential-spelled key that is not sensitive:
+	// it holds OPAQUE references (ids resolved against the credential store),
+	// not material. Rejecting it would make "this change needs credential X"
+	// inexpressible, so a manifest's credential_refs could only ever stay empty
+	// and an executed change would carry no record of what it consumed.
+	//
+	// The exemption is exact-match only: credential_material and db_credential
+	// stay sensitive. Declaring a dependency is not the same as letting
+	// anything credential-spelled through. What each ref CONTAINS is still
+	// checked by rejectSecretValues, which walks into the list.
+	if normalized == "credentialrefs" {
+		return false
+	}
 	switch normalized {
 	case "password", "passwd", "token", "secret", "apikey", "privatekey", "accesskey", "secretkey", "connectionstring", "dsn", "credential", "credentials", "authorization":
 		return true
 	}
 	// Common prefixed/suffixed spellings: db_password, client_secret,
 	// api_token, authorization_header. Exact matching missed these.
-	for _, needle := range []string{"password", "passwd", "secret", "token", "apikey", "privatekey", "accesskey", "credential"} {
+	for _, needle := range []string{"password", "passwd", "secret", "token", "apikey", "privatekey", "accesskey", "credential", "authorization"} {
 		if strings.Contains(normalized, needle) {
 			return true
 		}
@@ -310,6 +343,15 @@ func rejectSecretValues(value interface{}) error {
 		}
 	case []interface{}:
 		for _, child := range typed {
+			// A list item is not covered by the key-name scan above, so material
+			// smuggled as a list element (a "reference" that is really a password)
+			// would otherwise pass. The key scan decides whether a FIELD may hold
+			// anything; this decides whether a VALUE may sit in a list at all.
+			if text, isText := child.(string); isText {
+				if containsCredentialMaterial(text) || containsCredentialURL(text) {
+					return ErrProposalSecret
+				}
+			}
 			if err := rejectSecretValues(child); err != nil {
 				return err
 			}
@@ -371,4 +413,15 @@ func ParseChangeProposalForLEVEE(raw []byte, now time.Time) (*ChangeProposal, er
 		return nil, fmt.Errorf("%w: LEVEE only accepts route=levee", ErrProposalSemantic)
 	}
 	return proposal, nil
+}
+
+// isResourceID reports whether s matches the resource_id shape from
+// common.schema.json: 1-128 chars, first char alphanumeric, then
+// alphanumerics plus . _ : and -. Keeping the shape in code (not just the
+// schema) is what lets rejectSecretValues reject a "reference" that is
+// really a sentence or a blob of material.
+var resourceIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+
+func isResourceID(s string) bool {
+	return resourceIDPattern.MatchString(s)
 }
