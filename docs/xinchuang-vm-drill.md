@@ -250,3 +250,12 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
 - v1.23 升级：RC 二进制 sha `5f221399…`，`system doctor` **healthy**；迁移记录新增 v10/v11/v12/v13，表 14→16（含 `ai_proposal_acceptances`），旧计数全部不变，旧 `audit verify valid=true`；RC 同库再跑 `run-d3d3d1268f6937a0`（`v1→v2→v1`），最终 `runs=2/audit=6/steps=4/approvals=2`，`entriesVerified=6 valid`。
 - v1.25.0：资产 checksums 行 `b21fef55f68b436ebfc6e5c82b8d733ba2b46b6b6351196c682fed57c3d3478f` **OK**；二进制 sha256 `7f6e91c41b34c6bad9d7da54ea808bd0047f991f9ff73afbc935ca04088108b1`，version `1.25.0` / commit `334bf2c`；drill `run-7824c4e433d17cb1`；库 `schema_version` 也是 **v10**（与 v1.26.1 同代）。升级→v13、旧数据/审计不变；RC 续写 `run-e2ee9baf979a35cd`，最终 `runs=2/audit=6`、`entriesVerified=6 valid`。
 - 边界：**WSL2 用户态 ≠ 裸机**；A-4 未完成。**仅 SQLite**；PostgreSQL 升级仍以 CI 的真实 PG 迁移测试为证据，本节不外推。
+
+## 16. 2026-12-07 追加：PostgreSQL 升级 v1.26.1 → v1.27.0-rc.1
+
+结论先行：**PostgreSQL 形态也完成了「旧版建库+真实数据 → RC 迁移 → RC 继续写入」**。使用独立 `postgres:16.16` 容器，单容器测试环境，不是生产 HA，也不是裸机。
+
+- 旧版：v1.26.1 发布二进制在 `postgres:16.16` 上 `system doctor` 建库；PG `schema_version=v10`、14 张表；用 drill 模板/凭据/目标创建并跑 `run-48487deaf166f509`（`approved → completed → rolled_back`，目标 `v1→v2→v1`），`runs=1/audit=3`，`audit verify valid=true`。
+- 升级：切 v1.27.0-rc.1 发布二进制，doctor **healthy**；PG 迁移记录新增 v11/v12/v13，表 14→17（新增 `calendar_windows`、`change_idempotency`、`ai_proposal_acceptances`），旧 `runs/audit` 计数不变，旧 run 审计仍 `valid=true`。
+- 升级后写入：RC 在同一 PG 库跑 `run-c4d9c9b8d8880ed3`（`v1→v2→v1`）；最终 `runs=2/audit=6`，`audit/verify valid=true entriesVerified=6`。
+- 边界：**postgres:16.16 单容器，不是生产 HA/主备/共享存储**；A-5 多节点浸泡仍未完成；A-4 裸机仍未完成。SQLite 侧见 §14/§15，PG 与 SQLite 不是同一证据。

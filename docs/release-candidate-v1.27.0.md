@@ -26,8 +26,9 @@
 | Windows 测试载体假失败 | 修复后 Windows 腿 success、聚合 success | PR #493；`TestSandboxRestartReplacesJobObject` 改用 `AppendHostEnv` + 20s |
 | Kylin V10 WSL2 复跑 | **success**（WSL2 用户态，非裸机） | 二进制 sha256 `a21bacb796b31a7c6f50f8d7167019fdb27361e13c116aae168707586c6aaec3`；`run-996874e2f558e0ea` `approved→completed→rolled_back`；`audit valid=true entriesVerified=3` |
 | 发布资产验收（v1.27.0-rc.1） | **success**（WSL2 用户态，非裸机） | `checksums.txt` 校验 OK；发布 tarball 在 Kylin WSL2 跑通 `run-64495cacf972aed6`（`v1→v2→v1`、`audit valid`）；发布二进制 sha256 `5f221399b41bed2388ed5c6a0bf40721b65e8bfb1e986465d1c699df5df742a6` |
-| 升级验证 v1.26.1→rc.1（SQLite） | **success**（WSL2 用户态，非裸机） | v1.26.1 库 v10→v13，旧 runs/audit 计数不变且 `audit valid`；RC 同库继续跑通 `run-fca060e0fd2b30dd`（`v1→v2→v1`，entriesVerified=6）；**仅 SQLite，PG 由 CI 覆盖** |
+| 升级验证 v1.26.1→rc.1（SQLite） | **success**（WSL2 用户态，非裸机） | v1.26.1 库 v10→v13，旧 runs/audit 计数不变且 `audit valid`；RC 同库继续跑通 `run-fca060e0fd2b30dd`（`v1→v2→v1`，entriesVerified=6）；**仅 SQLite；PG 见下一行** |
 | 跳版升级 v1.23.0/v1.25.0→rc.1（SQLite） | **success**（WSL2 用户态，非裸机） | v1.23 库 **v9**→v13、v1.25 库 v10→v13，旧数据/审计不变；两库 RC 分别续写 `run-d3d3d1268f6937a0` / `run-e2ee9baf979a35cd`，entriesVerified=6 valid；**仅 SQLite** |
+| PG 升级 v1.26.1→rc.1 | **success**（postgres:16.16 单容器，非 HA） | PG v10→v13（14→17 表，含 `calendar_windows`/`change_idempotency`/`ai_proposal_acceptances`）；旧 runs/audit 不变、审计 `valid`；RC 续写 `run-c4d9c9b8d8880ed3`，entriesVerified=6 |
 
 注：Repro Probe 的基线早于上述收口批，但三批与 #493 均未改动 `scripts/browser-check-probe.sh` / `browser-check.mjs` / `mock-gateway.mjs`；Kylin 复跑是 WSL2 用户态证据，不是 A-4 裸机安装。
 
