@@ -2,46 +2,39 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-// dead_api_cluster_guard.spec.ts — five exports in
-// web/src/api/index.ts are declared but have ZERO importers
-// repo-wide:
+// dead_api_cluster_guard.spec.ts — three exports in
+// web/src/api/index.ts were declared but had ZERO callers
+// repo-wide and have been REMOVED:
 //
-//   AgentRecord, RemoveAgentReply, agentsApi
-//   AlertStatusReply, alertsApi
+//   agentsApi, alertsApi, RemoveAgentReply
 //
-// Why this guard exists: an exported API object implies the
-// console can manage agents and poll alert status. It cannot —
-// the agent-management and alert-status endpoints are served
-// by the gateway but no view imports these symbols (AlertsView
-// consumes the alert stream via composables/useAlertStream.ts,
-// not alertsApi). A contributor scanning api/index.ts would
-// conclude the cluster is wired.
+// (AgentRecord and AlertStatusReply stay: they are the DTO
+// contracts wireContract.spec.ts pins against the wire
+// snapshot — agents.rootDto and alert-status.dto — so they
+// are consumed, not dead.)
 //
-// This guard pins the zero-importer state so the cluster
-// cannot silently revive: the moment any module imports one of
-// these symbols, the guard goes red and the cluster is either
-// real (keep, retire this guard's claim) or removed.
-//
-// DELETING the dead cluster is an owner decision (it must
-// regenerate web/src/api/__contract__/wire.json and the
-// wireContract.spec.ts snapshot in the same commit, because
-// the REST /agents endpoint still exists) and is NOT done here.
+// Why this guard exists: an exported API object implied the
+// console could manage agents and poll alert status. It
+// could not — the agent-management and alert-status
+// endpoints are served by the gateway, but no view called
+// these helpers (AlertsView consumes the alert stream via
+// composables/useAlertStream.ts, not alertsApi). The helpers
+// were removed; this guard pins the removal so the dead
+// cluster cannot silently revive: the moment any module
+// re-declares or re-imports one of these symbols, the guard
+// goes red and the cluster is either real (wire it
+// deliberately, retire this guard's claim) or removed again.
 
-// The definition file itself is the only place these symbols
-// may appear; every other file must not reference them.
-// Test files are excluded (the wire-contract spec names
-// AgentRecord as an endpoint fixture, not an importer), the
-// same way the Go guard excludes _test.go.
-const DEFINITION_FILE = 'index.ts'
+// Test files are excluded from the symbol scan (the
+// wire-contract spec names DTO types as fixtures, not
+// importers), the same way the Go guard excludes _test.go.
 const isTestFile = (f: string) => f.endsWith('.spec.ts') || f.endsWith('.test.ts')
 
-// The five dead exports this guard polices.
+// The three removed exports this guard polices.
 const deadClusterSymbols = [
   'agentsApi',
   'alertsApi',
-  'AgentRecord',
   'RemoveAgentReply',
-  'AlertStatusReply',
 ]
 
 // A used api object, so the scan is proven to reach importing
@@ -63,15 +56,14 @@ function collectSourceFiles(dir: string, out: string[] = []): string[] {
   return out
 }
 
-describe('dead agent/alert API cluster has no importer', () => {
-  it('no module outside api/index.ts references the five dead symbols', () => {
+describe('dead agent/alert API cluster stays removed', () => {
+  it('no module references the three removed symbols', () => {
     // web/src/api is this spec's directory; web/src is one level up.
+    // index.ts itself is scanned: re-declaring a removed helper there
+    // must trip this guard.
     const srcRoot = join(__dirname, '..')
     const files = collectSourceFiles(srcRoot).filter(
-      (f) =>
-        !f.endsWith(DEFINITION_FILE) &&
-        !f.endsWith('dead_api_cluster_guard.spec.ts') &&
-        !isTestFile(f),
+      (f) => !isTestFile(f),
     )
     expect(files.length, 'the scan must read a meaningful file set').toBeGreaterThan(50)
 
@@ -82,7 +74,7 @@ describe('dead agent/alert API cluster has no importer', () => {
       for (const symbol of deadClusterSymbols) {
         expect(
           text.includes(symbol),
-          `${file} references ${symbol}: the dead agent/alert API cluster has an importer — wire it deliberately or remove it; this guard keeps the gap visible`,
+          `${file} references ${symbol}: the dead agent/alert API cluster was removed — re-declaring it requires a real caller and a deliberate wire decision (this guard's claim retires in the same commit); this guard keeps the removal visible`,
         ).toBe(false)
       }
     }
@@ -90,12 +82,5 @@ describe('dead agent/alert API cluster has no importer', () => {
       referencedAnchor,
       'the scan must see a used api object (changesApi) — a scan that matches nothing would pass vacuously',
     ).toBe(true)
-  })
-
-  it('the five symbols still exist in the definition file (guard is not vacuously green because they vanished)', () => {
-    const def = readFileSync(join(__dirname, DEFINITION_FILE), 'utf8')
-    for (const symbol of deadClusterSymbols) {
-      expect(def.includes(symbol), `${symbol} must still be declared in api/index.ts`).toBe(true)
-    }
   })
 })

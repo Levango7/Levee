@@ -1,8 +1,9 @@
 package grpc_test
 
-// proto_dead_fields_guard_test.go — six proto fields are
-// declared in proto/levee.proto but have ZERO Go readers
-// and ZERO Go writers outside the generated pb code:
+// proto_dead_fields_guard_test.go — six proto fields that
+// were declared in proto/levee.proto with ZERO Go readers
+// and ZERO Go writers outside the generated pb code have
+// been REMOVED from the proto:
 //
 //   - ListChangesRequest.sort_by / sort_order
 //     (the gateway deliberately does not parse sortBy/sortOrder
@@ -14,18 +15,14 @@ package grpc_test
 //
 // Why this guard exists: a declared-but-unconsumed contract
 // field reads as "the client can sort / clear state / read the
-// estimate" to a reader of the proto. It cannot — the fields
-// compile into the wire message but nothing fills or reads
-// them, so a client that sets them gets silence. The proto now
-// carries a DEAD CONTRACT SURFACE comment on each; this guard
-// pins that state so the fields cannot silently revive: the
-// moment a production reader or writer appears, the guard goes
-// red and the field is either real (keep, retire this guard's
-// claim) or removed.
-//
-// DELETING the dead fields is an owner decision (a wire
-// contract change that must regenerate wire.json and the
-// frontend guard in the same commit) and is NOT done here.
+// estimate" to a reader of the proto, but nothing filled or
+// read it, so a client that set it got silence. The fields
+// were deleted from proto/levee.proto; this guard pins the
+// removal so the dead cluster cannot silently revive: a
+// production reader or writer referencing any of these
+// identifiers goes red, and re-declaring the fields in the
+// proto must come with a real consumer (and the owner wire
+// decision) in the same change.
 //
 // The scan is textual on purpose: it looks for the field
 // identifier in every non-test Go source under cmd/ and
@@ -43,8 +40,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// deadProtoFields are the six declared-but-unconsumed field
-// identifiers this guard polices.
+// deadProtoFields are the six removed field identifiers this
+// guard polices (they must not reappear in production Go code).
 var deadProtoFields = []string{
 	"SortBy", "SortOrder", "ClearState",
 	"EstimatedDuration", "PotentialConflicts", "WaitAfter",
@@ -103,10 +100,10 @@ func TestDeadProtoFieldsHaveNoGoConsumer(t *testing.T) {
 
 	for _, field := range deadProtoFields {
 		assert.NotContains(t, joined, field,
-			"proto field %q is declared but has no Go reader or writer — "+
-				"a client that sets it gets silence. Wire it (a real reader "+
-				"or writer) or delete it (an owner decision that must "+
-				"regenerate wire.json and the frontend guard in the same "+
-				"commit); until then this guard keeps the gap visible", field)
+			"proto field %q was removed from proto/levee.proto as a dead "+
+				"contract surface — it must not reappear in production Go "+
+				"code. Re-declaring it requires a real reader or writer (and "+
+				"the owner wire decision) in the same change; this guard keeps "+
+				"the removal visible", field)
 	}
 }

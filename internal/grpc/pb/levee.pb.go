@@ -183,11 +183,8 @@ type Plan struct {
 	TargetHosts   []string               `protobuf:"bytes,2,rep,name=target_hosts,json=targetHosts,proto3" json:"target_hosts,omitempty"`
 	Batches       []*Batch               `protobuf:"bytes,3,rep,name=batches,proto3" json:"batches,omitempty"`
 	ImpactSummary string                 `protobuf:"bytes,4,opt,name=impact_summary,json=impactSummary,proto3" json:"impact_summary,omitempty"`
-	// Estimated duration in seconds.
-	EstimatedDuration  int64    `protobuf:"varint,5,opt,name=estimated_duration,json=estimatedDuration,proto3" json:"estimated_duration,omitempty"`
-	PotentialConflicts []string `protobuf:"bytes,6,rep,name=potential_conflicts,json=potentialConflicts,proto3" json:"potential_conflicts,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Plan) Reset() {
@@ -248,30 +245,14 @@ func (x *Plan) GetImpactSummary() string {
 	return ""
 }
 
-func (x *Plan) GetEstimatedDuration() int64 {
-	if x != nil {
-		return x.EstimatedDuration
-	}
-	return 0
-}
-
-func (x *Plan) GetPotentialConflicts() []string {
-	if x != nil {
-		return x.PotentialConflicts
-	}
-	return nil
-}
-
 // Batch is a single execution batch within a plan.
 type Batch struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Index          int32                  `protobuf:"varint,1,opt,name=index,proto3" json:"index,omitempty"`
 	Hosts          []string               `protobuf:"bytes,2,rep,name=hosts,proto3" json:"hosts,omitempty"`
 	MaxConcurrency int32                  `protobuf:"varint,3,opt,name=max_concurrency,json=maxConcurrency,proto3" json:"max_concurrency,omitempty"`
-	// Wait duration in seconds after this batch completes.
-	WaitAfter     int64 `protobuf:"varint,4,opt,name=wait_after,json=waitAfter,proto3" json:"wait_after,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Batch) Reset() {
@@ -321,13 +302,6 @@ func (x *Batch) GetHosts() []string {
 func (x *Batch) GetMaxConcurrency() int32 {
 	if x != nil {
 		return x.MaxConcurrency
-	}
-	return 0
-}
-
-func (x *Batch) GetWaitAfter() int64 {
-	if x != nil {
-		return x.WaitAfter
 	}
 	return 0
 }
@@ -2040,11 +2014,9 @@ func (x *RetryRequest) GetTargetHosts() []string {
 }
 
 type RetryHostRequest struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	ChangeId string                 `protobuf:"bytes,1,opt,name=change_id,json=changeId,proto3" json:"change_id,omitempty"`
-	Hosts    []string               `protobuf:"bytes,2,rep,name=hosts,proto3" json:"hosts,omitempty"`
-	// If true, clear previous failure state for the hosts before retrying.
-	ClearState    bool `protobuf:"varint,3,opt,name=clear_state,json=clearState,proto3" json:"clear_state,omitempty"`
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ChangeId      string                 `protobuf:"bytes,1,opt,name=change_id,json=changeId,proto3" json:"change_id,omitempty"`
+	Hosts         []string               `protobuf:"bytes,2,rep,name=hosts,proto3" json:"hosts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2091,13 +2063,6 @@ func (x *RetryHostRequest) GetHosts() []string {
 		return x.Hosts
 	}
 	return nil
-}
-
-func (x *RetryHostRequest) GetClearState() bool {
-	if x != nil {
-		return x.ClearState
-	}
-	return false
 }
 
 type RollbackRequest struct {
@@ -2438,12 +2403,8 @@ type ListChangesRequest struct {
 	Environments  []string `protobuf:"bytes,3,rep,name=environments,proto3" json:"environments,omitempty"`
 	LabelContains string   `protobuf:"bytes,4,opt,name=label_contains,json=labelContains,proto3" json:"label_contains,omitempty"`
 	// Pagination.
-	PageSize  int32  `protobuf:"varint,5,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	PageToken string `protobuf:"bytes,6,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
-	// Sort field, e.g. "created_at" or "updated_at".
-	SortBy string `protobuf:"bytes,7,opt,name=sort_by,json=sortBy,proto3" json:"sort_by,omitempty"`
-	// "asc" or "desc".
-	SortOrder     string `protobuf:"bytes,8,opt,name=sort_order,json=sortOrder,proto3" json:"sort_order,omitempty"`
+	PageSize      int32  `protobuf:"varint,5,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageToken     string `protobuf:"bytes,6,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2516,20 +2477,6 @@ func (x *ListChangesRequest) GetPageSize() int32 {
 func (x *ListChangesRequest) GetPageToken() string {
 	if x != nil {
 		return x.PageToken
-	}
-	return ""
-}
-
-func (x *ListChangesRequest) GetSortBy() string {
-	if x != nil {
-		return x.SortBy
-	}
-	return ""
-}
-
-func (x *ListChangesRequest) GetSortOrder() string {
-	if x != nil {
-		return x.SortOrder
 	}
 	return ""
 }
@@ -6669,20 +6616,16 @@ const file_levee_proto_rawDesc = "" +
 	"\x04plan\x18\r \x01(\v2\v.levee.PlanR\x04plan\x1a9\n" +
 	"\vParamsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xf5\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x95\x01\n" +
 	"\x04Plan\x12\x1b\n" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12!\n" +
 	"\ftarget_hosts\x18\x02 \x03(\tR\vtargetHosts\x12&\n" +
 	"\abatches\x18\x03 \x03(\v2\f.levee.BatchR\abatches\x12%\n" +
-	"\x0eimpact_summary\x18\x04 \x01(\tR\rimpactSummary\x12-\n" +
-	"\x12estimated_duration\x18\x05 \x01(\x03R\x11estimatedDuration\x12/\n" +
-	"\x13potential_conflicts\x18\x06 \x03(\tR\x12potentialConflicts\"{\n" +
+	"\x0eimpact_summary\x18\x04 \x01(\tR\rimpactSummary\"\\\n" +
 	"\x05Batch\x12\x14\n" +
 	"\x05index\x18\x01 \x01(\x05R\x05index\x12\x14\n" +
 	"\x05hosts\x18\x02 \x03(\tR\x05hosts\x12'\n" +
-	"\x0fmax_concurrency\x18\x03 \x01(\x05R\x0emaxConcurrency\x12\x1d\n" +
-	"\n" +
-	"wait_after\x18\x04 \x01(\x03R\twaitAfter\"\xb5\x03\n" +
+	"\x0fmax_concurrency\x18\x03 \x01(\x05R\x0emaxConcurrency\"\xb5\x03\n" +
 	"\x06Target\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
 	"\bhostname\x18\x02 \x01(\tR\bhostname\x12!\n" +
@@ -6846,12 +6789,10 @@ const file_levee_proto_rawDesc = "" +
 	"\fRetryRequest\x12\x1b\n" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12\x16\n" +
 	"\x06replan\x18\x02 \x01(\bR\x06replan\x12!\n" +
-	"\ftarget_hosts\x18\x03 \x03(\tR\vtargetHosts\"f\n" +
+	"\ftarget_hosts\x18\x03 \x03(\tR\vtargetHosts\"E\n" +
 	"\x10RetryHostRequest\x12\x1b\n" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12\x14\n" +
-	"\x05hosts\x18\x02 \x03(\tR\x05hosts\x12\x1f\n" +
-	"\vclear_state\x18\x03 \x01(\bR\n" +
-	"clearState\"\x81\x01\n" +
+	"\x05hosts\x18\x02 \x03(\tR\x05hosts\"\x81\x01\n" +
 	"\x0fRollbackRequest\x12\x1b\n" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12\x15\n" +
 	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12\x17\n" +
@@ -6874,7 +6815,7 @@ const file_levee_proto_rawDesc = "" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\"E\n" +
 	"\x10GetChangeRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
-	"\finclude_plan\x18\x02 \x01(\bR\vincludePlan\"\x85\x02\n" +
+	"\finclude_plan\x18\x02 \x01(\bR\vincludePlan\"\xcd\x01\n" +
 	"\x12ListChangesRequest\x12\x1a\n" +
 	"\bstatuses\x18\x01 \x03(\tR\bstatuses\x12\x14\n" +
 	"\x05teams\x18\x02 \x03(\tR\x05teams\x12\"\n" +
@@ -6882,10 +6823,7 @@ const file_levee_proto_rawDesc = "" +
 	"\x0elabel_contains\x18\x04 \x01(\tR\rlabelContains\x12\x1b\n" +
 	"\tpage_size\x18\x05 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x06 \x01(\tR\tpageToken\x12\x17\n" +
-	"\asort_by\x18\a \x01(\tR\x06sortBy\x12\x1d\n" +
-	"\n" +
-	"sort_order\x18\b \x01(\tR\tsortOrder\"\x85\x01\n" +
+	"page_token\x18\x06 \x01(\tR\tpageToken\"\x85\x01\n" +
 	"\x13ListChangesResponse\x12'\n" +
 	"\achanges\x18\x01 \x03(\v2\r.levee.ChangeR\achanges\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12\x1d\n" +

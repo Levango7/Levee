@@ -47,9 +47,6 @@ message Plan {
   repeated string target_hosts = 2;
   repeated Batch batches = 3;
   string impact_summary = 4;
-  // Estimated duration in seconds.
-  int64 estimated_duration = 5;
-  repeated string potential_conflicts = 6;
 }
 
 // Batch is a single execution batch within a plan.
@@ -57,8 +54,6 @@ message Batch {
   int32 index = 1;
   repeated string hosts = 2;
   int32 max_concurrency = 3;
-  // Wait duration in seconds after this batch completes.
-  int64 wait_after = 4;
 }
 
 // Target represents a remote host that can be acted upon.
@@ -382,8 +377,6 @@ message RetryRequest {
 message RetryHostRequest {
   string change_id = 1;
   repeated string hosts = 2;
-  // If true, clear previous failure state for the hosts before retrying.
-  bool clear_state = 3;
 }
 
 message RollbackRequest {
@@ -434,10 +427,6 @@ message ListChangesRequest {
   // Pagination.
   int32 page_size = 5;
   string page_token = 6;
-  // Sort field, e.g. "created_at" or "updated_at".
-  string sort_by = 7;
-  // "asc" or "desc".
-  string sort_order = 8;
 }
 
 message ListChangesResponse {
