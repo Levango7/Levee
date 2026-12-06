@@ -181,10 +181,6 @@ audit:
 lock:
   # 锁 TTL（> 0，Go duration）。 默认: 1h
   ttl: 1h
-  # 获取锁的重试间隔（> 0，Go duration）。 默认: 5s
-  retry_interval: 5s
-  # 最大重试次数（>= 0）。 默认: 10
-  max_retry: 10
 
 # -----------------------------------------------------------------------------
 # credential —— 凭据存储与加密参数（对应 CredentialConfig）
