@@ -1483,7 +1483,6 @@ func (x *ApplyChangeRequest) GetDryRun() bool {
 type ApplyResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Change *Change                `protobuf:"bytes,1,opt,name=change,proto3" json:"change,omitempty"`
-	Plan   *Plan                  `protobuf:"bytes,2,opt,name=plan,proto3" json:"plan,omitempty"`
 	// Run identifier of this apply attempt.
 	RunId string `protobuf:"bytes,3,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
 	// Whether the apply completed successfully.
@@ -1526,13 +1525,6 @@ func (*ApplyResponse) Descriptor() ([]byte, []int) {
 func (x *ApplyResponse) GetChange() *Change {
 	if x != nil {
 		return x.Change
-	}
-	return nil
-}
-
-func (x *ApplyResponse) GetPlan() *Plan {
-	if x != nil {
-		return x.Plan
 	}
 	return nil
 }
@@ -2603,8 +2595,6 @@ type GetLogsRequest struct {
 	Levels []string `protobuf:"bytes,3,rep,name=levels,proto3" json:"levels,omitempty"`
 	// Return logs after this Unix timestamp.
 	Since int64 `protobuf:"varint,4,opt,name=since,proto3" json:"since,omitempty"`
-	// Return logs before this Unix timestamp.
-	Until int64 `protobuf:"varint,5,opt,name=until,proto3" json:"until,omitempty"`
 	// Limit number of log entries returned.
 	Limit int32 `protobuf:"varint,6,opt,name=limit,proto3" json:"limit,omitempty"`
 	// If non-empty, only return logs from this source.
@@ -2667,13 +2657,6 @@ func (x *GetLogsRequest) GetLevels() []string {
 func (x *GetLogsRequest) GetSince() int64 {
 	if x != nil {
 		return x.Since
-	}
-	return 0
-}
-
-func (x *GetLogsRequest) GetUntil() int64 {
-	if x != nil {
-		return x.Until
 	}
 	return 0
 }
@@ -6752,10 +6735,9 @@ const file_levee_proto_rawDesc = "" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12!\n" +
 	"\fauto_approve\x18\x02 \x01(\bR\vautoApprove\x12'\n" +
 	"\x0fmax_concurrency\x18\x03 \x01(\x05R\x0emaxConcurrency\x12\x17\n" +
-	"\adry_run\x18\x04 \x01(\bR\x06dryRun\"\xa2\x01\n" +
+	"\adry_run\x18\x04 \x01(\bR\x06dryRun\"\x81\x01\n" +
 	"\rApplyResponse\x12%\n" +
-	"\x06change\x18\x01 \x01(\v2\r.levee.ChangeR\x06change\x12\x1f\n" +
-	"\x04plan\x18\x02 \x01(\v2\v.levee.PlanR\x04plan\x12\x15\n" +
+	"\x06change\x18\x01 \x01(\v2\r.levee.ChangeR\x06change\x12\x15\n" +
 	"\x06run_id\x18\x03 \x01(\tR\x05runId\x12\x18\n" +
 	"\asuccess\x18\x04 \x01(\bR\asuccess\x12\x18\n" +
 	"\amessage\x18\x05 \x01(\tR\amessage\"\xbf\x01\n" +
@@ -6831,13 +6813,12 @@ const file_levee_proto_rawDesc = "" +
 	"total_size\x18\x03 \x01(\x05R\ttotalSize\"V\n" +
 	"\x0eArchiveRequest\x12\x1b\n" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12'\n" +
-	"\x0fpurge_artifacts\x18\x02 \x01(\bR\x0epurgeArtifacts\"\xb6\x01\n" +
+	"\x0fpurge_artifacts\x18\x02 \x01(\bR\x0epurgeArtifacts\"\xa0\x01\n" +
 	"\x0eGetLogsRequest\x12\x1b\n" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12\x15\n" +
 	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12\x16\n" +
 	"\x06levels\x18\x03 \x03(\tR\x06levels\x12\x14\n" +
 	"\x05since\x18\x04 \x01(\x03R\x05since\x12\x14\n" +
-	"\x05until\x18\x05 \x01(\x03R\x05until\x12\x14\n" +
 	"\x05limit\x18\x06 \x01(\x05R\x05limit\x12\x16\n" +
 	"\x06source\x18\a \x01(\tR\x06source\"Z\n" +
 	"\x0fGetLogsResponse\x12)\n" +
@@ -7349,132 +7330,131 @@ var file_levee_proto_depIdxs = []int32{
 	89, // 6: levee.CreateChangeRequest.params:type_name -> levee.CreateChangeRequest.ParamsEntry
 	90, // 7: levee.CloneChangeRequest.params:type_name -> levee.CloneChangeRequest.ParamsEntry
 	0,  // 8: levee.ApplyResponse.change:type_name -> levee.Change
-	1,  // 9: levee.ApplyResponse.plan:type_name -> levee.Plan
-	0,  // 10: levee.StartChangeResponse.change:type_name -> levee.Change
-	0,  // 11: levee.RollbackResponse.change:type_name -> levee.Change
-	0,  // 12: levee.ListChangesResponse.changes:type_name -> levee.Change
-	7,  // 13: levee.GetLogsResponse.entries:type_name -> levee.LogEntry
-	6,  // 14: levee.GetTraceResponse.entries:type_name -> levee.TraceEntry
-	40, // 15: levee.ApprovalInfo.decisions:type_name -> levee.ApprovalDecision
-	39, // 16: levee.GetApprovalsResponse.approvals:type_name -> levee.ApprovalInfo
-	46, // 17: levee.DBChangeTicket.change:type_name -> levee.ChangeSection
-	47, // 18: levee.DBChangeTicket.sql:type_name -> levee.SQLSection
-	49, // 19: levee.DBChangeTicket.rollback:type_name -> levee.RollbackSection
-	51, // 20: levee.DBChangeTicket.window:type_name -> levee.WindowSection
-	52, // 21: levee.DBChangeTicket.approval:type_name -> levee.ApprovalSection
-	53, // 22: levee.DBChangeTicket.execution:type_name -> levee.ExecutionSection
-	54, // 23: levee.DBChangeTicket.audit:type_name -> levee.AuditSection
-	48, // 24: levee.SQLSection.steps:type_name -> levee.SQLStep
-	55, // 25: levee.SQLSection.review:type_name -> levee.SQLReviewSummary
-	50, // 26: levee.RollbackSection.step_undos:type_name -> levee.StepUndo
-	40, // 27: levee.ApprovalSection.decisions:type_name -> levee.ApprovalDecision
-	56, // 28: levee.SQLReviewSummary.findings:type_name -> levee.SQLReviewFinding
-	4,  // 29: levee.ListTemplatesResponse.templates:type_name -> levee.Template
-	91, // 30: levee.InstantiateTemplateRequest.params:type_name -> levee.InstantiateTemplateRequest.ParamsEntry
-	92, // 31: levee.AddTargetRequest.labels:type_name -> levee.AddTargetRequest.LabelsEntry
-	93, // 32: levee.ListTargetsRequest.label_selector:type_name -> levee.ListTargetsRequest.LabelSelectorEntry
-	3,  // 33: levee.ListTargetsResponse.targets:type_name -> levee.Target
-	3,  // 34: levee.CheckTargetResponse.target:type_name -> levee.Target
-	6,  // 35: levee.GetAuditLogResponse.entries:type_name -> levee.TraceEntry
-	6,  // 36: levee.ListAuditTracesResponse.entries:type_name -> levee.TraceEntry
-	77, // 37: levee.VerifyHashChainResponse.runs:type_name -> levee.RunVerification
-	78, // 38: levee.RunVerification.failures:type_name -> levee.AuditChainFailure
-	81, // 39: levee.RunReport.host_results:type_name -> levee.HostResult
-	7,  // 40: levee.RunReport.logs:type_name -> levee.LogEntry
-	85, // 41: levee.DoctorReport.checks:type_name -> levee.DoctorCheck
-	11, // 42: levee.ChangeService.CreateChange:input_type -> levee.CreateChangeRequest
-	12, // 43: levee.ChangeService.CloneChange:input_type -> levee.CloneChangeRequest
-	13, // 44: levee.ChangeService.PlanChange:input_type -> levee.PlanChangeRequest
-	14, // 45: levee.ChangeService.ApplyChange:input_type -> levee.ApplyChangeRequest
-	16, // 46: levee.ChangeService.StartChange:input_type -> levee.StartChangeRequest
-	18, // 47: levee.ChangeService.PauseChange:input_type -> levee.PauseRequest
-	18, // 48: levee.ChangeService.ResumeChange:input_type -> levee.PauseRequest
-	19, // 49: levee.ChangeService.PauseAll:input_type -> levee.PauseAllRequest
-	19, // 50: levee.ChangeService.ResumeAll:input_type -> levee.PauseAllRequest
-	21, // 51: levee.ChangeService.CancelChange:input_type -> levee.CancelRequest
-	22, // 52: levee.ChangeService.RetryChange:input_type -> levee.RetryRequest
-	23, // 53: levee.ChangeService.RetryHost:input_type -> levee.RetryHostRequest
-	24, // 54: levee.ChangeService.RollbackChange:input_type -> levee.RollbackRequest
-	26, // 55: levee.ChangeService.ApproveChange:input_type -> levee.ApproveRequest
-	27, // 56: levee.ChangeService.RejectChange:input_type -> levee.RejectRequest
-	28, // 57: levee.ChangeService.GetChange:input_type -> levee.GetChangeRequest
-	29, // 58: levee.ChangeService.ListChanges:input_type -> levee.ListChangesRequest
-	31, // 59: levee.ChangeService.ArchiveChange:input_type -> levee.ArchiveRequest
-	32, // 60: levee.ChangeService.GetLogs:input_type -> levee.GetLogsRequest
-	34, // 61: levee.ChangeService.GetDiff:input_type -> levee.GetDiffRequest
-	36, // 62: levee.ChangeService.GetTrace:input_type -> levee.GetTraceRequest
-	38, // 63: levee.ChangeService.GetApprovals:input_type -> levee.GetApprovalsRequest
-	42, // 64: levee.ChangeService.WatchChange:input_type -> levee.WatchChangeRequest
-	43, // 65: levee.ChangeService.StreamLogs:input_type -> levee.StreamLogsRequest
-	44, // 66: levee.ChangeService.GetDBChangeTicket:input_type -> levee.GetDBChangeTicketRequest
-	57, // 67: levee.TemplateService.CreateTemplate:input_type -> levee.CreateTemplateRequest
-	58, // 68: levee.TemplateService.GetTemplate:input_type -> levee.GetTemplateRequest
-	59, // 69: levee.TemplateService.ListTemplates:input_type -> levee.ListTemplatesRequest
-	61, // 70: levee.TemplateService.DeleteTemplate:input_type -> levee.DeleteTemplateRequest
-	62, // 71: levee.TemplateService.InstantiateTemplate:input_type -> levee.InstantiateTemplateRequest
-	63, // 72: levee.TargetService.AddTarget:input_type -> levee.AddTargetRequest
-	64, // 73: levee.TargetService.RemoveTarget:input_type -> levee.RemoveTargetRequest
-	65, // 74: levee.TargetService.ListTargets:input_type -> levee.ListTargetsRequest
-	67, // 75: levee.TargetService.GetTarget:input_type -> levee.GetTargetRequest
-	68, // 76: levee.TargetService.CheckTarget:input_type -> levee.CheckTargetRequest
-	70, // 77: levee.AuditService.GetAuditLog:input_type -> levee.GetAuditLogRequest
-	72, // 78: levee.AuditService.ListAuditTraces:input_type -> levee.ListAuditTracesRequest
-	75, // 79: levee.AuditService.VerifyHashChain:input_type -> levee.VerifyHashChainRequest
-	79, // 80: levee.AuditService.GetRunReport:input_type -> levee.GetRunReportRequest
-	74, // 81: levee.AuditService.GetAuditTrace:input_type -> levee.GetAuditTraceRequest
-	94, // 82: levee.SystemService.GetVersion:input_type -> google.protobuf.Empty
-	94, // 83: levee.SystemService.GetStatus:input_type -> google.protobuf.Empty
-	82, // 84: levee.SystemService.GetConfig:input_type -> levee.GetConfigRequest
-	94, // 85: levee.SystemService.RunDoctor:input_type -> google.protobuf.Empty
-	0,  // 86: levee.ChangeService.CreateChange:output_type -> levee.Change
-	0,  // 87: levee.ChangeService.CloneChange:output_type -> levee.Change
-	1,  // 88: levee.ChangeService.PlanChange:output_type -> levee.Plan
-	15, // 89: levee.ChangeService.ApplyChange:output_type -> levee.ApplyResponse
-	17, // 90: levee.ChangeService.StartChange:output_type -> levee.StartChangeResponse
-	0,  // 91: levee.ChangeService.PauseChange:output_type -> levee.Change
-	0,  // 92: levee.ChangeService.ResumeChange:output_type -> levee.Change
-	20, // 93: levee.ChangeService.PauseAll:output_type -> levee.PauseAllResponse
-	20, // 94: levee.ChangeService.ResumeAll:output_type -> levee.PauseAllResponse
-	0,  // 95: levee.ChangeService.CancelChange:output_type -> levee.Change
-	0,  // 96: levee.ChangeService.RetryChange:output_type -> levee.Change
-	0,  // 97: levee.ChangeService.RetryHost:output_type -> levee.Change
-	25, // 98: levee.ChangeService.RollbackChange:output_type -> levee.RollbackResponse
-	0,  // 99: levee.ChangeService.ApproveChange:output_type -> levee.Change
-	0,  // 100: levee.ChangeService.RejectChange:output_type -> levee.Change
-	0,  // 101: levee.ChangeService.GetChange:output_type -> levee.Change
-	30, // 102: levee.ChangeService.ListChanges:output_type -> levee.ListChangesResponse
-	0,  // 103: levee.ChangeService.ArchiveChange:output_type -> levee.Change
-	33, // 104: levee.ChangeService.GetLogs:output_type -> levee.GetLogsResponse
-	35, // 105: levee.ChangeService.GetDiff:output_type -> levee.GetDiffResponse
-	37, // 106: levee.ChangeService.GetTrace:output_type -> levee.GetTraceResponse
-	41, // 107: levee.ChangeService.GetApprovals:output_type -> levee.GetApprovalsResponse
-	8,  // 108: levee.ChangeService.WatchChange:output_type -> levee.ChangeEvent
-	7,  // 109: levee.ChangeService.StreamLogs:output_type -> levee.LogEntry
-	45, // 110: levee.ChangeService.GetDBChangeTicket:output_type -> levee.DBChangeTicket
-	4,  // 111: levee.TemplateService.CreateTemplate:output_type -> levee.Template
-	4,  // 112: levee.TemplateService.GetTemplate:output_type -> levee.Template
-	60, // 113: levee.TemplateService.ListTemplates:output_type -> levee.ListTemplatesResponse
-	94, // 114: levee.TemplateService.DeleteTemplate:output_type -> google.protobuf.Empty
-	0,  // 115: levee.TemplateService.InstantiateTemplate:output_type -> levee.Change
-	3,  // 116: levee.TargetService.AddTarget:output_type -> levee.Target
-	94, // 117: levee.TargetService.RemoveTarget:output_type -> google.protobuf.Empty
-	66, // 118: levee.TargetService.ListTargets:output_type -> levee.ListTargetsResponse
-	3,  // 119: levee.TargetService.GetTarget:output_type -> levee.Target
-	69, // 120: levee.TargetService.CheckTarget:output_type -> levee.CheckTargetResponse
-	71, // 121: levee.AuditService.GetAuditLog:output_type -> levee.GetAuditLogResponse
-	73, // 122: levee.AuditService.ListAuditTraces:output_type -> levee.ListAuditTracesResponse
-	76, // 123: levee.AuditService.VerifyHashChain:output_type -> levee.VerifyHashChainResponse
-	80, // 124: levee.AuditService.GetRunReport:output_type -> levee.RunReport
-	6,  // 125: levee.AuditService.GetAuditTrace:output_type -> levee.TraceEntry
-	9,  // 126: levee.SystemService.GetVersion:output_type -> levee.VersionInfo
-	10, // 127: levee.SystemService.GetStatus:output_type -> levee.SystemStatus
-	83, // 128: levee.SystemService.GetConfig:output_type -> levee.Config
-	84, // 129: levee.SystemService.RunDoctor:output_type -> levee.DoctorReport
-	86, // [86:130] is the sub-list for method output_type
-	42, // [42:86] is the sub-list for method input_type
-	42, // [42:42] is the sub-list for extension type_name
-	42, // [42:42] is the sub-list for extension extendee
-	0,  // [0:42] is the sub-list for field type_name
+	0,  // 9: levee.StartChangeResponse.change:type_name -> levee.Change
+	0,  // 10: levee.RollbackResponse.change:type_name -> levee.Change
+	0,  // 11: levee.ListChangesResponse.changes:type_name -> levee.Change
+	7,  // 12: levee.GetLogsResponse.entries:type_name -> levee.LogEntry
+	6,  // 13: levee.GetTraceResponse.entries:type_name -> levee.TraceEntry
+	40, // 14: levee.ApprovalInfo.decisions:type_name -> levee.ApprovalDecision
+	39, // 15: levee.GetApprovalsResponse.approvals:type_name -> levee.ApprovalInfo
+	46, // 16: levee.DBChangeTicket.change:type_name -> levee.ChangeSection
+	47, // 17: levee.DBChangeTicket.sql:type_name -> levee.SQLSection
+	49, // 18: levee.DBChangeTicket.rollback:type_name -> levee.RollbackSection
+	51, // 19: levee.DBChangeTicket.window:type_name -> levee.WindowSection
+	52, // 20: levee.DBChangeTicket.approval:type_name -> levee.ApprovalSection
+	53, // 21: levee.DBChangeTicket.execution:type_name -> levee.ExecutionSection
+	54, // 22: levee.DBChangeTicket.audit:type_name -> levee.AuditSection
+	48, // 23: levee.SQLSection.steps:type_name -> levee.SQLStep
+	55, // 24: levee.SQLSection.review:type_name -> levee.SQLReviewSummary
+	50, // 25: levee.RollbackSection.step_undos:type_name -> levee.StepUndo
+	40, // 26: levee.ApprovalSection.decisions:type_name -> levee.ApprovalDecision
+	56, // 27: levee.SQLReviewSummary.findings:type_name -> levee.SQLReviewFinding
+	4,  // 28: levee.ListTemplatesResponse.templates:type_name -> levee.Template
+	91, // 29: levee.InstantiateTemplateRequest.params:type_name -> levee.InstantiateTemplateRequest.ParamsEntry
+	92, // 30: levee.AddTargetRequest.labels:type_name -> levee.AddTargetRequest.LabelsEntry
+	93, // 31: levee.ListTargetsRequest.label_selector:type_name -> levee.ListTargetsRequest.LabelSelectorEntry
+	3,  // 32: levee.ListTargetsResponse.targets:type_name -> levee.Target
+	3,  // 33: levee.CheckTargetResponse.target:type_name -> levee.Target
+	6,  // 34: levee.GetAuditLogResponse.entries:type_name -> levee.TraceEntry
+	6,  // 35: levee.ListAuditTracesResponse.entries:type_name -> levee.TraceEntry
+	77, // 36: levee.VerifyHashChainResponse.runs:type_name -> levee.RunVerification
+	78, // 37: levee.RunVerification.failures:type_name -> levee.AuditChainFailure
+	81, // 38: levee.RunReport.host_results:type_name -> levee.HostResult
+	7,  // 39: levee.RunReport.logs:type_name -> levee.LogEntry
+	85, // 40: levee.DoctorReport.checks:type_name -> levee.DoctorCheck
+	11, // 41: levee.ChangeService.CreateChange:input_type -> levee.CreateChangeRequest
+	12, // 42: levee.ChangeService.CloneChange:input_type -> levee.CloneChangeRequest
+	13, // 43: levee.ChangeService.PlanChange:input_type -> levee.PlanChangeRequest
+	14, // 44: levee.ChangeService.ApplyChange:input_type -> levee.ApplyChangeRequest
+	16, // 45: levee.ChangeService.StartChange:input_type -> levee.StartChangeRequest
+	18, // 46: levee.ChangeService.PauseChange:input_type -> levee.PauseRequest
+	18, // 47: levee.ChangeService.ResumeChange:input_type -> levee.PauseRequest
+	19, // 48: levee.ChangeService.PauseAll:input_type -> levee.PauseAllRequest
+	19, // 49: levee.ChangeService.ResumeAll:input_type -> levee.PauseAllRequest
+	21, // 50: levee.ChangeService.CancelChange:input_type -> levee.CancelRequest
+	22, // 51: levee.ChangeService.RetryChange:input_type -> levee.RetryRequest
+	23, // 52: levee.ChangeService.RetryHost:input_type -> levee.RetryHostRequest
+	24, // 53: levee.ChangeService.RollbackChange:input_type -> levee.RollbackRequest
+	26, // 54: levee.ChangeService.ApproveChange:input_type -> levee.ApproveRequest
+	27, // 55: levee.ChangeService.RejectChange:input_type -> levee.RejectRequest
+	28, // 56: levee.ChangeService.GetChange:input_type -> levee.GetChangeRequest
+	29, // 57: levee.ChangeService.ListChanges:input_type -> levee.ListChangesRequest
+	31, // 58: levee.ChangeService.ArchiveChange:input_type -> levee.ArchiveRequest
+	32, // 59: levee.ChangeService.GetLogs:input_type -> levee.GetLogsRequest
+	34, // 60: levee.ChangeService.GetDiff:input_type -> levee.GetDiffRequest
+	36, // 61: levee.ChangeService.GetTrace:input_type -> levee.GetTraceRequest
+	38, // 62: levee.ChangeService.GetApprovals:input_type -> levee.GetApprovalsRequest
+	42, // 63: levee.ChangeService.WatchChange:input_type -> levee.WatchChangeRequest
+	43, // 64: levee.ChangeService.StreamLogs:input_type -> levee.StreamLogsRequest
+	44, // 65: levee.ChangeService.GetDBChangeTicket:input_type -> levee.GetDBChangeTicketRequest
+	57, // 66: levee.TemplateService.CreateTemplate:input_type -> levee.CreateTemplateRequest
+	58, // 67: levee.TemplateService.GetTemplate:input_type -> levee.GetTemplateRequest
+	59, // 68: levee.TemplateService.ListTemplates:input_type -> levee.ListTemplatesRequest
+	61, // 69: levee.TemplateService.DeleteTemplate:input_type -> levee.DeleteTemplateRequest
+	62, // 70: levee.TemplateService.InstantiateTemplate:input_type -> levee.InstantiateTemplateRequest
+	63, // 71: levee.TargetService.AddTarget:input_type -> levee.AddTargetRequest
+	64, // 72: levee.TargetService.RemoveTarget:input_type -> levee.RemoveTargetRequest
+	65, // 73: levee.TargetService.ListTargets:input_type -> levee.ListTargetsRequest
+	67, // 74: levee.TargetService.GetTarget:input_type -> levee.GetTargetRequest
+	68, // 75: levee.TargetService.CheckTarget:input_type -> levee.CheckTargetRequest
+	70, // 76: levee.AuditService.GetAuditLog:input_type -> levee.GetAuditLogRequest
+	72, // 77: levee.AuditService.ListAuditTraces:input_type -> levee.ListAuditTracesRequest
+	75, // 78: levee.AuditService.VerifyHashChain:input_type -> levee.VerifyHashChainRequest
+	79, // 79: levee.AuditService.GetRunReport:input_type -> levee.GetRunReportRequest
+	74, // 80: levee.AuditService.GetAuditTrace:input_type -> levee.GetAuditTraceRequest
+	94, // 81: levee.SystemService.GetVersion:input_type -> google.protobuf.Empty
+	94, // 82: levee.SystemService.GetStatus:input_type -> google.protobuf.Empty
+	82, // 83: levee.SystemService.GetConfig:input_type -> levee.GetConfigRequest
+	94, // 84: levee.SystemService.RunDoctor:input_type -> google.protobuf.Empty
+	0,  // 85: levee.ChangeService.CreateChange:output_type -> levee.Change
+	0,  // 86: levee.ChangeService.CloneChange:output_type -> levee.Change
+	1,  // 87: levee.ChangeService.PlanChange:output_type -> levee.Plan
+	15, // 88: levee.ChangeService.ApplyChange:output_type -> levee.ApplyResponse
+	17, // 89: levee.ChangeService.StartChange:output_type -> levee.StartChangeResponse
+	0,  // 90: levee.ChangeService.PauseChange:output_type -> levee.Change
+	0,  // 91: levee.ChangeService.ResumeChange:output_type -> levee.Change
+	20, // 92: levee.ChangeService.PauseAll:output_type -> levee.PauseAllResponse
+	20, // 93: levee.ChangeService.ResumeAll:output_type -> levee.PauseAllResponse
+	0,  // 94: levee.ChangeService.CancelChange:output_type -> levee.Change
+	0,  // 95: levee.ChangeService.RetryChange:output_type -> levee.Change
+	0,  // 96: levee.ChangeService.RetryHost:output_type -> levee.Change
+	25, // 97: levee.ChangeService.RollbackChange:output_type -> levee.RollbackResponse
+	0,  // 98: levee.ChangeService.ApproveChange:output_type -> levee.Change
+	0,  // 99: levee.ChangeService.RejectChange:output_type -> levee.Change
+	0,  // 100: levee.ChangeService.GetChange:output_type -> levee.Change
+	30, // 101: levee.ChangeService.ListChanges:output_type -> levee.ListChangesResponse
+	0,  // 102: levee.ChangeService.ArchiveChange:output_type -> levee.Change
+	33, // 103: levee.ChangeService.GetLogs:output_type -> levee.GetLogsResponse
+	35, // 104: levee.ChangeService.GetDiff:output_type -> levee.GetDiffResponse
+	37, // 105: levee.ChangeService.GetTrace:output_type -> levee.GetTraceResponse
+	41, // 106: levee.ChangeService.GetApprovals:output_type -> levee.GetApprovalsResponse
+	8,  // 107: levee.ChangeService.WatchChange:output_type -> levee.ChangeEvent
+	7,  // 108: levee.ChangeService.StreamLogs:output_type -> levee.LogEntry
+	45, // 109: levee.ChangeService.GetDBChangeTicket:output_type -> levee.DBChangeTicket
+	4,  // 110: levee.TemplateService.CreateTemplate:output_type -> levee.Template
+	4,  // 111: levee.TemplateService.GetTemplate:output_type -> levee.Template
+	60, // 112: levee.TemplateService.ListTemplates:output_type -> levee.ListTemplatesResponse
+	94, // 113: levee.TemplateService.DeleteTemplate:output_type -> google.protobuf.Empty
+	0,  // 114: levee.TemplateService.InstantiateTemplate:output_type -> levee.Change
+	3,  // 115: levee.TargetService.AddTarget:output_type -> levee.Target
+	94, // 116: levee.TargetService.RemoveTarget:output_type -> google.protobuf.Empty
+	66, // 117: levee.TargetService.ListTargets:output_type -> levee.ListTargetsResponse
+	3,  // 118: levee.TargetService.GetTarget:output_type -> levee.Target
+	69, // 119: levee.TargetService.CheckTarget:output_type -> levee.CheckTargetResponse
+	71, // 120: levee.AuditService.GetAuditLog:output_type -> levee.GetAuditLogResponse
+	73, // 121: levee.AuditService.ListAuditTraces:output_type -> levee.ListAuditTracesResponse
+	76, // 122: levee.AuditService.VerifyHashChain:output_type -> levee.VerifyHashChainResponse
+	80, // 123: levee.AuditService.GetRunReport:output_type -> levee.RunReport
+	6,  // 124: levee.AuditService.GetAuditTrace:output_type -> levee.TraceEntry
+	9,  // 125: levee.SystemService.GetVersion:output_type -> levee.VersionInfo
+	10, // 126: levee.SystemService.GetStatus:output_type -> levee.SystemStatus
+	83, // 127: levee.SystemService.GetConfig:output_type -> levee.Config
+	84, // 128: levee.SystemService.RunDoctor:output_type -> levee.DoctorReport
+	85, // [85:129] is the sub-list for method output_type
+	41, // [41:85] is the sub-list for method input_type
+	41, // [41:41] is the sub-list for extension type_name
+	41, // [41:41] is the sub-list for extension extendee
+	0,  // [0:41] is the sub-list for field type_name
 }
 
 func init() { file_levee_proto_init() }

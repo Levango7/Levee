@@ -310,7 +310,6 @@ message ApplyChangeRequest {
 
 message ApplyResponse {
   Change change = 1;
-  Plan plan = 2;
   // Run identifier of this apply attempt.
   string run_id = 3;
   // Whether the apply completed successfully.
@@ -449,8 +448,6 @@ message GetLogsRequest {
   repeated string levels = 3;
   // Return logs after this Unix timestamp.
   int64 since = 4;
-  // Return logs before this Unix timestamp.
-  int64 until = 5;
   // Limit number of log entries returned.
   int32 limit = 6;
   // If non-empty, only return logs from this source.
