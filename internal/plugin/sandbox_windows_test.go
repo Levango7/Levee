@@ -41,6 +41,18 @@ func queryJobCPURateControl(t *testing.T, job windows.Handle) jobObjectCPURateCo
 	return info
 }
 
+// processInJob reports whether process belongs to job. x/sys/windows does
+// not export IsProcessInJob, so call it through kernel32 directly.
+func processInJob(process, job windows.Handle) (bool, error) {
+	proc := windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob")
+	var inJob int32
+	r1, _, e1 := proc.Call(uintptr(process), uintptr(job), uintptr(unsafe.Pointer(&inJob)))
+	if r1 == 0 {
+		return false, e1
+	}
+	return inJob != 0, nil
+}
+
 func TestApplyResourceLimitsConfiguresJobObject(t *testing.T) {
 	cmd := exec.Command("cmd.exe", "/c", "exit", "0")
 	require.NoError(t, cmd.Start())
@@ -143,11 +155,11 @@ func TestSandboxStopReleasesJobObject(t *testing.T) {
 
 func TestSandboxRestartReplacesJobObject(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "restarted.marker")
-	// First invocation creates the marker and exits 1; the
-	// replacement sees the marker and stays alive, so the test can
-	// observe the new generation instead of racing its instant
-	// second crash.
-	body := `if not "%PLUGIN_RESTART_MARKER%"=="" if exist "%PLUGIN_RESTART_MARKER%" (ping -n 6 127.0.0.1 >nul) else (echo. > "%PLUGIN_RESTART_MARKER%" & exit 1)`
+	// First invocation waits a moment, creates the marker and exits 1;
+	// the replacement sees the marker and stays alive. The delay lets the
+	// test pin the first generation's job object before the monitor
+	// releases it.
+	body := `if not "%PLUGIN_RESTART_MARKER%"=="" if exist "%PLUGIN_RESTART_MARKER%" (ping -n 6 127.0.0.1 >nul) else (ping -n 2 127.0.0.1 >nul & echo. > "%PLUGIN_RESTART_MARKER%" & exit 1)`
 	bin := writeScript(t, body)
 	cfg := DefaultSandboxConfig()
 	cfg.MemoryLimit = 64 * 1024 * 1024
@@ -157,29 +169,66 @@ func TestSandboxRestartReplacesJobObject(t *testing.T) {
 	sb := NewSandbox("job-restart", bin, nil,
 		AppendHostEnv([]string{"PLUGIN_RESTART_MARKER=" + marker}), cfg, nil)
 	require.NoError(t, sb.Start(context.Background()))
+
+	// Hold a duplicate of the first job object. Without it, closing the
+	// sandbox's handle could let Windows reuse the numeric value for the
+	// replacement job, and a handle-value comparison would report a false
+	// failure (observed on windows-latest: old == new == 0x314).
+	sb.mu.Lock()
 	oldJob := sb.resource.job
 	require.NotZero(t, oldJob)
+	var oldJobDup windows.Handle
+	require.NoError(t, windows.DuplicateHandle(
+		windows.CurrentProcess(), windows.Handle(oldJob),
+		windows.CurrentProcess(), &oldJobDup,
+		0, false, windows.DUPLICATE_SAME_ACCESS,
+	))
+	sb.mu.Unlock()
+	defer func() { _ = windows.CloseHandle(oldJobDup) }()
 
+	var newJob uintptr
+	var newPID int
 	require.Eventually(t, func() bool {
 		sb.mu.Lock()
 		defer sb.mu.Unlock()
-		return sb.CrashCount() >= 1 && sb.resource.job != 0
+		if sb.CrashCount() < 1 || sb.resource.job == 0 ||
+			sb.cmd == nil || sb.cmd.Process == nil {
+			return false
+		}
+		newJob = sb.resource.job
+		newPID = sb.cmd.Process.Pid
+		return true
 	}, 20*time.Second, 20*time.Millisecond,
 		"the sandbox should restart the crashing plugin")
-
-	sb.mu.Lock()
-	newJob := sb.resource.job
-	sb.mu.Unlock()
 	require.NotZero(t, newJob)
-	require.NotEqual(t, oldJob, newJob)
 
-	assert.Error(t, windows.QueryInformationJobObject(
-		windows.Handle(oldJob),
-		windows.JobObjectExtendedLimitInformation,
-		uintptr(unsafe.Pointer(&windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{})),
-		uint32(unsafe.Sizeof(windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{})),
-		nil,
-	), "the previous generation's job object must be closed before restart")
+	// Compare job *objects*, not handle values. Ask the kernel which job
+	// the replacement process belongs to; the pinned old handle keeps the
+	// old object alive so the two answers stay distinguishable even when
+	// the numeric handle values collide.
+	proc, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(newPID))
+	require.NoError(t, err)
+	defer func() { _ = windows.CloseHandle(proc) }()
+
+	inOld, err := processInJob(proc, oldJobDup)
+	require.NoError(t, err)
+	assert.False(t, inOld, "the replacement process must not be in the previous generation's job object")
+
+	inNew, err := processInJob(proc, windows.Handle(newJob))
+	require.NoError(t, err)
+	assert.True(t, inNew, "the replacement process must be in the current job object")
+
+	if oldJob != newJob {
+		// The handle value was not reused, so the sandbox's old handle
+		// must have been closed before the restart.
+		assert.Error(t, windows.QueryInformationJobObject(
+			windows.Handle(oldJob),
+			windows.JobObjectExtendedLimitInformation,
+			uintptr(unsafe.Pointer(&windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{})),
+			uint32(unsafe.Sizeof(windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{})),
+			nil,
+		), "the previous generation's job object must be closed before restart")
+	}
 
 	require.NoError(t, sb.Stop(5*time.Second))
 	assert.Zero(t, sb.resource.job)
