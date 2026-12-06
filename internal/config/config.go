@@ -407,9 +407,7 @@ type StateConfig struct {
 
 // LockConfig tunes the distributed mutex used for target-level mutual exclusion.
 type LockConfig struct {
-	TTL           time.Duration `json:"ttl"            mapstructure:"ttl"`
-	RetryInterval time.Duration `json:"retry_interval" mapstructure:"retry_interval"`
-	MaxRetry      int           `json:"max_retry"      mapstructure:"max_retry"`
+	TTL time.Duration `json:"ttl" mapstructure:"ttl"`
 }
 
 // CredentialConfig selects the credential encryption algorithm. The storage
@@ -947,12 +945,6 @@ func Validate(cfg *Config) error { //nolint:gocyclo // inherently complex: valid
 	if cfg.Lock.TTL <= 0 {
 		problems = append(problems, "lock.ttl must be > 0")
 	}
-	if cfg.Lock.RetryInterval <= 0 {
-		problems = append(problems, "lock.retry_interval must be > 0")
-	}
-	if cfg.Lock.MaxRetry < 0 {
-		problems = append(problems, "lock.max_retry must be >= 0")
-	}
 
 	// Credential
 	switch cfg.Credential.Encryption {
@@ -1115,8 +1107,6 @@ func setDefaults(v *viper.Viper) {
 
 	// Lock
 	v.SetDefault("lock.ttl", "1h")
-	v.SetDefault("lock.retry_interval", "5s")
-	v.SetDefault("lock.max_retry", 10)
 
 	// Credential
 	v.SetDefault("credential.encryption", "aes256-gcm")
@@ -1278,7 +1268,7 @@ func allKeys() []string {
 		"approval.emergency_supplement",
 		"audit.hash_chain", "audit.worm_storage",
 		"audit.retention_days", "audit.export_format", "audit.digest_mode",
-		"lock.ttl", "lock.retry_interval", "lock.max_retry",
+		"lock.ttl",
 		"credential.encryption",
 		"notify.webhook.enabled", "notify.webhook.url",
 		"notify.webhook.timeout", "notify.webhook.retry",

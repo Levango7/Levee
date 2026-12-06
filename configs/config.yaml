@@ -85,8 +85,6 @@ audit:
 # 互斥锁
 lock:
   ttl: 1h                           # 锁 TTL
-  retry_interval: 5s                # 获取锁重试间隔
-  max_retry: 10                     # 最大重试次数
 
 # 凭据（存储固定本地加密 state.Store、KDF 固定 argon2id，均不可配）
 credential:

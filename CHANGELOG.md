@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 修复（配置 knob 裁决：删 Lock.RetryInterval / Lock.MaxRetry）
+
+- `lock.retry_interval` 与 `lock.max_retry` 两个配置 knob **零消费方**，且**无可附着的重试循环**——`lock.Acquire` 得 `ErrLockHeld` 即返回，无重试路径（`internal/engine/closure.go:614` 直接传播错误）。knob 承诺一个不存在的特性，误导操作者以为可调配锁重试。删除（config 结构/校验/默认/env 绑定、lock 守卫登记与地板、config_test、config.example.yaml、configs/config.yaml 同步）。
+- `lock.ttl` **保留登记不接线**：配置默认 1h 而引擎硬编码 5m（`internal/wiring/wiring.go:86`）且 per-run runner 续期，接线会把崩溃后锁滞留窗口从 5m 放到 1h，属行为变更，留 owner 裁决。`audit.hash_chain`/`worm_storage`/`retention_days` 触及招标 M-02，`executor.*` 与计划驱动并发语义重叠或需深层接线——均留 owner。
+
 ### 修复（死契约面删除：proto 两死字段）
 
 - 承接死面审计，删除 `proto/levee.proto` 两个零消费字段：`ApplyResponse.plan`（四个 `&pb.ApplyResponse{` 构造器均不设 `Plan`，全仓零 `GetPlan()` 读取方，`cmd_apply.go` 只读 `RunId`/`Success`/`Message`/`Change`）与 `GetLogsRequest.until`（`GetLogs` 服务从不读 `Until`，REST 日志处理器只复制 `change_id`/`run_id`/`levels`/`since`/`limit`）。`internal/grpc/pb/levee.pb.go` 以钉版 protoc 27.0 重生成（字节一致）。被删字段本就零写入方，protojson 从不发送，线上字节不变。字段号留空隙不复用。

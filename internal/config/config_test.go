@@ -83,8 +83,6 @@ audit:
 
 lock:
   ttl: 30m
-  retry_interval: 2s
-  max_retry: 5
 
 credential:
   encryption: aes256-gcm
@@ -294,8 +292,6 @@ func TestLoad_DefaultsOnly(t *testing.T) {
 	assert.True(t, cfg.Audit.HashChain)
 	assert.True(t, cfg.Audit.WormStorage)
 	assert.Equal(t, time.Hour, cfg.Lock.TTL)
-	assert.Equal(t, 5*time.Second, cfg.Lock.RetryInterval)
-	assert.Equal(t, 10, cfg.Lock.MaxRetry)
 	assert.Equal(t, "aes256-gcm", cfg.Credential.Encryption)
 	assert.False(t, cfg.Notify.Webhook.Enabled)
 	assert.Equal(t, 3, cfg.Notify.Webhook.Retry)

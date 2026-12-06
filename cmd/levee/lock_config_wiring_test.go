@@ -18,8 +18,8 @@ package main
 // it to work.
 //
 // This guard does not decide what the right semantics are (wiring
-// lock.ttl / retry_interval / max_retry into the manager is a
-// product decision — it changes lock acquisition behaviour). It
+// lock.ttl into the manager is a product decision — it changes
+// lock acquisition behaviour). It
 // makes the inventory machine-checkable so the gap cannot grow
 // silently: a new field added to LockConfig turns this test red
 // until it is either wired or registered here with a reason.
@@ -53,9 +53,7 @@ import (
 // Keys are the selector the wiring check looks for, i.e.
 // `Lock.<Field>`.
 var knownUnwiredLockConfig = map[string]string{
-	"Lock.TTL":           "internal/lock hardcodes DefaultTTL = 1h (lock.go:49) and NewLockManager builds from that constant; lock.ttl is never consulted",
-	"Lock.RetryInterval": "no retry loop reads it; the lock manager's acquisition path does not consult lock.retry_interval",
-	"Lock.MaxRetry":      "no retry loop reads it; the lock manager's acquisition path does not consult lock.max_retry",
+	"Lock.TTL": "internal/lock hardcodes DefaultTTL = 1h (lock.go:49) and NewLockManager builds from that constant; lock.ttl is never consulted",
 }
 
 // lockConfigSelectors enumerates every field of LockConfig by
@@ -123,10 +121,12 @@ func TestKnownUnwiredLockConfigEntriesStillExist(t *testing.T) {
 
 // TestLockConfigInventoryIsNotEmpty keeps the probe from passing
 // vacuously: an empty selector list would make every assertion above
-// trivially true.
+// trivially true. LockConfig now carries a single field (ttl); the
+// retry_interval / max_retry knobs were deleted as dead (no consumer,
+// no retry loop to attach them to).
 func TestLockConfigInventoryIsNotEmpty(t *testing.T) {
 	selectors := lockConfigSelectors(t)
-	assert.GreaterOrEqual(t, len(selectors), 3,
+	assert.GreaterOrEqual(t, len(selectors), 1,
 		"the lock config inventory shrank — the probe no longer covers the "+
 			"fields it is supposed to police")
 }
