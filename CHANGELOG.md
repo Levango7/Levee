@@ -8,6 +8,11 @@
 
 - `TestSandboxRestartReplacesJobObject` 在 windows-latest 上把 `oldJob != newJob` 当作「旧 job 已替换」的证据，但 Windows 会复用已关闭的句柄数值——实测 `old == new == 0x314`，测试假红（PR #515 的纯文档改动被它挡住）。改为用 `DuplicateHandle` 钉住旧 job 对象，重启后用 `IsProcessInJob` 断言替换进程不在旧 job、在新 job；仅在句柄值未被复用时再断言旧句柄已关闭。产品重启逻辑未改，本批只修测试断言。
 
+### 测试（approval-expiry 生命周期 e2e）
+
+- 新增 `internal/grpc/approval_expiry_e2e_test.go`，补上此前只有单测覆盖的跨服务链：一条 `ExpiresAt` 已过的 pending high 审批 → `ExpirySweeper.SweepOnce` 持久化为 `StatusExpired` → 对过期记录 `Approve` 必报错（过期审批不可再被决定）→ `ChangeService.ApplyChange` 拒绝（运行永不达 `StatusApproved`）。生产已接 `ExpirySweeper`（`cmd_serve.go`），此前无 e2e 钉住「过期即不可授权」。
+- 必要的共享夹具修复：`kickoffStoreAdapter.ListPending` 此前手工映射丢 `ExpiresAt`，使 `CheckExpiry` 对零值跳过、每个 pending 记录看起来永不过期；改走 `approval.ApprovalFromState`（与 `Get` 同口径）让过期时间往返。变异验证：回退该映射 → e2e 转红。
+
 ### 修复（死契约面诚实化：proto 死字段 + 前端死 API 簇）
 
 - 六个 proto 字段声明了但**零 Go 读写方**：`ListChangesRequest.sort_by` / `sort_order`（网关刻意不解析 sortBy/sortOrder 查询参数）、`RetryHostRequest.clear_state`（`cmd_retry.go` 构建请求不带它）、`Plan.estimated_duration` / `Plan.potential_conflicts`、`Batch.wait_after`。新增 `internal/grpc/proto_dead_fields_guard_test.go` 扫描 cmd/+internal/（排除生成 pb 与测试）断言六字段名零出现，带已用字段锚点证非空。**不删字段**（wire 契约变更属 owner 决策，须同批重生成 wire.json 与前端守卫）；proto 源文件不加注记——CI 的 proto regenerate 检查强制 pb 与 proto 字节一致，本机 protoc 缺官方 well-known include 无法重生成，故注记面由 Go 守卫承担。
