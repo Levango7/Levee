@@ -3711,7 +3711,7 @@ levee restore --input /backup/levee-2026.sql --pg-dsn "postgres://user:pass@host
 ### 29.1 sqlreview
 
 对一批 SQL 语句按 LEVEE 变更治理规则集逐条打分，输出 pass / warn / fail 判定。
-这是数据库变更发布楔子的演示面：规则层 20 条全部自撰，解析器为嵌入的 Apache-2.0
+这是 LEVEE 内置 SQL 审核能力的演示面：规则层 20 条全部自撰，解析器为嵌入的 Apache-2.0
 组件（归属见根目录 NOTICE）。
 
 **用法**
