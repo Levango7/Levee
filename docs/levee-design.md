@@ -380,7 +380,7 @@ plan 阶段产出 `plan_hash = v2:sha256(workflow + 目标集 + 参数 + 批次�
 
 表：审批分级对照表
 
-> 枚举值以 `internal/approval` 为权威来源（生成表见 [`docs/leveelang-spec.md` 审批级别表](docs/leveelang-spec.md)，由 `internal/docgen` 生成并在 CI 校验）。本表为设计叙述版。
+> 枚举值以 `internal/approval` 为权威来源（生成表见 [`docs/leveelang-spec.md` 审批级别表](leveelang-spec.md)，由 `internal/docgen` 生成并在 CI 校验）。本表为设计叙述版。
 
 | 级别 | 枚举值 | 触发条件 | 审批人要求 | 超时 | 超时处理 |
 | --- | --- | --- | --- | --- | --- |
