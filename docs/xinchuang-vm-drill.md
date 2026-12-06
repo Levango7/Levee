@@ -241,3 +241,12 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
 - 升级：切到 v1.27.0-rc.1 发布二进制 sha256 `5f221399b41bed2388ed5c6a0bf40721b65e8bfb1e986465d1c699df5df742a6`，`levee system doctor` **healthy**；迁移记录新增 v11/v12/v13，表 14→16（含 `ai_proposal_acceptances`），旧 `runs/audit/steps/approvals/targets/credentials` 计数全部不变；旧 run 仍为 `rolled_back`，`audit verify` `valid=true`。
 - 升级后写入：用 RC 在同一库上再跑 drill，`run-fca060e0fd2b30dd` `approved → completed → rolled_back`，目标 `v1→v2→v1`；最终 `runs=2`、`audit=6`、`steps=4`、`approvals=2`，`audit/verify` 链 `valid=true`、`entriesVerified=6`。
 - 边界：**WSL2 用户态 ≠ 裸机**；A-4 未完成。SQLite 升级已验证；**PostgreSQL 升级未在本节实跑**（CI 的 PG 迁移/真实库测试是当前证据），不要外推。
+
+## 15. 2026-12-06 追加：跨代跳版升级 v1.23.0 / v1.25.0 → v1.27.0-rc.1（SQLite）
+
+结论先行：v1.23.0（schema **v9**）与 v1.25.0（schema **v10**）两个已发布二进制各自建库并产生真实变更/审计数据后，v1.27.0-rc.1 发布二进制都能在同一库上完成迁移、保留旧数据与审计链，并继续写入新变更。仍为 WSL2 用户态，**仅 SQLite**。
+
+- v1.23.0：资产 `levee_1.23.0_linux_amd64.tar.gz`，checksums 行 `c4e2e8def648a82b6b749790baf081fd972faa26c9d27b345b1dcc0a51425dfd` **OK**；二进制 sha256 `dd23d611e8b835f8992b4d0f42624d987a20191e93f7738ef5e2e1efd3e55925`，version `1.23.0` / commit `f3c1eda`；drill `run-7decb0ea1d910775`（`v1→v2→v1`）；库 `schema_version` 只有 **v9**，`runs=1/audit=3/steps=2/approvals=1/targets=1/credentials=1`。
+- v1.23 升级：RC 二进制 sha `5f221399…`，`system doctor` **healthy**；迁移记录新增 v10/v11/v12/v13，表 14→16（含 `ai_proposal_acceptances`），旧计数全部不变，旧 `audit verify valid=true`；RC 同库再跑 `run-d3d3d1268f6937a0`（`v1→v2→v1`），最终 `runs=2/audit=6/steps=4/approvals=2`，`entriesVerified=6 valid`。
+- v1.25.0：资产 checksums 行 `b21fef55f68b436ebfc6e5c82b8d733ba2b46b6b6351196c682fed57c3d3478f` **OK**；二进制 sha256 `7f6e91c41b34c6bad9d7da54ea808bd0047f991f9ff73afbc935ca04088108b1`，version `1.25.0` / commit `334bf2c`；drill `run-7824c4e433d17cb1`；库 `schema_version` 也是 **v10**（与 v1.26.1 同代）。升级→v13、旧数据/审计不变；RC 续写 `run-e2ee9baf979a35cd`，最终 `runs=2/audit=6`、`entriesVerified=6 valid`。
+- 边界：**WSL2 用户态 ≠ 裸机**；A-4 未完成。**仅 SQLite**；PostgreSQL 升级仍以 CI 的真实 PG 迁移测试为证据，本节不外推。
