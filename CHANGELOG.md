@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 修复（死契约面删除：proto 两死字段）
+
+- 承接死面审计，删除 `proto/levee.proto` 两个零消费字段：`ApplyResponse.plan`（四个 `&pb.ApplyResponse{` 构造器均不设 `Plan`，全仓零 `GetPlan()` 读取方，`cmd_apply.go` 只读 `RunId`/`Success`/`Message`/`Change`）与 `GetLogsRequest.until`（`GetLogs` 服务从不读 `Until`，REST 日志处理器只复制 `change_id`/`run_id`/`levels`/`since`/`limit`）。`internal/grpc/pb/levee.pb.go` 以钉版 protoc 27.0 重生成（字节一致）。被删字段本就零写入方，protojson 从不发送，线上字节不变。字段号留空隙不复用。
+- 审计同时澄清：前端 `ListChangesParams`/`StartChangeResponseDTO`/`ListTargetsParams`/`DiagnosticFindingDTO`/`StepRowDTO` 五导出**非死**——它们被 `index.ts` 内导出的 `changesApi`/`targetsApi`/`diagnosisApi`/`batchApi` 消费（视图真实调用），朴素「零外部 importer」判据是假阳性，不予删除。
+
 ### 修复（死契约面删除：proto 六死字段 + 前端三死导出）
 
 - 承接上批「死契约面诚实化」守卫，本批把已钉死的死面**删除**（wire 契约收缩，线上字节不变——被删字段本就零写入方，protojson 从不发送）。`proto/levee.proto` 移除六个字段：`ListChangesRequest.sort_by` / `sort_order`（网关刻意不解析 sortBy/sortOrder）、`RetryHostRequest.clear_state`（`cmd_retry.go` 不带它）、`Plan.estimated_duration` / `potential_conflicts`、`Batch.wait_after`。`internal/grpc/pb/levee.pb.go` 以钉版 protoc 27.0 + protoc-gen-go v1.36.12 + protoc-gen-go-grpc 1.6.2 重生成（字节一致，proto regenerate 检查通过）。
