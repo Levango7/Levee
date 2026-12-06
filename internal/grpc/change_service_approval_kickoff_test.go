@@ -104,10 +104,15 @@ func (a *kickoffStoreAdapter) ListPending(ctx context.Context) ([]*approval.Appr
 	}
 	out := make([]*approval.Approval, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, &approval.Approval{
-			ID: r.ID, RunID: r.RunID, Level: r.Level,
-			Status: approval.Status(r.Status), MinApprovers: 1,
-		})
+		// Map through ApprovalFromState (same as Get) so the
+		// expiry round-trips: a manual mapping that drops
+		// ExpiresAt makes every pending record look
+		// unexpiring to CheckExpiry.
+		ap, err := approval.ApprovalFromState(r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ap)
 	}
 	return out, nil
 }
