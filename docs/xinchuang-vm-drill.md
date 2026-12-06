@@ -231,3 +231,13 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
 - guest：同 §11/§12（Kylin Linux Advanced Server V10 (Sword)，`6.6.87.2-microsoft-standard-WSL2`，glibc 2.28，systemd 239，`is-system-running=running`）。
 - `levee system doctor`：**healthy**；变更 `run-64495cacf972aed6`，状态 `approved → completed → rolled_back`，回滚 run `rb-066f27fc17e44dc7`；目标文件 `v1 → v2 → v1`；快照文件内容 `v1`；`audit valid=true entriesVerified=3 unsealed=0`。
 - 边界不变：**WSL2 用户态 ≠ 裸机**；A-4 仍未完成。本节只证明**发布出来的 tarball** 与同一治理链在该用户态可运行。
+
+## 14. 2026-12-06 追加：v1.26.1 → v1.27.0-rc.1 升级验证（SQLite）
+
+结论先行：**用 v1.26.1 发布二进制建库并产生真实变更/审计数据后，v1.27.0-rc.1 发布二进制在同一个库上完成 v10→v13 迁移，旧数据与审计链保持有效，并能继续创建/执行/回滚新变更**。仍为 WSL2 用户态，不是裸机；**只覆盖 SQLite**，PostgreSQL 升级由 CI 的真实 PG 迁移测试覆盖，本节不外推。
+
+- v1.26.1 资产：`levee_1.26.1_linux_amd64.tar.gz`，`checksums.txt` 行 `e5c783e1b7d9670a3751baa3d4c70645e8c19c9b22579461cae8c85ec70e4a45` **OK**；解包二进制 sha256 `fbf4848c28c270573af6025d1fc949b88b9879790a043659831905f82d53ef93`，`levee version`=`1.26.1` / commit `700af73`。
+- 旧版建库+数据：同一 Kylin WSL2 用 v1.26.1 跑 drill，`run-4a32560bd69ce875` `approved → completed → rolled_back`，目标 `v1→v2→v1`；库 `schema_version` 只有 v10，`runs=1`、`audit=3`、`steps=2`、`approvals=1`、`targets=1`、`credentials=1`。
+- 升级：切到 v1.27.0-rc.1 发布二进制 sha256 `5f221399b41bed2388ed5c6a0bf40721b65e8bfb1e986465d1c699df5df742a6`，`levee system doctor` **healthy**；迁移记录新增 v11/v12/v13，表 14→16（含 `ai_proposal_acceptances`），旧 `runs/audit/steps/approvals/targets/credentials` 计数全部不变；旧 run 仍为 `rolled_back`，`audit verify` `valid=true`。
+- 升级后写入：用 RC 在同一库上再跑 drill，`run-fca060e0fd2b30dd` `approved → completed → rolled_back`，目标 `v1→v2→v1`；最终 `runs=2`、`audit=6`、`steps=4`、`approvals=2`，`audit/verify` 链 `valid=true`、`entriesVerified=6`。
+- 边界：**WSL2 用户态 ≠ 裸机**；A-4 未完成。SQLite 升级已验证；**PostgreSQL 升级未在本节实跑**（CI 的 PG 迁移/真实库测试是当前证据），不要外推。
