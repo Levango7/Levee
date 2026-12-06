@@ -140,6 +140,84 @@ func TestCheckUnknownActionSkipped(t *testing.T) {
 	assert.Empty(t, errs, "unknown actions should be skipped")
 }
 
+// TestCheckCompletedActionsRejectWrongUidType pins that the actions
+// whose signatures were completed on 2026-12-05 (the former
+// untypedActions registry) are load-bearing, not vacuous keys. The
+// ratchet test only proves a signature EXISTS; this proves it can
+// refuse. Note the checker's weak compatibility: a string-typed slot
+// accepts every type (TypeString stringifies), so the only slots that
+// can reject among the completed actions are the non-string ones —
+// here user.add/user.modify `uid` (TypeInt).
+func TestCheckCompletedActionsRejectWrongUidType(t *testing.T) {
+	cases := []struct {
+		name   string
+		module string
+		action string
+		args   map[string]any
+	}{
+		{"user.add uid bool", "user", "add", map[string]any{"name": "app", "uid": true}},
+		{"user.add uid list", "user", "add", map[string]any{"name": "app", "uid": []any{"1000"}}},
+		{"user.add uid map", "user", "add", map[string]any{"name": "app", "uid": map[string]any{"a": 1}}},
+		{"user.modify uid bool", "user", "modify", map[string]any{"name": "app", "uid": true}},
+		{"user.modify uid list", "user", "modify", map[string]any{"name": "app", "uid": []any{"1000"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wf := validTypedWorkflow()
+			wf.Steps[0].Module = tc.module
+			wf.Steps[0].Action = tc.action
+			wf.Steps[0].Args = tc.args
+			c := NewTypeChecker(nil, "")
+			errs := c.Check(wf)
+			require.NotEmpty(t, errs, "%s should refuse a wrong-typed uid", tc.name)
+			found := false
+			for _, e := range errs {
+				if e.ExpectedType != nil && e.ExpectedType.String() == "int" {
+					found = true
+				}
+			}
+			assert.True(t, found, "%s should report an int type mismatch", tc.name)
+		})
+	}
+}
+
+// TestCheckCompletedActionsAcceptCorrectTypes is the positive half: the
+// completed actions pass when args match the declared shapes, including
+// the weak-compatibility forms the runtime tolerates (uid as a numeric
+// string, which toIntString accepts).
+func TestCheckCompletedActionsAcceptCorrectTypes(t *testing.T) {
+	cases := []struct {
+		name   string
+		module string
+		action string
+		args   map[string]any
+	}{
+		{"file.template strings", "file", "template", map[string]any{"src": "t.conf", "dest": "/etc/t.conf", "mode": "0644"}},
+		{"pkg.remove name", "pkg", "remove", map[string]any{"name": "telnet"}},
+		{"user.add uid int", "user", "add", map[string]any{"name": "app", "uid": 1000, "shell": "/bin/sh"}},
+		{"user.add uid numeric string (weak)", "user", "add", map[string]any{"name": "app", "uid": "1000"}},
+		{"user.add uid float (weak)", "user", "add", map[string]any{"name": "app", "uid": 1000.0}},
+		{"user.remove name", "user", "remove", map[string]any{"name": "app"}},
+		{"user.modify name", "user", "modify", map[string]any{"name": "app", "home": "/home/app"}},
+		{"svc.start name", "svc", "start", map[string]any{"name": "nginx"}},
+		{"svc.enable name", "svc", "enable", map[string]any{"name": "nginx"}},
+		{"svc.disable name", "svc", "disable", map[string]any{"name": "nginx"}},
+		{"svc.reload name", "svc", "reload", map[string]any{"name": "nginx"}},
+		{"shell.script script", "shell", "script", map[string]any{"script": "echo hi"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wf := validTypedWorkflow()
+			wf.Steps[0].Module = tc.module
+			wf.Steps[0].Action = tc.action
+			wf.Steps[0].Args = tc.args
+			c := NewTypeChecker(nil, "")
+			errs := c.Check(wf)
+			assert.Empty(t, errs, "%s should type-check", tc.name)
+		})
+	}
+}
+
 // --- Batch strategy enum ---------------------------------------------------
 
 func TestCheckBatchStrategyValid(t *testing.T) {

@@ -242,10 +242,17 @@ func TestStartChangeConcurrentSameKeyExecutesOnce(t *testing.T) {
 	}
 	assert.Equal(t, 1, accepted, "exactly one caller may accept new work")
 	assert.Equal(t, callers-1, duplicates, "every other caller must observe the durable replay")
-	assert.Equal(t, int32(1), engine.calls.Load())
+	// StartChange launches execution in a goroutine and returns the 202 first;
+	// under load the goroutine may not have reached the engine yet. Wait for
+	// the accepted execution to arrive, then pin exactly-once after it settles.
+	require.Eventually(t, func() bool { return engine.calls.Load() >= 1 },
+		10*time.Second, 20*time.Millisecond,
+		"the accepted StartChange must reach the engine")
+	assert.Equal(t, int32(1), engine.calls.Load(), "the engine must be invoked exactly once")
 	close(engine.release)
 	waitForChangeStatus(t, svc, changeID, runstatus.StatusCompleted)
 	require.NoError(t, <-engine.finished)
+	assert.Equal(t, int32(1), engine.calls.Load(), "no replay or duplicate may re-invoke the engine")
 }
 
 func TestStartChangeValidatesIdempotencyKey(t *testing.T) {

@@ -80,6 +80,30 @@ func (s *PGStore) ListInventoryGroups(ctx context.Context) ([]*InventoryGroup, e
 	return out, rows.Err()
 }
 
+// ListInventoryGroupsForTenant is the TenantScopedListStore
+// capability: the tenant-scoped counterpart of ListInventoryGroups
+// with the predicate pushed into SQL.
+func (s *PGStore) ListInventoryGroupsForTenant(ctx context.Context, tenantID string) ([]*InventoryGroup, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, name, parent_id, created_at, tenant_id FROM inventory_groups WHERE tenant_id = $1 ORDER BY name`, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("state: list inventory groups for tenant: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []*InventoryGroup
+	for rows.Next() {
+		g := &InventoryGroup{}
+		var parent sql.NullString
+		if err := rows.Scan(&g.ID, &g.Name, &parent, &g.CreatedAt, &g.TenantID); err != nil {
+			return nil, fmt.Errorf("state: list inventory groups for tenant scan: %w", err)
+		}
+		g.ParentID = parent.String
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
 func (s *PGStore) DeleteInventoryGroup(ctx context.Context, id string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM inventory_groups WHERE id = $1`, id)
 	if err != nil {

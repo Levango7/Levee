@@ -155,7 +155,7 @@ levee --as bob   approve <run-id> --comment "lab drill"
   而不是等 nginx 起不来才发现。
 - **改坏了能还原**：改配置前先快照该文件，失败时按快照还原（不是"重装一遍"）。
 - **金丝雀是哪台**：由批次策略按 `--targets` 的顺序切出（`percent 50/100` →
-  先 1 台后 2 台）。`by-tag` 批次策略已从词表移除（`docs/leveelang-spec.md` §593），
+  先 1 台后 2 台）。`by-tag` 批次策略已从词表移除（`docs/leveelang-spec.md` §595），
   清单里的 `tier` 标签只是给人看的标注。**以 `plan --dry-run` 输出的每批目标为准**。
 
 ### A3 · web 配置回滚
@@ -331,7 +331,7 @@ levee -c /etc/levee/config.yaml plan <run-id> --targets 192.168.56.10    # 到�
 `deploy/lab/container-lab/README.md`）：
 
 - **CLI 本地路径不读 `channel.ssh.*` 配置**：`ssh.SetDefaultConfig(...)` 全仓
-  只有 `cmd/levee/cmd_serve.go:954` 一处调用，所以 `levee plan` /
+  只有 `cmd/levee/cmd_serve.go:1009` 一处调用，所以 `levee plan` /
   `levee apply --engine-enabled` 一律按包默认值走——**严格主机密钥校验**、
   读 `~/.ssh/known_hosts`。配置里写 `strict_host_check: false` 对本地路径
   **无效**。要在本地连没登记过的机器，先把主机密钥写进 `~/.ssh/known_hosts`

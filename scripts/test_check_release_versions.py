@@ -149,6 +149,33 @@ class GateRun(unittest.TestCase):
         rc, failures, _ = self.run_gate(readme="# LEVEE\n\n当前版本 1.19.0。\n")
         self.assertEqual(rc, 0, f"unexpected failures: {failures}")
 
+    def test_prerelease_readme_and_tag_match(self) -> None:
+        # A release candidate is a released tag too: the README must name it,
+        # and the rc suffix must survive the README regex.
+        tags = {"v1.18.0", "v1.19.0-rc.1"}
+        rc, failures, _ = self.run_gate(
+            tags=tags,
+            chart=chart_with_app_version("1.19.0-rc.1"),
+            values=values_with_tag("v1.19.0-rc.1"),
+            log="## [Unreleased]\n\n## [v1.19.0-rc.1] - 2026-12-05\n\n- rc\n",
+            readme=readme_with_version("1.19.0-rc.1"),
+        )
+        self.assertEqual(rc, 0, f"unexpected failures: {failures}")
+
+    def test_ga_release_sorts_after_its_prerelease(self) -> None:
+        # max(tags) must prefer v1.19.0 over v1.19.0-rc.1; otherwise the GA
+        # release can never satisfy rule 5 once its rc exists.
+        tags = {"v1.18.0", "v1.19.0-rc.1", "v1.19.0"}
+        rc, failures, _ = self.run_gate(
+            tags=tags,
+            chart=chart_with_app_version("1.19.0"),
+            values=values_with_tag("v1.19.0"),
+            log=("## [Unreleased]\n\n## [v1.19.0] - 2026-12-06\n\n- ga\n\n"
+                 "## [v1.19.0-rc.1] - 2026-12-05\n\n- rc\n"),
+            readme=readme_with_version("1.19.0"),
+        )
+        self.assertEqual(rc, 0, f"unexpected failures: {failures}")
+
     def test_v_prefix_difference_is_not_a_failure(self) -> None:
         # appVersion 按 Helm 惯例不带 v，image.tag 按发布拼写带 v —— 同一个版本号。
         rc, failures, _ = self.run_gate(chart=chart_with_app_version("1.19.0"),

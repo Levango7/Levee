@@ -297,8 +297,9 @@ const (
 	LE105 = "LE105" // target group resolved fewer hosts than min_count
 	LE106 = "LE106" // target group resolved more hosts than max_count
 	// LE107 withdrawn (2026-10-31): validation layer (validateTargetCaps in dsl)
-	// not implemented in current scope; will be re-registered when dsl layer
-	// receives the boundary declaration guard (see docs/blocked-items.md E-3).
+	// not implemented in current scope. No pending blocked-items row tracks it
+	// — the former E-3 designation was re-used on 2026-11-07 for the delivered
+	// plugin action three-state classification (docs/blocked-items.md 已交付段).
 
 	// Rollback errors (LE082)
 	LE082 = "LE082" // irreversible action not in allow_irreversible
@@ -376,8 +377,10 @@ var codeCatalogue = []CodeInfo{
 	{LE104, "dependency", "step depends_on references a step that does not exist", CompileError},
 	{LE105, "target", "target group resolved fewer hosts than min_count", CompileError},
 	{LE106, "target", "target group resolved more hosts than max_count", CompileError},
-	// LE107 withdrawn (2026-10-31): see errors.go note; will be re-registered
-	// when dsl.validateTargetCaps is implemented (docs/blocked-items.md E-3).
+	// LE107 withdrawn (2026-10-31): see errors.go note. No pending
+	// blocked-items row tracks it — the former E-3 designation was re-used
+	// on 2026-11-07 for the delivered plugin action three-state
+	// classification (docs/blocked-items.md 已交付段).
 	{LE082, "rollback", "irreversible action not in allow_irreversible", CompileError},
 	{LE092, "structure", "missing target block", CompileError},
 	{LE093, "structure", "missing step block", CompileError},

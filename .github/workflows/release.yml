@@ -97,14 +97,23 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: compute image tags
+        id: image-tags
+        shell: bash
+        run: |
+          {
+            echo "tags<<EOF"
+            python3 scripts/release_image_tags.py "${GITHUB_REF_NAME}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: |
-            ghcr.io/levango7/levee:${{ github.ref_name }}
-            ghcr.io/levango7/levee:latest
+          # `latest` only for stable tags; an RC must not move it.
+          tags: ${{ steps.image-tags.outputs.tags }}
           build-args: |
             VERSION=${{ github.ref_name }}
             COMMIT=${{ github.sha }}

@@ -2374,7 +2374,7 @@ levee serve [--addr <a>] [--http-addr <a>] [--tls-cert <c>] [--tls-key <k>] [--t
 | `--auth-token` | | 命名 Bearer token，格式 `name=secret`，可重复传入；`name` 成为认证后的操作主体（见下方多令牌身份） |
 | `--metrics-public` | `false` | 允许未鉴权访问 `/metrics`（默认：启用任一 token 后 `/metrics` 也要求 Bearer 鉴权） |
 | `--cors-origin` | 空（拒绝跨域） | REST 网关允许的 CORS 来源，可重复传入多个；传 `*` 表示允许所有来源 |
-| `--rate-limit` | `200` | REST 网关全局限流（req/s，令牌桶）；传负数关闭限流 |
+| `--rate-limit` | `200` | REST 网关与 gRPC 原生端口全局限流（req/s，令牌桶）；传负数关闭限流 |
 | `--rate-burst` | `400` | 令牌桶突发容量 |
 | `--cluster` | `false` | 启用集群模式（PostgreSQL 存储 + 集群协同，见下方说明） |
 | `--pg-dsn` | | PostgreSQL DSN（`--cluster` 时必填；只给本旗标而不给 `--cluster` 会拒绝启动，见下方"单节点 PostgreSQL"） |
@@ -2399,7 +2399,7 @@ levee serve [--addr <a>] [--http-addr <a>] [--tls-cert <c>] [--tls-key <k>] [--t
 - CORS 默认拒绝所有跨域请求；同源请求不受影响；需要跨域时用 `--cors-origin` 白名单
 - 限流触发时返回 HTTP 429 并附带 `Retry-After`
 - 每个 REST 响应携带 `X-Request-Id`（可由客户端传入复用）；gRPC 日志含 `request_id` 字段，支持链路关联
-- Linux 上插件沙箱经 cgroup v2 强制内存/CPU 限额（需 /sys/fs/cgroup 可写）；不可用时降级为仅墙钟超时并输出 WARN
+- Linux 上插件沙箱经 cgroup v2 强制内存/CPU 限额（需 /sys/fs/cgroup 可写）；Windows 上经 Job Object 强制作业内存、活动进程数与 CPU 速率（速率上限 100%，kill-on-close 清理进程树）；不可用或设置失败时降级为仅墙钟超时并输出 WARN
 
 **示例**
 

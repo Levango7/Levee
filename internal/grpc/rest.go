@@ -43,6 +43,7 @@ import (
 	"github.com/nexus/levee/internal/grpc/pb"
 	"github.com/nexus/levee/internal/permission"
 	"github.com/nexus/levee/internal/push"
+	"github.com/nexus/levee/internal/recommend/feedback"
 	"github.com/nexus/levee/internal/state"
 	"github.com/nexus/levee/internal/tenant"
 )
@@ -93,11 +94,17 @@ type ServeGatewayConfig struct {
 	MetricsPublic bool
 	// RatePerSec is the global token-bucket refill rate for the gateway.
 	// Zero selects DefaultRatePerSec; a negative value disables rate
-	// limiting entirely.
+	// limiting entirely. Ignored when RateLimiter is non-nil.
 	RatePerSec float64
 	// RateBurst is the token-bucket burst size. Zero selects
-	// DefaultRateBurst. Ignored when rate limiting is disabled.
+	// DefaultRateBurst. Ignored when rate limiting is disabled or
+	// RateLimiter is non-nil.
 	RateBurst int
+	// RateLimiter is the explicit token bucket shared with the native
+	// gRPC server. When non-nil it wins over RatePerSec/RateBurst, so
+	// both entry points draw from ONE bucket. nil lets the gateway
+	// construct its own bucket from RatePerSec/RateBurst.
+	RateLimiter *rate.Limiter
 	// ClusterEnabled announces that THIS process runs cluster coordination: a
 	// cluster manager exists, so membership, leases and the dispatch sweep are
 	// live. The gateway cannot discover this by itself — coordination is
@@ -155,6 +162,10 @@ type Gateway struct {
 	// gateService is optional; non-nil when ad-hoc gate verification is
 	// configured. Used by the POST /gates/verify endpoint (rest_gate.go).
 	gateService gateServiceHandler
+	// feedbackLearner owns learned knowledge candidates. Nil means the
+	// deployment did not enable effect learning; the /knowledge endpoints
+	// answer 503 rather than pretending there is nothing to curate.
+	feedbackLearner *feedback.FeedbackLearner
 
 	// limiterOnce lazily initialises the gateway-wide rate limiter so
 	// that BOTH route trees (RESTful "/" and legacy "/api/v1/") share a
@@ -258,6 +269,14 @@ func (gw *Gateway) SetMobileApproval(m mobileApprovalHandler) {
 // SetStore sets the backend store the gateway queries directly for endpoints
 // that do not map to a gRPC service (e.g. cluster status).
 func (gw *Gateway) SetStore(s state.Store) { gw.store = s }
+
+// SetFeedbackLearner registers the effect-learning learner whose candidates
+// the /knowledge routes expose for human curation. Nil leaves the routes
+// mounted but unable to answer (503), which is more honest than an empty list
+// that looks like "nothing was learned".
+func (gw *Gateway) SetFeedbackLearner(l *feedback.FeedbackLearner) {
+	gw.feedbackLearner = l
+}
 
 // AdmitPublicRun binds a self-authenticated public command to the run's
 // persisted tenant and checks that tenant before the command reads or mutates
@@ -570,6 +589,8 @@ func (gw *Gateway) restResourceHandlers() map[string]func(http.ResponseWriter, *
 		"agents":       gw.dispatchAgents,
 		"alerts":       gw.dispatchAlerts,
 		"conversation": gw.dispatchConversation,
+		"ai-change":    gw.dispatchAIChange,
+		"knowledge":    gw.dispatchKnowledge,
 		"audit": func(w http.ResponseWriter, r *http.Request, method, path string) {
 			gw.dispatchOperationalRest(w, r, "audit", method, path)
 		},
@@ -3505,24 +3526,37 @@ func corsMiddleware(origins []string, h http.Handler) http.Handler {
 	})
 }
 
+// NewRateLimiter builds a token bucket with the exact semantics
+// shared by the REST gateway and the native gRPC port: perSec zero
+// selects DefaultRatePerSec, burst zero selects DefaultRateBurst, and
+// a negative perSec disables limiting by returning nil. The
+// composition root uses one instance for both entry points.
+func NewRateLimiter(perSec float64, burst int) *rate.Limiter {
+	rps := perSec
+	b := burst
+	if rps == 0 {
+		rps = DefaultRatePerSec
+	}
+	if b == 0 {
+		b = DefaultRateBurst
+	}
+	if rps < 0 {
+		return nil
+	}
+	return rate.NewLimiter(rate.Limit(rps), b)
+}
+
 // sharedRateLimiter lazily initialises and returns the gateway-wide token
-// bucket shared by BOTH route trees. It returns nil when rate limiting is
+// bucket shared by BOTH route trees. An explicit RateLimiter installed by
+// the composition root wins, so the REST gateway and the native gRPC port
+// can draw from the same bucket. It returns nil when rate limiting is
 // explicitly disabled via a negative RatePerSec.
 func (gw *Gateway) sharedRateLimiter() *rate.Limiter {
+	if gw.cfg.RateLimiter != nil {
+		return gw.cfg.RateLimiter
+	}
 	gw.limiterOnce.Do(func() {
-		rps := gw.cfg.RatePerSec
-		burst := gw.cfg.RateBurst
-		if rps == 0 {
-			rps = DefaultRatePerSec
-		}
-		if burst == 0 {
-			burst = DefaultRateBurst
-		}
-		if rps < 0 {
-			// Explicitly disabled; leave gw.limiter nil.
-			return
-		}
-		gw.limiter = rate.NewLimiter(rate.Limit(rps), burst)
+		gw.limiter = NewRateLimiter(gw.cfg.RatePerSec, gw.cfg.RateBurst)
 	})
 	return gw.limiter
 }
@@ -3666,6 +3700,14 @@ func (gw *Gateway) authMiddleware(h http.Handler) http.Handler {
 			return
 		}
 		r = r.WithContext(withResolvedIdentity(r.Context(), id))
+		if id.Subject == AIProposalServiceSubject {
+			path := r.URL.Path
+			if path != "/ai-change/proposals" && !strings.HasPrefix(path, "/ai-change/proposals/") {
+				writeJSONError(w, http.StatusForbidden,
+					"AI proposal service credential is scoped to /ai-change/proposals and cannot call other APIs")
+				return
+			}
+		}
 		if !gw.cfg.TenantGuard.checkHTTP(w, r) {
 			return
 		}

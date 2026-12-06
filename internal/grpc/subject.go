@@ -81,7 +81,8 @@ func admitAssertedIdentity(ctx context.Context, asserted string) context.Context
 	if SubjectFromContext(ctx) != "" || asserted == "" {
 		return ctx
 	}
-	return ContextWithSubject(ctx, asserted)
+	ctx = ContextWithSubject(ctx, asserted)
+	return context.WithValue(ctx, credentialSourceKey{}, credentialSourceAssumed)
 }
 
 // creatorFromCtx resolves the identity a newly created change is OWNED by.

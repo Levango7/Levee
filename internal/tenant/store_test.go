@@ -271,8 +271,11 @@ func TestTenantStore_CredentialsAreIsolated(t *testing.T) {
 	mk(asACME(ctx), "c-acme")
 	mk(asGlobex(ctx), "c-globex")
 
-	// ListCredentials has no filter parameter in the base store, so the wrapper
-	// filters in memory. This is the assertion that makes that acceptable.
+	// ListCredentials has no filter parameter in the base store. When the
+	// underlying store volunteers the TenantScopedListStore capability (the
+	// real SQLiteStore does), the predicate is pushed into SQL; otherwise
+	// the wrapper filters in memory. Both paths must yield the same
+	// isolation guarantee. This is the assertion that makes it acceptable.
 	acmeCreds, err := s.ListCredentials(asACME(ctx))
 	require.NoError(t, err)
 	require.Len(t, acmeCreds, 1, "a tenant must not see another tenant's credential keys")

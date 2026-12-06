@@ -33,9 +33,8 @@
 <!-- 本块由 internal/docgen 实测 internal/ 下的 Go 源码生成，请勿手工编辑。 -->
 <!-- 口径：internal/ 下全部 .go 文件（含子包），排除 _test.go，物理行含空行。 -->
 <!-- 刷新：go run ./internal/docgen -->
-与编排直接相关的包（batch / cluster / dispatch / dsl / engine / executor / plan / wiring）共 **23364** 行非测试代码，
-`internal/` 非测试代码合计 **130157** 行 —— 编排占 **18.0%**。
-<!-- END GENERATED: code-scale -->
+与编排直接相关的包（batch / cluster / dispatch / dsl / engine / executor / plan / wiring）共 **23418** 行非测试代码，
+`internal/` 非测试代码合计 **132226** 行 —— 编排占 **17.7%**。<!-- END GENERATED: code-scale -->
 其余是支撑一套系统所需的
 平台能力：身份与授权（auth / permission ABAC / credential 加密 / tenant）、
 生命周期（calendar / backup / cluster 故障转移 / takeover）、
@@ -301,6 +300,6 @@ make cross-build  # 跨平台编译
 
 ## 版本
 
-当前版本 v1.26.1。MVP (3 个月) -> V1 (6 个月) -> V2 (12 个月)
+当前版本 v1.27.0-rc.1。MVP (3 个月) -> V1 (6 个月) -> V2 (12 个月)
 
 详见 [docs/mvp-tasks.md](docs/mvp-tasks.md) 与 [CHANGELOG.md](CHANGELOG.md)。

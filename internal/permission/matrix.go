@@ -38,6 +38,10 @@ const (
 	ActionCancel    = "cancel"
 	ActionView      = "view"
 	ActionAdmin     = "admin"
+	// ActionCurate permits publishing, rejecting and rolling back learned
+	// knowledge candidates. It is deliberately separate from apply: curating
+	// a pattern never grants it execution rights on a target.
+	ActionCurate = "knowledge:curate"
 )
 
 // Wildcard matches all teams or all environments when used as the team
@@ -58,6 +62,7 @@ var AllActions = []string{
 	ActionCancel,
 	ActionView,
 	ActionAdmin,
+	ActionCurate,
 }
 
 // Sentinel errors returned by the permission matrix.

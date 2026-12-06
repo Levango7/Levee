@@ -134,11 +134,11 @@ type Adapter interface {
 
 **CLI 命令**：
 ```bash
-levee alert serve --port 9090          # 启动告警接收服务
-levee alert list --status firing       # 查看活跃告警
-levee alert show <alert-id>            # 查看告警详情
-levee alert silence --match "host=web-01" --duration 30m  # 抑制告警
-levee alert history --days 7           # 告警历史
+levee alert serve --addr :9095         # 启动告警接收服务
+levee alert list --server <gateway-url>   # 查看活跃告警
+levee alert show <alert-id> --server <gateway-url>   # 查看告警详情
+levee alert silence add --match "host=web-01" --duration 30m   # 抑制告警
+levee alert history --server <gateway-url> --limit 50   # 告警历史
 ```
 
 ---

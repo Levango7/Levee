@@ -909,6 +909,14 @@ RESTful 风格，支持两套路径：
 | GET | `/changes/:id/approvals` | `/api/v1/ChangeService/GetApprovals` | 查看审批链 | — |
 | GET | `/changes/:id/ticket` | `/api/v1/ChangeService/GetDBChangeTicket` | 数据库变更发布单（SQL／审核／回滚／窗口／审批／执行／审计七段，只读）；加 `?format=markdown` 返回可归档文档、`?format=html`（可加 `&print=1`）返回同源的可打印单页 | `levee dbchange show` |
 | GET | `/changes/:id/events` | —（SSE；与 `WatchChange` 同源同序） | 实时事件流（`text/event-stream`，终态即收流，见 13.2b） | — |
+| POST | `/ai-change/proposals` | —（REST-only，ai-change/v1） | 接收 OpsMesh 高危 `ChangeProposal`：仅 `service:opsmesh` 凭据；持久幂等快照后创建真实 draft Change/计划，不批准不执行 | — |
+| GET | `/ai-change/proposals/:proposal_id` | —（REST-only，ai-change/v1） | 读取已接收提案的当前 `ProposalAcceptance`（`?revision=` 选择修订，同一服务身份与租户，不提供跨租户枚举） | — |
+| GET | `/knowledge/candidates` | —（REST-only） | 列出学习候选（`?status=pending/published/rejected/rolled_back&limit=`）；读需 `view`，未发布候选不参与推荐 | `levee knowledge list` |
+| GET | `/knowledge/candidates/:id` | —（REST-only） | 候选详情：适用条件、证据、当前版本与完整人工决策历史 | `levee knowledge show` |
+| POST | `/knowledge/candidates/:id/publish` | —（REST-only） | 人工发布候选进入正式知识库；需 `knowledge:curate` 与人类身份，body `{"reason":"...","expected_version":N}`，版本不匹配 409，落盘成功才返回成功 | `levee knowledge publish --expected-version N` |
+| POST | `/knowledge/candidates/:id/reject` | —（REST-only） | 人工拒绝候选；保留证据但不进入正式知识库；同样要求 `expected_version` 防止过期决策 | `levee knowledge reject --expected-version N` |
+| POST | `/knowledge/candidates/:id/rollback` | —（REST-only） | 回退已发布候选，立即从推荐目录移除；要求 `expected_version`，写盘失败时补偿内存/KB，不允许重启后复活 | `levee knowledge rollback --expected-version N` |
+| GET | `/knowledge/negative-samples` | —（REST-only） | 失败/回滚负样本（`?limit=`），不因未形成正样本而丢弃 | `levee knowledge negative` |
 | GET | `/alerts/stream` | —（SSE；与 `SubscribeAlerts` 同源） | 告警实时流（环快照先回放再转实时，见 13.2b） | — |
 | POST | `/changes/deeplink/approve` | — | 一键审批（移动端，一次性 token 认证，见 13.3） | — |
 | POST | `/changes/deeplink/reject` | — | 一键驳回（移动端，一次性 token 认证，见 13.3） | — |

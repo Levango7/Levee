@@ -174,7 +174,7 @@ func TestGeneratePlan_RefusesSloAtPostBatchWithoutAnEndpoint(t *testing.T) {
 	err := planWorkflow(t, sloPostBatchWorkflow)
 	require.Error(t, err, "an slo check with no Prometheus endpoint must not plan")
 	assert.True(t, errors.Is(err, engine.ErrGateNotExecutable), "%v", err)
-	assert.Contains(t, err.Error(), "requires verify.prometheus_url", err.Error())
+	assert.Contains(t, err.Error(), "requires a Prometheus URL", err.Error())
 }
 
 // TestGeneratePlan_CmdAndProbeGatesAreNeverRefused keeps the refusal from

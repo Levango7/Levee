@@ -84,6 +84,8 @@ import (
 	"github.com/nexus/levee/internal/tracing"
 	"github.com/nexus/levee/internal/wiring"
 
+	"golang.org/x/time/rate"
+
 	"github.com/spf13/cobra"
 )
 
@@ -104,8 +106,9 @@ var (
 	// serveOptCORSOrigins lists allowed CORS origins for the REST gateway.
 	// Empty means no cross-origin access unless --insecure is set.
 	serveOptCORSOrigins []string
-	// serveOptRateLimit / serveOptRateBurst configure the REST gateway's
-	// global token bucket. A negative --rate-limit disables limiting.
+	// serveOptRateLimit / serveOptRateBurst configure the global
+	// token bucket shared by the REST gateway and the native gRPC
+	// port. A negative --rate-limit disables limiting.
 	serveOptRateLimit float64
 	serveOptRateBurst int
 
@@ -207,8 +210,8 @@ func newServeCmd() *cobra.Command {
 	cmd.Flags().StringVar(&serveOptToken, "token", "", "Bearer token required from clients (empty = no auth)")
 	cmd.Flags().BoolVar(&serveOptInsecure, "insecure", false, "Allow running without --token and with wildcard CORS (development only)")
 	cmd.Flags().StringSliceVar(&serveOptCORSOrigins, "cors-origin", nil, "Allowed CORS origins for the REST gateway (repeatable)")
-	cmd.Flags().Float64Var(&serveOptRateLimit, "rate-limit", grpc.DefaultRatePerSec, "REST gateway rate limit (req/s); negative disables")
-	cmd.Flags().IntVar(&serveOptRateBurst, "rate-burst", grpc.DefaultRateBurst, "REST gateway rate burst size")
+	cmd.Flags().Float64Var(&serveOptRateLimit, "rate-limit", grpc.DefaultRatePerSec, "Global rate limit (req/s) for the REST gateway and the native gRPC port (token bucket); negative disables")
+	cmd.Flags().IntVar(&serveOptRateBurst, "rate-burst", grpc.DefaultRateBurst, "Token bucket burst size (REST gateway and native gRPC port)")
 	cmd.Flags().BoolVar(&serveOptCluster, "cluster", false, "Enable cluster mode (PostgreSQL store + cluster coordination)")
 	cmd.Flags().StringVar(&serveOptPGDSN, "pg-dsn", "", "PostgreSQL DSN (required with --cluster; must equal database.dsn when that is set; refused without --cluster)")
 	cmd.Flags().StringVar(&serveOptNodeID, "node-id", "", "Cluster node ID (required with --cluster)")
@@ -591,7 +594,7 @@ func stopServeChatOps(mgr *chatops.BotManager) {
 // engine never saw (serve passed no KnowledgeBase, the engine built a
 // private one), so the learning loop was silently open. The learner persists
 // under the data dir so learned patterns survive a restart.
-func buildServeKnowledgeBase(cfg *config.Config, changeSvc *grpc.ChangeService) *recommend.KnowledgeBase {
+func buildServeKnowledgeBase(cfg *config.Config, changeSvc *grpc.ChangeService) (*recommend.KnowledgeBase, *feedback.FeedbackLearner) {
 	kb := recommend.NewKnowledgeBaseWithDefaults()
 	persistPath := ""
 	if cfg != nil {
@@ -604,7 +607,7 @@ func buildServeKnowledgeBase(cfg *config.Config, changeSvc *grpc.ChangeService) 
 	if changeSvc != nil {
 		changeSvc.SetFeedbackLearner(learner)
 	}
-	return kb
+	return kb, learner
 }
 
 // buildServeLLMClient constructs the LLM client from the ai.llm config
@@ -957,8 +960,11 @@ func runServe(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	// 3c. Build server options.
-	serverOpts, tlsCfg, err := buildServeServerOpts(svcs, token, namedTokens, oidcVerifier)
+	// 3c. Build server options. One token bucket is shared by the
+	// REST gateway and the native gRPC port, so --rate-limit is a
+	// process-wide capacity rather than two independent budgets.
+	rateLimiter := grpc.NewRateLimiter(serveOptRateLimit, serveOptRateBurst)
+	serverOpts, tlsCfg, err := buildServeServerOpts(svcs, token, namedTokens, oidcVerifier, rateLimiter)
 	if err != nil {
 		return err
 	}
@@ -1043,8 +1049,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		Sessions:      sessionMgr,
 		TenantGuard:   tenantGuard,
 		MetricsPublic: serveOptMetricsPublic,
-		RatePerSec:    serveOptRateLimit,
-		RateBurst:     serveOptRateBurst,
+		RateLimiter:   rateLimiter,
 	}, svcStore, svcs.gateSvc, clusterMgr)
 	// The REST-only endpoints (/system/batch-status, /system/change-trend, ...)
 	// are dispatched by the gateway itself, not by a service, so the policy
@@ -1056,6 +1061,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 	gw.SetAgents(svcs.agentSvc)
 	gw.SetMobileApproval(mobileSvc)
 	gw.SetConversationEngine(svcs.convEngine)
+	gw.SetFeedbackLearner(svcs.feedbackLearner)
 
 	// 5e. Self-observability: expose the process-wide metrics collector as
 	//     Prometheus text format on the gateway mux. The route is gated
@@ -1206,6 +1212,10 @@ type serveServices struct {
 	convSvc    *grpc.ConversationService
 	convEngine *conversation.ConversationEngine
 	mobileSvc  *approval.MobileApprovalService
+	// feedbackLearner owns candidate knowledge; handed back so the REST
+	// gateway can expose human curation without constructing a second
+	// learner over the same feedback.json.
+	feedbackLearner *feedback.FeedbackLearner
 	// gateSvc is the ad-hoc gate verification service (POST
 	// /gates/verify); nil when the execution engine is not wired.
 	gateSvc *grpc.GateService
@@ -1235,6 +1245,18 @@ type serveServices struct {
 // outgrown the lint budget: the behaviour here is the same code, but an
 // enabled-but-unusable notify.webhook channel now comes back as an error so the
 // caller can refuse the boot instead of installing a channel that never delivers.
+// resolveGatePrometheusURL resolves the Prometheus HTTP base URL
+// the slo verification gates query. The explicit CLI flag
+// --engine-gate-prometheus wins; when it is empty the
+// verify.prometheus_url config key is the fallback. Both empty
+// yields the empty string, which keeps slo gates fail-closed.
+func resolveGatePrometheusURL(flagURL, configURL string) string {
+	if flagURL != "" {
+		return flagURL
+	}
+	return configURL
+}
+
 func buildEngineServeOptions(cfg *config.Config, store state.Store,
 	credResolver *serveCredentialResolver, execGuard *cluster.ExecutionGuard,
 	approvalSvc *approval.Service, notifyMgr *notify.NotificationManager) ([]wiring.Option, error) {
@@ -1248,9 +1270,10 @@ func buildEngineServeOptions(cfg *config.Config, store state.Store,
 	if serveOptEngineMaxParallel > 0 {
 		opts = append(opts, wiring.WithMaxParallelRuns(serveOptEngineMaxParallel))
 	}
-	if serveOptEngineGatePrometheus != "" {
-		opts = append(opts, wiring.WithGatePrometheusURL(serveOptEngineGatePrometheus))
-		log.Info("execution engine slo gates will query Prometheus", "url", serveOptEngineGatePrometheus)
+	gatePrometheusURL := resolveGatePrometheusURL(serveOptEngineGatePrometheus, cfg.Verify.PrometheusURL)
+	if gatePrometheusURL != "" {
+		opts = append(opts, wiring.WithGatePrometheusURL(gatePrometheusURL))
+		log.Info("execution engine slo gates will query Prometheus", "url", gatePrometheusURL)
 	} else {
 		log.Info("execution engine slo gates have no Prometheus URL: declared slo gates fail closed")
 	}
@@ -1840,7 +1863,8 @@ func buildServeServices(ctx context.Context, store state.Store, runEvents *wirin
 	// ai.llm section is enabled. Split out of this function (whose cyclomatic
 	// complexity sits at the lint budget) — see installServeDiagnosisReasoner.
 	installServeDiagnosisReasoner(diagSvc, cfg)
-	convEngine, convErr := newServeConvEngine(cfg, changeSvc, buildServeKnowledgeBase(cfg, changeSvc))
+	kb, feedbackLearner := buildServeKnowledgeBase(cfg, changeSvc)
+	convEngine, convErr := newServeConvEngine(cfg, changeSvc, kb)
 	if convErr != nil {
 		return serveServices{}, convErr
 	}
@@ -1864,7 +1888,7 @@ func buildServeServices(ctx context.Context, store state.Store, runEvents *wirin
 		// permission on the target's environment, like the engine's
 		// own dial. Without an authorizer the endpoint keeps the
 		// deployment-wide no-policy default every other service uses.
-		gateSvc = grpc.NewGateService(store, eng.Dial, serveOptEngineGatePrometheus).
+		gateSvc = grpc.NewGateService(store, eng.Dial, resolveGatePrometheusURL(serveOptEngineGatePrometheus, cfg.Verify.PrometheusURL)).
 			WithAuthorizer(authzSvc)
 	}
 	return serveServices{
@@ -1872,7 +1896,8 @@ func buildServeServices(ctx context.Context, store state.Store, runEvents *wirin
 		auditSvc: auditSvc, systemSvc: systemSvc, alertSvc: alertSvc,
 		inventorySvc: inventorySvc, agentSvc: agentSvc,
 		diagSvc: diagSvc, convSvc: convSvc, convEngine: convEngine, mobileSvc: mobileSvc,
-		gateSvc: gateSvc, authzSvc: authzSvc, chatOpsMgr: chatOpsMgr,
+		feedbackLearner: feedbackLearner,
+		gateSvc:         gateSvc, authzSvc: authzSvc, chatOpsMgr: chatOpsMgr,
 		approvalSvc: approvalSvc, notifyMgr: notifyMgr,
 	}, nil
 }
@@ -1942,7 +1967,7 @@ func reconcileCredentialsWithRegistry(a *authz.Authorizer, namedTokens []grpc.To
 // buildServeServerOpts assembles the gRPC server options (services, auth,
 // TLS) and returns the TLS config alongside them — runServe inspects it for
 // the plaintext-traffic warning. Split out of runServe; behaviour unchanged.
-func buildServeServerOpts(svcs serveServices, token string, namedTokens []grpc.TokenIdentity, oidcVerifier *auth.Verifier) ([]grpc.Option, *tls.Config, error) {
+func buildServeServerOpts(svcs serveServices, token string, namedTokens []grpc.TokenIdentity, oidcVerifier *auth.Verifier, rateLimiter *rate.Limiter) ([]grpc.Option, *tls.Config, error) {
 	serverOpts := []grpc.Option{
 		grpc.WithListenAddr(serveOptAddr),
 		grpc.WithChangeService(svcs.changeSvc),
@@ -1967,6 +1992,13 @@ func buildServeServerOpts(svcs serveServices, token string, namedTokens []grpc.T
 	if tlsCfg != nil {
 		serverOpts = append(serverOpts, grpc.WithTLS(tlsCfg))
 	}
+	// Native gRPC port rate limiting, wired after the options
+	// above: the composition root passes the SAME token bucket
+	// the REST gateway draws from, so --rate-limit is one
+	// process-wide budget (0 = defaults, negative = disabled).
+	// This closes the bypass where a direct :9090 client
+	// skipped the gateway's rate limit.
+	serverOpts = append(serverOpts, grpc.WithRateLimiter(rateLimiter))
 	return serverOpts, tlsCfg, nil
 }
 

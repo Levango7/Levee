@@ -48,6 +48,7 @@ func newPGTestStore(t *testing.T) (*PGStore, func()) {
 	// truncating a table the cluster package's membership tests own (and are
 	// actively writing) makes them time out. No state test reads that table.
 	truncateTables := []string{
+		"ai_proposal_acceptances",
 		"audit", "credentials", "locks", "approvals", "trace", "steps",
 		"batches", "runs", "targets", "inventory_groups",
 	}

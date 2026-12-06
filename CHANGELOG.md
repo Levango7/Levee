@@ -4,6 +4,104 @@
 
 ## [Unreleased]
 
+### 修复（verify.prometheus_url 死键接线）
+
+- `verify.prometheus_url` 此前是被解析、文档化但**零生产读取方**的死键（#507 登记为已知未接线，#508 把错误串改指 `--engine-gate-prometheus` 旗标）。本笔把它接成生效配置来源：`cmd/levee/cmd_serve.go` 新增 `resolveGatePrometheusURL`——`--engine-gate-prometheus` 旗标显式优先，`verify.prometheus_url` 配置文件回退，均空则 slo 门禁继续失败关闭；解析结果同时喂给引擎侧 `wiring.WithGatePrometheusURL` 与 REST 网关侧 `grpc.NewGateService`（此前两处都只消费裸旗标）。`cmd/levee/verify_config_wiring_test.go` 移除 `Verify.PrometheusURL` 的「已知未接线」登记（字段已接线），并新增 `TestResolveGatePrometheusURL` 钉住优先级（旗标赢 / 配置回退 / 均空→空）。
+- 三处 slo 错误串与 `internal/engine/step_gates.go` 两处注释同步改指双来源（`--engine-gate-prometheus` 或 `verify.prometheus_url`），五处测试断言同步更新；`docs/gates.md` 的配置指针与错误串引用同步订正（`verify.prometheus_url` 不再是「无消费者」，:179 对旧错误串的引用同时消 stale）。
+
+### 修复（死导出 API 诚实守卫：五族零生产调用方）
+
+- 五族导出的生产 API 编译并自带测试，但**零生产调用方**——读者会误以为已接线/已注册。新增五个守卫各钉一族（均不改生产代码）：`internal/permission` 的 8 个 Check* 便捷包装 + `AllowAny`/`AllowAll`（真实授权路径是 `Check`/`Allow`）；`internal/alert` 的 Nagios/Zabbix 适配器（生产只注册 prometheus/custom）；`internal/notify` 的 `RollbackNotifier.NotifyTriggered`/`NotifySucceeded`（回滚通知只覆盖失败/部分失败）；`internal/verify` 的 18 个选项构造器（门禁恒跑默认值，已用的 `WithSLOSource`/`WithSLOTimeout` 等除外）；`internal/conversation` 的 `IMAdapter.BroadcastToChannel`/`SendCardToChannel`（平台不主动推送）。接线/注册任一者均是产品决策，本批只登记死状态防静默复辟。
+
+### 修复（verify/tracing 死字段登记与文档订正）
+
+- `verify.prometheus_url` 是死字段：`VerifyConfig.PrometheusURL` 被解析并文档化（`config.example.yaml`），但**零生产读取方**——SLO 门禁运行时的 Prometheus 地址来自 `--engine-gate-prometheus` 旗标（`cmd_serve.go` → `wiring.WithGatePrometheusURL`），不是这个配置键。新增 `cmd/levee/verify_config_wiring_test.go` 反射登记该字段为「已知未接线」防静默复辟；`docs/gates.md` 两处把 `verify.prometheus_url` 写成生效配置键的假声明订正为指向旗标。**未做**：运行时错误串（`internal/engine/step_gates.go`、`internal/grpc/rest_gate.go`、`internal/wiring/plan.go`）仍指向该死键——它们被 `gate_executability_test` / `gate_position_wiring_test` / `plan_gate_refusal_test` 钉住，改动须 owner 拍板（接线该键或改串指向旗标），本笔只在板面登记此 follow-up。
+- `tracing.endpoint` 是「plumbed but ignored」字段：`cmd_serve.go` 把 `cfg.Tracing.Endpoint` 传入 `tracing.Config`，但 `internal/tracing` 包内零读取方（`tracing.go` 注释自承「reserved for the future OTLP exporter and ignored」）。新增 `internal/tracing/endpoint_unwired_guard_test.go` 钉住包内零读取；`docs/deployment.md` 把 `endpoint` 列为生效旋钮的表述订正为「为未来 OTLP 预留、当前被忽略」。不实现 OTLP（产品决策）。
+### 修复（slo 门禁错误串指向死配置键）
+
+- 三处 slo 门禁错误串此前指向 `verify.prometheus_url`——一个被解析、文档化但**零生产读取方**的配置键（上一笔已登记为已知未接线）。真实来源是 `--engine-gate-prometheus` 旗标（`cmd_serve.go` → `wiring.WithGatePrometheusURL` 供引擎，`grpc.NewGateService` 供 REST 网关）。本笔把错误串与注释改指旗标：`internal/engine/step_gates.go`（错误串 + 两处注释）、`internal/grpc/rest_gate.go`、`internal/wiring/plan.go`（去掉死键、保留旗标）。同步更新五处测试断言（`gate_executability_test`、`gate_position_wiring_test`、`step_gates_test`、`plan_gate_refusal_test`）。零行为变更——只改措辞，判定逻辑与失败关闭语义不变。
+
+### 修复（配置面与文档的「假旋钮 / 陈旧调用」诚实化）
+
+- `lock.*`（`ttl` / `retry_interval` / `max_retry`）与 `executor.*`（`default_concurrency` / `max_concurrency` / `connect_timeout` / `exec_timeout` / `rate_limit.{per_target,per_channel,global}`）共 11 个旋钮在加载时被校验、默认化与 `LEVEE_*` 环境绑定，但**零生产消费者**——锁管理器硬编码 `DefaultTTL = 1h`，执行器用自有默认值。新增 `cmd/levee/lock_config_wiring_test.go` 与 `executor_config_wiring_test.go` 反射枚举各自配置面并登记「已知未接线」及理由，防静默复辟；不接线、不删字段（接线是产品决策）。
+- `docs/opsmesh-integration-design.md` 的 `levee alert …` CLI 块五处旗标与真实注册不符（`--port`→`--addr`、`--status`→仅 `--server`、`silence` 叶子→`silence add` 子命令、`--days`→`--server/--limit`）；订正并把该文件加入 `cli_reference_flags_test.go` 的扫描列表（此前无任何 CI 打开过它）。
+- 新增诚实守卫钉住「无生产调用方」现状：`internal/approval/setconfig_unwired_guard_test.go`（`LevelManager.SetConfig` 仅测试调用，docgen 生成的审批级表据此声称默认值即真实行为）与 `internal/lock/production_callers_guard_test.go`（`CheckAndAcquire` / `CleanExpired` 仅测试调用，包文档宣传的预检与过期清扫生产从不运行）。守卫变红即要求同步重生成文档，不擅自接线。
+
+### 修复（StartChange 并发用例的异步窗口）
+
+- `TestStartChangeConcurrentSameKeyExecutesOnce` 不再在 12 个 `StartChange` 返回后立刻断言 engine 调用次数：`StartChange` 先返回 202、执行在 goroutine 里，macOS 负载下 goroutine 可能尚未到达 engine（实测一次 expected 1 / actual 0，rerun 转绿）。改为 `require.Eventually` 等 engine 到达，并在执行结束后再钉 exactly-once（1）；本机 50 次连跑通过。
+
+### 修复（alert CLI 远端调用无超时 + 非法 server URL 可 panic）
+
+- `levee alert list` / `silence add` / `silence remove` / `history` 使用 `http.Get` / `http.Post` / `http.DefaultClient`：默认客户端没有超时，网关半开时命令会无限挂起。现统一走包内 `alertHTTPClient`（30s，与 knowledge CLI 对齐）。
+- `silence remove` 的 `http.NewRequest` 错误原先被丢弃；`--server` 非法（如 `http://[::1`）会得到 nil request，随后客户端调用 panic。现在显式返回 `build request` 错误。新增超时与非法 URL 回归测试。
+
+### 修复（alert silence add 的远端响应错误被吞）
+
+- `levee alert silence add --server` 在 201 响应体无法解码时原先打印 `{"data": null}` 并以 0 退出——规则可能已在网关上创建，却没有任何失败信号；非 201 错误路径的 body 读取错误也被吞成空消息。现在 `io.ReadAll`、`json.Unmarshal` 与错误体读取失败均返回显式错误。新增远端 add happy-path 与不可解码 201 的回归测试。
+
+### 修复（audit export CSV 的写错误被吞）
+
+- `levee audit export --format csv` 原先 `defer csv.Writer.Flush()` 不检查 `Error()`：底层 writer 在 Flush 时失败（磁盘满、管道断开）仍返回成功并留下截断文件。现在 Flush 后显式检查并返回错误；新增失败 writer 回归测试与 detail 含逗号/引号/换行的转义回归测试。仅错误路径与测试，不改 CSV 列与输出内容。
+
+### 修复（发布镜像 latest 只跟稳定 tag）
+
+- `release.yml` 的 image job 原先把 `:latest` 无条件推到每个 tag，切 `v1.27.0-rc.1` 时 GHCR `latest` 被 RC 覆盖。现由 `scripts/release_image_tags.py` 计算 tag 列表：`latest` 只在 ref 不含 `-`（稳定版）时追加；脚本带 5 条单测。已发布的 RC 不追溯重打 latest，下一个稳定 tag 纠正。
+
+### 修复（编译期类型表补全：10 个动作退出豁免）
+
+- `internal/dsl` 的动作签名表此前对 10 个可执行动作（`file.template`、`pkg.remove`、`user.add` / `user.remove` / `user.modify`、`svc.start` / `svc.enable` / `svc.disable` / `svc.reload`、`shell.script`）只登记豁免、不做编译期参数类型检查，错误参数类型推迟到运行期才暴露。本笔按各模块运行时校验器补齐签名并清空豁免注册表（保留机制供未来动作使用）。签名推导：`file.template` 收 src/dest/mode/owner/group（`vars` 为异构 `map[string]any`，类型系统无 any 值 map 且空 map 字面量会被 `TypeMap` 误拒，留运行时）；`user.*` 的 `groups` 为 `string | []string` 联合，类型系统无联合类型，留运行时；`uid` 按规范为 int（弱兼容收数值字符串）。**未做**「拒绝未知参数」（行为变更，另立项）。
+- 新增守卫测试：`TestCheckCompletedActionsRejectWrongUidType` / `TestCheckCompletedActionsAcceptCorrectTypes` 证明补全的签名非空键（能拒错的 `uid` 类型、能收正确类型，含弱兼容数值字符串）；ratchet 的豁免注册表现为空。
+
+### 修复（配置守卫：审计旋钮「已知未接线」入账）
+
+- `cmd/levee/d11_config_wiring_test.go` 新增审计配置面守卫：反射枚举 `AuditConfig` 全部字段，每个字段要么被生产代码消费、要么登记进 `knownUnwiredAuditConfig` 并写明理由。实测 `hash_chain` / `worm_storage` / `retention_days` 三个旋钮均被加载时校验、默认化与 `LEVEE_*` 环境绑定，但**零生产消费者**——审计哈希链由 `internal/audit.HashChainBuilder` 无条件构建、WORM 由存储层触发器（`internal/state/migrate.go` `worm_prevent_*`）无条件强制、留存无老化/清理消费者。接线或删除是产品决策（改变防篡改保证、触及招标 M-02 审计留存要求），本笔只登记「已知未接线」防静默复辟，不接线、不删字段。
+
+### 文档（卫生订正）
+
+- `internal/errors/errors.go` 与 `internal/plan/targetcaps.go` 三处注释指向的「blocked-items E-3」已过期（E-3 现指插件动作三态分类）；订正为自足陈述：LE107 于 2026-10-31 撤回、无待办行承接。
+- `docs/mvp-tasks.md` 附录B 周次表由 12 周基线改为方案 B 的 16 周（W1-W4 缓冲 + W5-W16 各阶段后延 4 周），第 5 章里程碑周次同步（M1→W8、M2→W11、M3→W14、M4→W16），并注明第 3 章任务表周次列保留基线编号；`docs/review-report.md` P1-05 残留销账。
+- `scripts/check_blocked_items.py` 的行数注释由过期的「14 行」订正为实测 23 行。
+
+## [v1.27.0-rc.1] - 2026-12-05
+
+> **发布状态：预发布（release candidate）。** 用于受控试点/POC，不是 GA；A-4 裸机安装、A-5 多节点浸泡与 D-2 运营资产仍未闭合。
+
+### 修复（CI 稳定性：插件沙箱重启用例）
+
+- `TestSandboxRestartReplacesJobObject` 改为 `AppendHostEnv` 注入 marker 变量，不再用只含 marker 的 stripped env 启动 `cmd.exe`；等待窗口从 10s 放宽到 20s。现象是 windows-latest 上 `Condition never satisfied`（本机 50 次连跑通过，旧 runner 曾通过）；产品重启逻辑未改，本批只修测试载体。
+
+### 修复（Repro Probe 自身状态泄漏，非产品缺陷）
+
+- `browser-check-probe.sh` 现在每轮启动全新 mock gateway。gateway 是有状态的：7z 用例在 round 1 把 `run-1004` 从 `approved` 改成 `running`；复用进程时 round 2 起打开的是已开始的变更，`开始执行` 按钮自然不存在。2026-11-28..12-03 连续 5 天的 `run-1 全过 / run-2..5 同一行失败` 是这个状态泄漏，不是 disabled 按钮竞态；master 上 `7123318` 的 enabled 等待修不了它。
+- 失败分类从裸 `grep "settle"` 收窄为 `settle timeout after`，避免普通断言失败被误记成模式 A。结构守卫新增“每轮隔离 gateway”与精确 settle 判据两条断言。
+
+### 新增（P0-4：学习候选人工策展）
+
+- 反馈学习不再把单次成功直接写成正式知识：成功只生成 `pending` 候选及适用条件、来源证据；只有人工发布后才进入推荐 KnowledgeBase。旧版快照中的自动学习模式升级时隔离为待审候选，不再自动恢复为正式知识。
+- 候选状态机覆盖 `pending/published/rejected/rolled_back`：发布版本递增，回退立即从推荐目录移除，完整保留操作人、理由、时间与历史；写决策必须携带 `expected_version`，过期请求返回 409；快照写盘失败不得报告成功，内存/KB 补偿后重启不得复活已撤销知识。失败/回滚作为负样本独立保留，不生成正样本。
+- 新增 `GET /api/v1/knowledge/candidates`、`GET .../negative-samples` 与 `publish/reject/rollback` 路径；`levee knowledge list/show/publish/reject/rollback/negative` 走同一在线学习者，不在运行中的服务背后改写 `feedback.json`。
+- 新增 `knowledge:curate` 权限，读候选需 `view`，写决策需策展权限；`service:` 身份不得代替人类做最终发布。候选决策目前持久化于学习快照，**未接入防篡改审计哈希链**，不把该快照当作审计权威。
+
+### 新增（P0-3：AI ChangeProposal 接收与真实 Change/Plan）
+
+- `POST /api/v1/ai-change/proposals`：持久 `ai_proposal_acceptances`（tenant+proposal_id+revision 唯一、idempotency key 唯一、编译租约+fencing），同键同内容重放返回同一 Change，同键异内容 409；`GET .../{proposal_id}?revision=` 返回当前 Acceptance。
+- 接收后走真实 `CreateChange → PlanChange`：创建 draft Change 并持久计划/审批链，不自动批准、不自动执行；无执行引擎或计划失败时返回 `state=needs_repair`，不伪造 `plan_hash`、审批或 `manifest_digest`。
+- 仅接受绑定到 `service:opsmesh` 的**静态命名令牌**（OIDC/session/dev-mode 同名字符串一律拒绝），且该凭据只能访问 `/ai-change/proposals` 的 REST 读写，其他 REST 与全部 gRPC RPC 均 403。租户以凭据绑定值为准，`X-Tenant-ID` 与 payload tenant 必须一致。普通用户 JWT 被拒绝；生产 mTLS 证书 claim 映射仍未实现。
+- **审批下限不可降级**：`route=levee` 一律要求 `approval.level=high` 且审批人必须是人类身份；`emergency` 快速单人通道不能替代 high 双人审批。该下限写入 Run 参数，后续直接 `PlanChange` 也必须服从；审批链缺失时重放保持 `needs_repair`，不会“洗成” draft_created。
+- **重放与审计**：已接受提案即使之后过期，同 digest 重放仍返回原回执；`ai_proposal_acceptances.proposal_payload` 保存精确原文快照（查询接口不回吐）。租户 purge 会清理随 Change 一起删除的 acceptance，保留仍受证据保护的 Change 记录。
+- **状态与存储**：Acceptance 补齐 `rolled_back`/`rolled_back_partial`/`rollback_incomplete`/`interrupted`/`archived`，不再把终态误报为 draft_created；新增真实 PostgreSQL accept/lease 测试，schema/truncate/tenant 清单纳入新表。
+- **凭据材料过滤**：在 URL userinfo 之外新增 CLI `-p`/`--password`/`--token`/`--api-key`、`password=`/`token=`、`Authorization:`、AWS AKIA 与 JWT 形态检测，覆盖 YAML 内嵌命令。
+- 修复 `wiring.RunEventStore` 隐藏可选持久能力的问题：服务层此前对经事件漏斗包装的 SQLite store 误报“不支持持久提案”，现已显式转发并加回归测试。
+- `plan_hash` 在 Acceptance 中为持久计划工件的裸 SHA-256（64 位 hex），与 LEVEE 内部执行绑定的 `v2:<sha256>` 分离，避免跨产品契约被内部前缀破坏。
+- Schema：SQLite/PG 均升到 v13（`ai_proposal_acceptances`，含原始提案快照）；新增 `ProposalAcceptance` Go 类型、schema 校验与官方路径文档。
+
+### 新增（ai-change/v1 ChangeProposal 正本实现）
+
+- `contracts/ai-change/v1` 新增 Proposal Go 类型、JCS `proposal_digest`、封闭 schema 与语义校验：revision、目标环境/唯一性、过期证据、路由和凭据材料均可机器判定；官方样例摘要固定为 `a8c4f6db5dd3fc42b75ac8919553945d28e3397e1b8bae6e2b306432e03ce22e`。
+- `ParseChangeProposalForLEVEE` 只接受 `route=levee`，OpsMesh 本地提案仍可保留 `opsmesh_local`；缺证据、过期、连接串凭据/私钥、未知字段与重复键均有明确错误，不能进入后续治理。
+- 与 OpsMesh builder 联调验证真实生成的 `workflow_draft` 可由 LEVEE DSL 解析器读取；P0-3 的提案接收端点、持久 outbox 和高危提交链不在本切片范围内。
+
 ### 文档（对外第一身份复核 D-01：改为「跨资产高危变更治理」）
 
 - **复核对象**：`docs/product-positioning.md` v1.2 的 D-01 裁决（2026-11-10 市场扫描，master `a148c4c`，PR #339）——当时把对外第一身份定为「数据库变更发布与治理核」。
@@ -92,6 +190,25 @@
 - SSH `key_path` 与 `pool_size` 已接入生产配置桥接：显式凭据密钥优先，全局密钥仅在凭据无密钥且认证方式允许时回退；显式池上限优先，未设置时读取全局值，全局 `0` 保留池历史默认 `5`。配置接线守卫从 13 个字段全部核对，不再有过期豁免。
 - 审计脱敏从字段名扩展到字符串值中的赋值，覆盖 `password=...`、JSON 片段、query string 与自定义敏感字段，保留 JSON/字符串引号并避免把 `passwordless`、`sort_key`、`monkey` 等普通词误删；`TraceRecord.Error` 在写入哈希链前也经过同一脱敏，真实持久化回归覆盖赋值、转义引号与 query string。
 - `GetAuditLog`、`ListAuditTraces`、`VerifyHashChain`、`GetRunReport` 的 change/run ID 统一校验可移植 ID 信封；畸形输入在 gRPC 返回 `InvalidArgument`、REST 返回 400，格式合法但不存在的 ID 仍按各端点既有语义处理（列表为空，单 run 报告为 `NotFound`）。
+### 新增（租户列表 SQL 下推）
+
+- `internal/state` 新增可选 capability `TenantScopedListStore`（`ListCredentialsForTenant` / `ListInventoryGroupsForTenant`），SQLite 与 PG 后端以 `WHERE tenant_id = ?/$1 ORDER BY name` 实现；`Store` 基础接口签名不变。
+- `internal/tenant.TenantStore` 经 `state.Underlying(s.base)` 识别 capability：支持时 SQL 下推，另一租户的行不再被读入进程；不支持时保留既有内存过滤回退，旧 store 与测试双不受影响。
+- 测试：`internal/state` 新增 SQLite 与 PG 双后端等价/隔离/顺序回归（PG 腿沿用 `LEVEE_PG_TEST_DSN` 跳过模式，本机未设 DSN 时跳过）；`internal/tenant` 新增真实 SQLite 下推路径与不实现 capability 的 opaque store 回退路径红绿覆盖。
+- 同步 `docs/security-audit.md` 与 `CHANGELOG`：移除「基础方法签名不带 filter、内存过滤」的旧口径，改述为 capability 下推 + 回退。
+### 新增（gRPC 原生端口限流）
+
+- `internal/grpc` Server 新增 `WithRateLimit`/`WithRateLimiter` Option 与 REST 网关同口径的令牌桶语义：直连 `:9090` 的客户端此前可绕过 REST 网关限流，现在 `levee serve` 由 composition root 构造**同一个** `*rate.Limiter` 同时交给 REST 网关与 gRPC Server，`--rate-limit` 是一个进程级预算而不是两个入口各算各的。
+- unary/stream 限流拦截器挂在 tenant guard（认证）之后，认证失败的请求不消耗令牌；桶耗尽返回 `codes.ResourceExhausted "rate limit exceeded"`。健康检查仍走 skipAuth，但同样受限流保护。
+- 生产接线：`levee serve` 用 `grpc.NewRateLimiter(serveOptRateLimit, serveOptRateBurst)` 构造共享桶，传入 `buildServeServerOpts`（`grpc.WithRateLimiter`）与 REST 网关 `ServeGatewayConfig.RateLimiter`；`--rate-limit` 帮助文本从「仅 REST」改为覆盖两个入口。
+- 测试：`internal/grpc/server_rate_limit_test.go`（同包，覆盖 unary/stream 突发耗尽、恢复、负数禁用、显式 limiter 安装、网关与 gRPC 共享同一桶）与 `cmd/levee/serve_rate_limit_wiring_test.go`（生产接线守卫：把 `buildServeServerOpts` 的产物应用到真实 loopback server 并断言突发耗尽）。
+- 文档口径同步：`docs/cli-reference.md`、`docs/deployment.md`、`docs/security-audit.md`、`deploy/README.md` 中「gRPC 原生端口无内置限流」改为内置限流已覆盖（直连仍绕过网关认证面与可观测层，生产不应直接暴露）。
+
+### 新增（Windows 插件沙箱 Job Object 资源限额）
+
+- Windows 插件沙箱此前为资源限额 no-op，插件可耗尽宿主 CPU/内存。现用 Job Object 硬限制作业内存、活动进程数与 CPU 速率，并置 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`：关闭沙箱即清理整个插件进程树。新增 `SandboxConfig.MaxProcesses`（0=不限，默认不限）；`CPUQuota` 在 Windows 上映射为作业 CPU 速率并封顶 100%（单核），超过单核的配额如实截断而非静默放大。
+- 任一 Job Object 设置失败均关闭作业并降级为既有墙钟超时，同时输出 WARN；不静默假装限额生效。生命周期随每次重启释放并重建作业句柄，`Stop`/进程退出后释放，避免句柄泄漏。
+- 真实 Windows 行为红绿：查询 Job Object 断言内存/进程数/kill-on-close 与 CPU 速率标志，停止与崩溃重启分别断言旧作业句柄关闭、新句柄替换；Linux/Unix 既有语义与 cgroup 测试不变。
 
 ### 新增（Web 详情页 StartChange 与断线同键重试）
 

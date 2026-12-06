@@ -59,6 +59,11 @@ var (
 	alertOptSource   string
 )
 
+// alertHTTPClient bounds every CLI request to the alert gateway. The default
+// http.Client has no timeout, so a half-open gateway would hang these commands
+// forever; 30s matches the other remote CLI helpers (see knowledgeRequest).
+var alertHTTPClient = &http.Client{Timeout: 30 * time.Second}
+
 func init() {
 	RegisterCommand(newAlertCmd())
 }
@@ -174,7 +179,7 @@ func runAlertShow(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("alert show: --server is required [exit=2]")
 	}
 	id := args[0]
-	resp, err := http.Get(alertOptServer + "/alerts")
+	resp, err := alertHTTPClient.Get(alertOptServer + "/alerts")
 	if err != nil {
 		return fmt.Errorf("alert show: %w", err)
 	}
@@ -246,17 +251,24 @@ func runAlertSilenceAdd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("alert silence add: marshal: %w", err)
 	}
-	resp, err := http.Post(alertOptServer+"/silences", "application/json", strings.NewReader(string(body)))
+	resp, err := alertHTTPClient.Post(alertOptServer+"/silences", "application/json", strings.NewReader(string(body)))
 	if err != nil {
 		return fmt.Errorf("alert silence add: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("alert silence add: read response: %w", err)
+	}
 	if resp.StatusCode != http.StatusCreated {
 		return fmt.Errorf("alert silence add: http %d: %s [exit=1]", resp.StatusCode, string(respBody))
 	}
 	var out map[string]any
-	_ = json.Unmarshal(respBody, &out)
+	if err := json.Unmarshal(respBody, &out); err != nil {
+		// A 201 with a body we cannot decode must not print {"data": null}
+		// and exit 0: the rule may or may not exist, so say so instead.
+		return fmt.Errorf("alert silence add: decode response: %w", err)
+	}
 	return PrintJSON(os.Stdout, map[string]any{"data": out})
 }
 
@@ -298,8 +310,13 @@ func runAlertSilenceRemove(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("alert silence remove: --server is required [exit=2]")
 	}
 	id := args[0]
-	req, _ := http.NewRequest(http.MethodDelete, alertOptServer+"/silences/"+id, nil)
-	resp, err := http.DefaultClient.Do(req)
+	req, err := http.NewRequest(http.MethodDelete, alertOptServer+"/silences/"+id, nil)
+	if err != nil {
+		// A malformed operator-supplied --server must be an error, not a
+		// nil-request panic from the client.
+		return fmt.Errorf("alert silence remove: build request: %w", err)
+	}
+	resp, err := alertHTTPClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("alert silence remove: %w", err)
 	}
@@ -308,7 +325,10 @@ func runAlertSilenceRemove(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("alert silence remove: %w: %q [exit=6]", alert.ErrAlertNotFound, id)
 	}
 	if resp.StatusCode != http.StatusNoContent {
-		body, _ := io.ReadAll(resp.Body)
+		body, readErr := io.ReadAll(resp.Body)
+		if readErr != nil {
+			return fmt.Errorf("alert silence remove: http %d (body unreadable: %w) [exit=1]", resp.StatusCode, readErr)
+		}
 		return fmt.Errorf("alert silence remove: http %d: %s [exit=1]", resp.StatusCode, string(body))
 	}
 	return PrintJSON(os.Stdout, map[string]any{"data": map[string]any{"removed": id}})
@@ -333,7 +353,7 @@ func runAlertHistory(cmd *cobra.Command, args []string) error {
 	if alertOptServer == "" {
 		return fmt.Errorf("alert history: --server is required [exit=2]")
 	}
-	resp, err := http.Get(alertOptServer + "/alerts")
+	resp, err := alertHTTPClient.Get(alertOptServer + "/alerts")
 	if err != nil {
 		return fmt.Errorf("alert history: %w", err)
 	}
@@ -358,7 +378,7 @@ func runAlertHistory(cmd *cobra.Command, args []string) error {
 
 // alertGetAndPrint fetches url and forwards the JSON body to PrintJSON.
 func alertGetAndPrint(url string) error {
-	resp, err := http.Get(url) // #nosec G107 -- URL is operator-supplied via CLI flag/config
+	resp, err := alertHTTPClient.Get(url) // #nosec G107 -- URL is operator-supplied via CLI flag/config
 	if err != nil {
 		return fmt.Errorf("alert http: %w", err)
 	}

@@ -700,6 +700,38 @@ type ClockReader interface {
 	StoreNow(ctx context.Context) (time.Time, error)
 }
 
+// TenantScopedListStore is an OPTIONAL Store capability: the two
+// unfiltered list reads (ListCredentials, ListInventoryGroups) that the
+// Store interface keeps filter-less for backwards compatibility, pushed
+// down into SQL with a tenant predicate.
+//
+// It exists because the base signatures carry no filter struct, so a
+// tenant predicate has nowhere to go on those calls without widening
+// Store and every implementation and caller of it. Instead of changing
+// the base, the SQL backends volunteer this capability and the tenant
+// decorator (internal/tenant.TenantStore) type-asserts it through
+// state.Underlying: when the base store supports it, the list is a plain
+// indexed `WHERE tenant_id = ?` and no other tenant's rows are ever
+// materialised in the process; when it does not (test doubles, future
+// non-SQL backends, older stores), the decorator keeps the previous
+// read-everything-then-filter-in-memory behaviour, which is correct but
+// wasteful.
+//
+// The ordering contract is the same as the base list methods: rows
+// ordered by name ascending, so a caller switching between the pushed
+// and fallback paths sees an identical sequence.
+type TenantScopedListStore interface {
+	// ListCredentialsForTenant returns the tenant's credentials
+	// ordered by name ascending — the same result and order as
+	// ListCredentials restricted to tenantID, without the base
+	// method ever returning another tenant's rows.
+	ListCredentialsForTenant(ctx context.Context, tenantID string) ([]*Credential, error)
+	// ListInventoryGroupsForTenant returns the tenant's inventory
+	// groups ordered by name ascending — the same result and order as
+	// ListInventoryGroups restricted to tenantID.
+	ListInventoryGroupsForTenant(ctx context.Context, tenantID string) ([]*InventoryGroup, error)
+}
+
 // Assignment is the cross-node dispatch assignment for a run
 // (design-cluster-dispatch.md). One active assignment per run (run_id PK).
 // The epoch increases on every reassignment so a stale scheduler can detect

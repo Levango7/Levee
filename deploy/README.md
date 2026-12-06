@@ -82,8 +82,9 @@ bash scripts/validate_delivery.sh
 ## 部署前必读（安全约束，来自 docs/security-audit.md 的生产准入清单）
 
 1. **认证必须用命名令牌或 OIDC**——单令牌模式无法在审计里证明"谁做的"；
-2. **gRPC 端口（9090）不要直接暴露**：网关限流只覆盖 REST；gRPC 端口置于
-   内网/VPN/网络策略之后；
+2. **gRPC 端口（9090）不要直接暴露**：gRPC 原生端口已内置与网关同口径
+   的令牌桶限流（`--rate-limit` / `--rate-burst`），但直连仍绕过网关
+   的认证面与可观测层；gRPC 端口置于内网/VPN/网络策略之后；
 3. `LEVEE_MASTER_PASSWORD` 走 secret 注入，不落盘、不进镜像；
 4. `levee doctor` 通过后再接入生产目标机；先在测试机群跑通一次完整
    计划 → 审批 → 执行 → 回滚演练。

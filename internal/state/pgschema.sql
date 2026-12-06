@@ -395,6 +395,30 @@ CREATE TABLE IF NOT EXISTS change_idempotency (
 );
 
 -- ---------------------------------------------------------------------------
+-- AI proposal intake (v13): see the SQLite twin for why this reservation has
+-- no FK to runs (it is written before the reserved run) and why run lifecycle
+-- is derived from runs/approvals instead of duplicated here.
+CREATE TABLE IF NOT EXISTS ai_proposal_acceptances (
+    tenant_id        TEXT NOT NULL,
+    proposal_id      TEXT NOT NULL,
+    revision         INTEGER NOT NULL,
+    idempotency_key  TEXT NOT NULL,
+    proposal_digest  TEXT NOT NULL,
+    proposal_payload TEXT NOT NULL,
+    change_id        TEXT NOT NULL,
+    state            TEXT NOT NULL,
+    approval_state   TEXT NOT NULL,
+    plan_hash        TEXT NOT NULL DEFAULT '',
+    errors_json      TEXT NOT NULL DEFAULT '[]',
+    lease_owner      TEXT NOT NULL DEFAULT '',
+    lease_until      TIMESTAMPTZ,
+    received_at      TIMESTAMPTZ NOT NULL,
+    updated_at       TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (tenant_id, proposal_id, revision),
+    UNIQUE (tenant_id, idempotency_key)
+);
+
+-- ---------------------------------------------------------------------------
 -- Agent registry (v8): the LEVEE agents that have registered with the master.
 -- Mirrors the identical block in schema.sql; only the types differ
 -- (TIMESTAMPTZ for timestamps). See that file for why the table is not

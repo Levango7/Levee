@@ -1,5 +1,10 @@
 project_name: levee
 
+release:
+  # RC tags must be created as GitHub pre-releases so they are not marked
+  # "Latest" and do not displace the last stable release.
+  prerelease: auto
+
 before:
   hooks:
     - go mod tidy

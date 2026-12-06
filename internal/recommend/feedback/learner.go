@@ -90,6 +90,10 @@ type FeedbackLearner struct {
 	// the patterns — the other half of what Learn feeds the knowledge base,
 	// and without which a restart would lose the incident-side matches.
 	incidents map[string]recommend.HistoricalIncident
+	// candidates stores every candidate produced by a successful outcome,
+	// including rejected and rolled-back ones. Only published candidates are
+	// copied into patterns/incidents and the live KnowledgeBase.
+	candidates map[string]*KnowledgeCandidate
 	// persistPath is the JSON snapshot file. Empty disables persistence
 	// (the learner stays an in-memory object, useful for tests).
 	persistPath string
@@ -133,6 +137,7 @@ func NewFeedbackLearner(cfg FeedbackLearnerConfig) *FeedbackLearner {
 		stats:       make(map[string]*PatternStat),
 		patterns:    make(map[string]recommend.FixPattern),
 		incidents:   make(map[string]recommend.HistoricalIncident),
+		candidates:  make(map[string]*KnowledgeCandidate),
 		persistPath: cfg.PersistPath,
 		log:         l,
 	}
@@ -189,45 +194,22 @@ func (l *FeedbackLearner) Record(outcome FixOutcome) (*FeedbackRecord, error) {
 	return stored, nil
 }
 
-// bumpPatternStatLocked updates the per-pattern stats for the given pattern.
-// desc is stored when the stat is first created; subsequent calls keep the
-// existing desc. The caller must hold l.mu.
-func (l *FeedbackLearner) bumpPatternStatLocked(patternID, desc string, success bool) {
-	st := l.stats[patternID]
-	if st == nil {
-		st = &PatternStat{
-			PatternID:   patternID,
-			PatternDesc: desc,
-		}
-		l.stats[patternID] = st
-	}
-	st.Uses++
-	if success {
-		st.Successes++
-	} else {
-		st.Failures++
-	}
-	if st.Uses > 0 {
-		st.SuccessRate = float64(st.Successes) / float64(st.Uses)
-	}
-}
-
 // --- Learn -------------------------------------------------------------------
 
-// Learn feeds a record into the KnowledgeBase. The learning rules are:
+// Learn records what an outcome means for future recommendations. The rules
+// are:
 //
-//   - Success and no PatternID: synthesise a new FixPattern and a
-//     HistoricalIncident from the outcome, add them to the KnowledgeBase,
-//     and stamp the record with the new PatternID. The new pattern is also
-//     remembered for ExportPatterns.
+//   - Success and no PatternID: synthesise a pending knowledge candidate from
+//     the outcome and stamp the record with its CandidateID. The candidate is
+//     NOT added to the live KnowledgeBase; only PublishCandidate does that.
 //   - Success and PatternID set: increment the pattern's success counter.
 //   - Failure and PatternID set: increment the pattern's failure counter.
-//   - Failure and no PatternID: log the failure for observability; no
+//   - Failure and no PatternID: retain the negative sample for review; no
 //     KnowledgeBase mutation is performed.
 //
-// Learn returns an error when the KnowledgeBase rejects the synthesised
-// pattern or incident (e.g. duplicate ID, invalid regex). In that case the
-// record is left unchanged and the caller may retry or drop the record.
+// Learn returns an error only for an unusable record or a learner without a
+// KnowledgeBase. Candidate creation itself cannot fail, so a single success
+// can never abort the run verdict that produced it.
 func (l *FeedbackLearner) Learn(record *FeedbackRecord) error {
 	if record == nil {
 		return errors.New("feedback: learn: nil record")
@@ -242,37 +224,22 @@ func (l *FeedbackLearner) Learn(record *FeedbackRecord) error {
 	outcome := record.Outcome
 	switch {
 	case outcome.Success && record.PatternID == "":
-		// Synthesise a new pattern + incident from the outcome.
-		pid := uuid.NewString()
-		pattern := newPatternFromOutcome(pid, outcome)
-		incident := newIncidentFromOutcome(pid, outcome)
-
-		if err := l.kb.AddPattern(pattern); err != nil {
-			return fmt.Errorf("feedback: learn: add pattern: %w", err)
+		if record.CandidateID != "" {
+			// Learn is idempotent for a record that already produced a
+			// candidate. A retry must not create a second candidate.
+			break
 		}
-		if err := l.kb.AddIncident(incident); err != nil {
-			// Best-effort rollback: remove the pattern we just
-			// added so the knowledge base does not carry an
-			// orphan pattern. A failure here is logged but not
-			// returned, because the primary error is the
-			// incident add.
-			if rmErr := l.kb.RemovePattern(pid); rmErr != nil {
-				l.log.Warn("feedback: learn: rollback add pattern failed",
-					"pattern_id", pid, "err", rmErr)
-			}
-			return fmt.Errorf("feedback: learn: add incident: %w", err)
-		}
-
-		record.PatternID = pid
-		l.patterns[pid] = pattern
-		l.incidents[incident.ID] = incident
-		// Record the first successful use of the new pattern in the
-		// per-pattern stats. pid is a fresh UUID so no prior stat
-		// exists; bumpPatternStatLocked creates one.
-		l.bumpPatternStatLocked(pid, pattern.Name, true)
-		l.log.Info("feedback: learned new pattern",
-			"pattern_id", pid,
-			"name", pattern.Name,
+		// A single success is evidence, not published knowledge. It
+		// becomes a pending candidate and is deliberately NOT added to
+		// the live KnowledgeBase (ADR-009).
+		cid := uuid.NewString()
+		candidate := newCandidateFromOutcome(cid, record.ID, outcome)
+		l.candidates[cid] = candidate
+		record.CandidateID = cid
+		l.log.Info("feedback: knowledge candidate created",
+			"candidate_id", cid,
+			"source_record_id", record.ID,
+			"name", candidate.Pattern.Name,
 			"target", outcome.Target,
 		)
 
@@ -358,10 +325,23 @@ func (l *FeedbackLearner) GetStats() *LearningStats {
 		TotalRecords: len(l.records),
 	}
 	for i := range l.records {
-		if l.records[i].Outcome.Success {
+		if l.records[i].Outcome.Success && !l.records[i].Outcome.RollbackUsed {
 			stats.SuccessCount++
 		} else {
 			stats.FailureCount++
+			stats.NegativeSamples++
+		}
+	}
+	for _, c := range l.candidates {
+		switch c.Status {
+		case CandidatePending:
+			stats.PendingCandidates++
+		case CandidatePublished:
+			stats.PublishedCandidates++
+		case CandidateRejected:
+			stats.RejectedCandidates++
+		case CandidateRolledBack:
+			stats.RolledBackCandidates++
 		}
 	}
 	if stats.TotalRecords > 0 {
@@ -451,11 +431,11 @@ func (l *FeedbackLearner) ListRecords(limit int) []FeedbackRecord {
 
 // --- ExportPatterns ----------------------------------------------------------
 
-// ExportPatterns returns the FixPattern values that the learner has
-// synthesised from successful outcomes. Patterns that were supplied by the
-// caller (record.PatternID already set on Record) are not included. The
-// returned slice is ordered by pattern ID for deterministic output and is
-// safe for the caller to mutate.
+// ExportPatterns returns the FixPattern values that a human has published.
+// Pending, rejected and rolled-back candidates are deliberately excluded.
+// Patterns supplied by the caller (record.PatternID already set) are not
+// included. The returned slice is ordered by pattern ID for deterministic
+// output and is safe for the caller to mutate.
 func (l *FeedbackLearner) ExportPatterns() []recommend.FixPattern {
 	l.mu.RLock()
 	defer l.mu.RUnlock()
@@ -471,23 +451,31 @@ func (l *FeedbackLearner) ExportPatterns() []recommend.FixPattern {
 
 // --- Persistence -------------------------------------------------------------
 
+// feedbackSnapshotVersion is the on-disk schema version. Version 1 was the
+// pre-curation format where every learned pattern was live. Version 2 adds
+// candidates and treats only published candidates as live knowledge.
+const feedbackSnapshotVersion = 2
+
 // feedbackSnapshot is the on-disk shape of the learner's state. It carries
 // everything needed to rebuild the in-memory learner AND refill the shared
-// KnowledgeBase after a restart: the records (audit of what was learned
-// from), the per-pattern counters, and the synthesised patterns + incidents.
+// KnowledgeBase after a restart. The Patterns/Incidents maps are a projection
+// of published candidates only; the candidates map is authoritative.
 type feedbackSnapshot struct {
-	Records   []*FeedbackRecord                       `json:"records"`
-	Stats     map[string]*PatternStat                 `json:"stats"`
-	Patterns  map[string]recommend.FixPattern         `json:"patterns"`
-	Incidents map[string]recommend.HistoricalIncident `json:"incidents"`
+	SchemaVersion int                                     `json:"schema_version,omitempty"`
+	Records       []*FeedbackRecord                       `json:"records"`
+	Stats         map[string]*PatternStat                 `json:"stats"`
+	Patterns      map[string]recommend.FixPattern         `json:"patterns"`
+	Incidents     map[string]recommend.HistoricalIncident `json:"incidents"`
+	Candidates    map[string]*KnowledgeCandidate          `json:"candidates,omitempty"`
 }
 
-// loadPersisted reads the snapshot (best-effort) and rebuilds the learner
-// state, re-adding synthesised patterns and incidents to the shared
-// KnowledgeBase so learned matches survive a restart. A missing file is a
-// fresh start; a corrupt file is logged and treated as one — the learner is
-// auxiliary learning state, never the system of record, so a bad snapshot
-// must not keep the daemon from starting.
+// loadPersisted reads the snapshot (best-effort) and rebuilds learner state
+// plus the live KnowledgeBase. Only candidates a human published are live. A
+// version-1 snapshot has no candidate list: its auto-published patterns are
+// quarantined as pending candidates instead of silently staying live, so a
+// deployment upgrading to curation semantics cannot keep uncurated knowledge.
+// A missing file is a fresh start; a corrupt file is logged and treated as one
+// — the learner is auxiliary learning state, never the system of record.
 func (l *FeedbackLearner) loadPersisted() {
 	raw, err := os.ReadFile(l.persistPath)
 	if err != nil {
@@ -510,58 +498,151 @@ func (l *FeedbackLearner) loadPersisted() {
 	if snap.Stats != nil {
 		l.stats = snap.Stats
 	}
-	if snap.Patterns != nil {
-		l.patterns = snap.Patterns
-	}
-	if snap.Incidents != nil {
-		l.incidents = snap.Incidents
-	}
-	if l.kb != nil {
-		for _, p := range l.patterns {
-			if err := l.kb.AddPattern(p); err != nil {
-				l.log.Warn("feedback: re-add pattern failed", "pattern_id", p.ID, "error", err)
-			}
+	if snap.Candidates == nil && len(snap.Patterns) > 0 {
+		l.quarantineLegacyLocked(&snap)
+	} else {
+		l.candidates = snap.Candidates
+		if l.candidates == nil {
+			l.candidates = make(map[string]*KnowledgeCandidate)
 		}
-		for _, inc := range l.incidents {
-			if err := l.kb.AddIncident(inc); err != nil {
-				l.log.Warn("feedback: re-add incident failed", "incident_id", inc.ID, "error", err)
-			}
-		}
+		l.rebuildLiveLocked()
 	}
 	l.log.Info("feedback: snapshot loaded",
 		"path", l.persistPath,
+		"schema_version", snap.SchemaVersion,
 		"records", len(l.records),
-		"patterns", len(l.patterns),
-		"incidents", len(l.incidents))
+		"candidates", len(l.candidates),
+		"published_patterns", len(l.patterns),
+		"published_incidents", len(l.incidents))
+}
+
+// quarantineLegacyLocked converts a pre-curation snapshot's live patterns into
+// pending candidates. The caller must hold l.mu. Nothing is added to the live
+// KnowledgeBase: an old single-success pattern has never passed review.
+func (l *FeedbackLearner) quarantineLegacyLocked(snap *feedbackSnapshot) {
+	l.candidates = make(map[string]*KnowledgeCandidate, len(snap.Patterns))
+	for id, p := range snap.Patterns {
+		inc, ok := snap.Incidents[id]
+		if !ok {
+			inc = recommend.HistoricalIncident{
+				ID: id, Title: p.Name, Resolution: p.Fix, Tags: p.Tags,
+				Severity: "warning", CreatedAt: time.Now().UTC(), Occurrences: 1,
+			}
+		}
+		sourceID := ""
+		createdAt := inc.CreatedAt
+		for _, rec := range l.records {
+			if rec != nil && rec.PatternID == id {
+				sourceID = rec.ID
+				createdAt = rec.CreatedAt
+				break
+			}
+		}
+		if createdAt.IsZero() {
+			createdAt = time.Now().UTC()
+		}
+		target := ""
+		if len(inc.Tags) > 0 {
+			target = strings.ToLower(strings.TrimSpace(inc.Tags[0]))
+		} else if len(p.Tags) > 0 {
+			target = strings.ToLower(strings.TrimSpace(p.Tags[0]))
+		}
+		l.candidates[id] = &KnowledgeCandidate{
+			ID:             id,
+			CreatedAt:      createdAt,
+			SourceRecordID: sourceID,
+			Status:         CandidatePending,
+			Pattern:        p,
+			Incident:       inc,
+			Applicability: CandidateApplicability{
+				Target:    target,
+				Symptoms:  inc.Symptoms,
+				RootCause: inc.RootCause,
+				Tags:      p.Tags,
+			},
+			Evidence: evidenceIDs(l.records, id),
+			Legacy:   true,
+		}
+	}
+	l.log.Warn("feedback: pre-curation patterns quarantined as pending candidates; they do not participate in recommendations until published",
+		"candidates", len(l.candidates), "path", l.persistPath)
+}
+
+// rebuildLiveLocked repopulates patterns/incidents and the KnowledgeBase from
+// published candidates only. The caller must hold l.mu.
+func (l *FeedbackLearner) rebuildLiveLocked() {
+	l.patterns = make(map[string]recommend.FixPattern)
+	l.incidents = make(map[string]recommend.HistoricalIncident)
+	for _, c := range l.candidates {
+		if c == nil || c.Status != CandidatePublished {
+			continue
+		}
+		l.patterns[c.Pattern.ID] = c.Pattern
+		l.incidents[c.Incident.ID] = c.Incident
+		if l.kb == nil {
+			continue
+		}
+		if err := l.kb.AddPattern(c.Pattern); err != nil {
+			l.log.Warn("feedback: re-add published pattern failed",
+				"candidate_id", c.ID, "pattern_id", c.Pattern.ID, "error", err)
+		}
+		if err := l.kb.AddIncident(c.Incident); err != nil {
+			l.log.Warn("feedback: re-add published incident failed",
+				"candidate_id", c.ID, "incident_id", c.Incident.ID, "error", err)
+		}
+	}
+}
+
+// evidenceIDs returns the record IDs that reference a pattern/candidate.
+func evidenceIDs(records []*FeedbackRecord, patternID string) []string {
+	var ids []string
+	for _, rec := range records {
+		if rec != nil && (rec.PatternID == patternID || rec.CandidateID == patternID) {
+			ids = append(ids, rec.ID)
+		}
+	}
+	return ids
 }
 
 // persistLocked writes the snapshot atomically (temp file + rename). The
 // caller must hold l.mu. Failures are logged, never returned: persistence is
 // durability of LEARNING, and a failed write must not fail the run outcome
-// that produced it.
+// that produced it. Human curation decisions use persistSnapshotLocked
+// instead, because reporting an unpersisted publish/rollback as successful is
+// not safe.
 func (l *FeedbackLearner) persistLocked() {
+	if err := l.persistSnapshotLocked(); err != nil {
+		l.log.Warn("feedback: persist snapshot failed", "path", l.persistPath, "error", err)
+	}
+}
+
+// persistSnapshotLocked durably commits the snapshot or returns an error. The
+// caller must hold l.mu. An empty persistPath is an intentional in-memory
+// configuration and succeeds; curation callers use that only in tests.
+func (l *FeedbackLearner) persistSnapshotLocked() error {
 	if l.persistPath == "" {
-		return
+		return nil
 	}
 	snap := feedbackSnapshot{
-		Records:   l.records,
-		Stats:     l.stats,
-		Patterns:  l.patterns,
-		Incidents: l.incidents,
+		SchemaVersion: feedbackSnapshotVersion,
+		Records:       l.records,
+		Stats:         l.stats,
+		Patterns:      l.patterns,
+		Incidents:     l.incidents,
+		Candidates:    l.candidates,
 	}
 	raw, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
-		l.log.Warn("feedback: marshal snapshot failed", "error", err)
-		return
+		return fmt.Errorf("marshal snapshot: %w", err)
 	}
 	tmp := l.persistPath + ".tmp"
 	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		l.log.Warn("feedback: write snapshot failed", "path", tmp, "error", err)
-		return
+		return fmt.Errorf("write snapshot: %w", err)
 	}
 	if err := os.Rename(tmp, l.persistPath); err != nil {
-		l.log.Warn("feedback: rename snapshot failed", "path", l.persistPath, "error", err)
+		return fmt.Errorf("rename snapshot: %w", err)
 	}
+	return nil
 }
 
 // LoadInto restores a persisted snapshot into kb without constructing a
@@ -578,6 +659,7 @@ func LoadInto(kb *recommend.KnowledgeBase, path string) {
 		stats:       make(map[string]*PatternStat),
 		patterns:    make(map[string]recommend.FixPattern),
 		incidents:   make(map[string]recommend.HistoricalIncident),
+		candidates:  make(map[string]*KnowledgeCandidate),
 		persistPath: path,
 		log:         log.Logger(),
 	}
@@ -585,6 +667,34 @@ func LoadInto(kb *recommend.KnowledgeBase, path string) {
 }
 
 // --- Outcome -> KB entry helpers ---------------------------------------------
+
+// newCandidateFromOutcome projects a successful outcome into a pending
+// knowledge candidate. The pattern and incident are derived but remain
+// inactive until a human publishes the candidate.
+func newCandidateFromOutcome(cid, sourceRecordID string, o FixOutcome) *KnowledgeCandidate {
+	pattern := newPatternFromOutcome(cid, o)
+	incident := newIncidentFromOutcome(cid, o)
+	target := strings.ToLower(strings.TrimSpace(o.Target))
+	var symptoms []string
+	if o.Symptoms != "" {
+		symptoms = append(symptoms, o.Symptoms)
+	}
+	return &KnowledgeCandidate{
+		ID:             cid,
+		CreatedAt:      time.Now().UTC(),
+		SourceRecordID: sourceRecordID,
+		Status:         CandidatePending,
+		Pattern:        pattern,
+		Incident:       incident,
+		Applicability: CandidateApplicability{
+			Target:    target,
+			Symptoms:  symptoms,
+			RootCause: o.RootCause,
+			Tags:      []string{target},
+		},
+		Evidence: []string{sourceRecordID},
+	}
+}
 
 // newPatternFromOutcome synthesises a FixPattern from a successful outcome.
 // The condition is the quoted root cause (or symptoms when the root cause
