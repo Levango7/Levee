@@ -117,7 +117,9 @@ func run() error {
 		Label:        "mysql-replica-switch-lab",
 		WorkflowFile: proposal.ProposedChange.WorkflowDraft,
 		Environment:  proposal.TargetScope.Environment,
-		Params:       map[string]string{"alert_id": cfg.AlertID, "target": cfg.Target},
+		Params: map[string]string{
+			"alert_id": cfg.AlertID, "target": cfg.Target, "proposal_id": proposal.ProposalID,
+		},
 	})
 	if err != nil {
 		return fmt.Errorf("create change: %w", err)
@@ -184,10 +186,14 @@ func checkResolution(ctx context.Context, cfg labConfig, changeID string) error 
 		return fmt.Errorf("resolution readback failed (HTTP %d)", resp.StatusCode)
 	}
 	var got struct {
-		ChangeID string `json:"change_id"`
+		SchemaVersion string `json:"schema_version"`
+		ChangeID      string `json:"change_id"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
 		return fmt.Errorf("decode resolution: %w", err)
+	}
+	if got.SchemaVersion != aichange.SchemaVersion {
+		return fmt.Errorf("resolution readback is %q, want %q", got.SchemaVersion, aichange.SchemaVersion)
 	}
 	if got.ChangeID != changeID {
 		return fmt.Errorf("resolution readback returned change %q, want %q", got.ChangeID, changeID)
