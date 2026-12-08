@@ -26,9 +26,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// docFlagRE matches a `--name` token (optionally with =value) in prose.
-var docFlagRE = regexp.MustCompile(`--([a-z0-9][a-z0-9-]*)`)
-
 // docUsageRE matches a command line inside the references: it must start with
 // `levee` at the beginning of a line, followed by whitespace or the end of the
 // line. The trailing boundary is load-bearing: without it, YAML keys such as

@@ -306,13 +306,5 @@ func execKeepCfgJSON(t *testing.T, cfgPath string, args ...string) (map[string]a
 	return result, out, err
 }
 
-// containsAll asserts haystack holds every needle.
-func containsAll(t *testing.T, haystack string, needles ...string) {
-	t.Helper()
-	for _, n := range needles {
-		require.Contains(t, haystack, n)
-	}
-}
-
 // trimOut trims surrounding whitespace for compact assertions.
 func trimOut(s string) string { return strings.TrimSpace(s) }

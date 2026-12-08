@@ -86,17 +86,6 @@ func errorOnExec(bad map[string]bool, msg string) ExecuteFunc {
 	}
 }
 
-// errorOnStep returns an ExecuteFunc that fails for the given step name
-// and succeeds for every other step.
-func errorOnStep(badStep string, msg string) ExecuteFunc {
-	return func(_ context.Context, _ plan.Batch, _ string, step plan.PlanStep) error {
-		if step.Name == badStep {
-			return fmt.Errorf("%s: %s", msg, badStep)
-		}
-		return nil
-	}
-}
-
 // --- nil-input handling ----------------------------------------------------
 
 func TestExecuteNilPlan(t *testing.T) {

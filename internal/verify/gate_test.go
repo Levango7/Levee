@@ -28,7 +28,6 @@ type mockGate struct {
 	delay     time.Duration
 	err       error
 	callCount int64
-	mu        sync.Mutex
 }
 
 func (g *mockGate) Name() string     { return g.name }

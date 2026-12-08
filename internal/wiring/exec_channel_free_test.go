@@ -18,7 +18,6 @@ import (
 type channelFreeTestModule struct {
 	name  string
 	needs bool
-	off   bool // when true, NeedsChannel is not implemented at all
 }
 
 func (m channelFreeTestModule) Name() string      { return m.name }
