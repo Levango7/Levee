@@ -361,34 +361,25 @@ levee chatops reject --id run-abc123 --reason "变更窗口已关闭"
 
 ## Web UI 启动
 
-LEVEE 有两种方式运行 Web UI：
+Web UI 由独立的 `levee web` 进程提供；`levee serve` 只提供 gRPC、REST 网关与运维端点，不服务前端页面。
 
-### 方式一：内嵌网关（推荐）
+先启动 API（必须带 `--token`，否则启动门禁会拒绝）：
 
-`levee serve` 同时启动 gRPC 服务（:9090）和 REST-to-gRPC 网关（:8080），
-Web UI 内嵌在二进制中。直接访问 http://localhost:8080 即可。
-
-```命令示例：启动服务（gRPC + REST 网关 + Web UI）
-levee serve
+```命令示例：启动 API（gRPC + REST 网关）
+levee serve --token s3cret
 ```
 
 > **要跑「计划 → 审批 → 执行」这条链，请加 `--engine-enabled`。** 不加时服务是只读/状态模式：
 > 变更列表、详情、审计日志、发布单都能看，但 `plan` 没有引擎可生成执行计划、`approve`
 > 因此起不来（412）。这不是故障，是启动旗标没开——启动日志会照实写明哪一半可用。
 
-### 方式二：独立 Web 服务器
+再启动 Web UI，并把 `/api/*` 代理到网关（同机部署时 UI 用 8081，避开网关的 8080）：
 
-`levee web` 单独启动 Web UI，可代理到已有的 gRPC-gateway 后端。
-
-```命令示例：启动独立 Web UI
-levee web
+```命令示例：启动 Web UI 并代理到网关
+levee web --addr :8081 --api http://localhost:8080
 ```
 
-指定端口并代理 `/api/*` 到另一个 gRPC-gateway 实例：
-
-```命令示例：指定端口并代理后端
-levee web --port 8080 --api http://localhost:9091
-```
+浏览器访问 http://localhost:8081。不配 `--api` 时，`levee web` 只提供静态页面，页面里的 API 请求没有后端。
 
 开发模式（代理到 Vite dev server 支持热更新）：
 
@@ -398,7 +389,7 @@ levee web --dev
 
 ## gRPC 服务启动
 
-在当前进程运行 LEVEE gRPC 服务器（同时附带 REST 网关 :8080 和内嵌 Web UI）。
+在当前进程运行 LEVEE gRPC 服务器（同时附带 REST 网关 :8080）。Web UI 由独立的 `levee web` 进程提供。
 必须通过 `--token` 设置 Bearer token，否则服务拒绝启动：
 
 ```命令示例：启动 gRPC 服务（带鉴权）

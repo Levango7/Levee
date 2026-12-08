@@ -204,7 +204,7 @@ func newServeCmd() *cobra.Command {
 		RunE: runServe,
 	}
 	cmd.Flags().StringVar(&serveOptAddr, "addr", grpc.DefaultListenAddr, "Listen address")
-	cmd.Flags().StringVar(&serveOptHTTPAddr, "http-addr", ":8080", "REST gateway / Web UI listen address")
+	cmd.Flags().StringVar(&serveOptHTTPAddr, "http-addr", ":8080", "REST gateway listen address")
 	cmd.Flags().StringVar(&serveOptTLSCert, "tls-cert", "", "TLS certificate path (optional)")
 	cmd.Flags().StringVar(&serveOptTLSKey, "tls-key", "", "TLS key path (optional)")
 	cmd.Flags().StringVar(&serveOptToken, "token", "", "Bearer token required from clients (empty = no auth)")

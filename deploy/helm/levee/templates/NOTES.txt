@@ -3,8 +3,8 @@ LEVEE 已部署。{{ if eq .Values.mode "single" }}（单机模式：SQLite 存�
 1. 核对健康状态与版本：
 
    kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }}
-   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "levee.fullname" . }} {{ .Values.service.httpPort }}:{{ .Values.service.httpPort }}
-   # 浏览器打开 http://127.0.0.1:{{ .Values.service.httpPort }} （Web UI）
+   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "levee.fullname" . }} {{ .Values.service.webPort }}:{{ .Values.service.webPort }} {{ .Values.service.httpPort }}:{{ .Values.service.httpPort }}
+   # 浏览器打开 http://127.0.0.1:{{ .Values.service.webPort }} （Web UI）
    curl -s http://127.0.0.1:{{ .Values.service.httpPort }}/healthz      # {"status":"ok"}
 
 2. 取认证令牌（若用 existingSecret 则按你们自己的 Secret 取）：
@@ -13,7 +13,7 @@ LEVEE 已部署。{{ if eq .Values.mode "single" }}（单机模式：SQLite 存�
 
 3. 首次使用（本机装好 CLI，或进容器执行）：
 
-   levee -c /etc/levee/config.yaml doctor                # 环境自检
+   levee -c /etc/levee/config.yaml system doctor         # 环境自检
    levee template create --name <name> --content '...'   # 建模板
    levee target import <hosts.yaml>                      # 登记目标机（引擎执行的前提）
    # 然后：new → approve → apply，全程审计留痕

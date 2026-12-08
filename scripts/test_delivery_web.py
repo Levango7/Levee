@@ -38,6 +38,12 @@ class DeliveryWebTests(unittest.TestCase):
         self.assertIn("port: {{ .Values.service.webPort }}", service)
         self.assertIn("targetPort: web", service)
 
+    def test_helm_notes_point_at_the_web_port_and_system_doctor(self):
+        notes = self.read("deploy/helm/levee/templates/NOTES.txt")
+        self.assertIn("{{ .Values.service.webPort }}:{{ .Values.service.webPort }}", notes)
+        self.assertIn("http://127.0.0.1:{{ .Values.service.webPort }}", notes)
+        self.assertIn("system doctor", notes)
+
     def test_systemd_installs_and_starts_the_web_unit(self):
         unit = self.read("deploy/systemd/levee-web.service")
         install = self.read("deploy/baremetal/install.sh")

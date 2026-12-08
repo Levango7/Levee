@@ -62,4 +62,4 @@ done
 echo ""
 echo "全部完成。逐台验收："
 echo "  curl -sf http://<host>:8080/healthz"
-echo "  ssh <host> /usr/local/bin/levee doctor"
+echo "  ssh <host> /usr/local/bin/levee system doctor"
