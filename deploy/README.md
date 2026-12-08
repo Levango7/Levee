@@ -86,5 +86,5 @@ bash scripts/validate_delivery.sh
    的令牌桶限流（`--rate-limit` / `--rate-burst`），但直连仍绕过网关
    的认证面与可观测层；gRPC 端口置于内网/VPN/网络策略之后；
 3. `LEVEE_MASTER_PASSWORD` 走 secret 注入，不落盘、不进镜像；
-4. `levee system doctor` 通过后再接入生产目标机；先在测试机群跑通一次完整
+4. `levee -c /etc/levee/config.yaml system doctor` 通过后再接入生产目标机；先在测试机群跑通一次完整
    计划 → 审批 → 执行 → 回滚演练。
