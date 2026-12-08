@@ -1,12 +1,16 @@
 # LEVEE v1.27.0-rc 发布候选就绪清单
 
-**状态：候选，未打 tag，未发布 Release。**
+**状态：v1.27.0-rc.1 已于 2026-12-05 打 tag 并发布为预发布（pre-release，非 GA）。** 下列 §1/§2 的基线、提交数与开放 PR 数是**写清单时（打 tag 前）的快照**，不是当前 master 的读数；发布后回读见 §1a。
 本文件把“代码门禁已绿”和“可以对外交付”分开记账；它不替代 release notes，也不把未验证的外部环境写成已完成。
 
-- 候选代码基线：`origin/master` = `899fe2a8`（`fix(plugin): inherit host env in restart test`）
+- 候选代码基线（打 tag 前）：`origin/master` = `899fe2a8`（`fix(plugin): inherit host env in restart test`）
 - 上一发布：`v1.26.1`（2026-11-17）
 - `v1.26.1..899fe2a8`：**117 个提交**
-- 当前开放 PR：8 个（其中包含功能、修复与 Dependabot；不全是本候选的阻塞项）
+- 写清单时开放 PR：8 个（快照，不在此维护当前值；其中包含功能、修复与 Dependabot，不全是本候选的阻塞项）
+
+### §1a 2026-12-05 发布后回读
+
+远端 tag `v1.27.0-rc.1` 已存在：tag 对象 `2aacec52c` → 提交 `cbb3c812`（单父）；`release.yml` run `47402415922` 三段 success；GitHub Release `isDraft=false`、`isPrerelease=true`、资产 **7** 个；GHCR `manifests/v1.27.0-rc.1` 返回 **200**（`linux/amd64` + `linux/arm64`）。逐条证据见 `docs/release-notes/v1.27.0-rc.1.md`。
 
 ## 1. 已经具备的代码门禁证据
 
@@ -58,7 +62,9 @@
 | A-5 租约锁生产浸泡 | 真实多节点部署 4–6 周 | C-1（Raft/租约方案）的输入；不能由单机替代 |
 | D-2 运营层资产 | 真人录制/设计 | 签单最大缺口；脚本已交付，录像/品牌资产仍缺 |
 
-## 4. 打 tag 前必须完成的动作
+## 4. 打 tag 前必须完成的动作（历史清单）
+
+**2026-12-05 回读**：1/2/6 已完成；3 的 tag/SHA/资产/镜像回读见 §1a 与 release notes；4 已落（`Chart.yaml` 的 `appVersion` 与 `values.yaml` 的 `image.tag` 均为 `v1.27.0-rc.1`）；5 仍只有 Kylin WSL2 用户态与发布 tarball 证据，A-4 的云/信创裸机干净安装未做。
 
 1. 冻结 master，确认目标提交单父、`check (all jobs passed)` success。
 2. 打 `v1.27.0-rc.1`（或 owner 裁定的版本），由 `release.yml` 跑 CI gate → goreleaser → image。
