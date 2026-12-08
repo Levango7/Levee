@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 修复（删除测试内死辅助函数）
+
+- 删除 11 个 staticcheck U1000 证实零消费的测试辅助符号：`cli_reference_flags_test.go` 的 `docFlagRE`、`cmd_e2e_helpers_test.go` 的 `containsAll`、`controller_test.go` 的 `errorOnStep`、`web_hub_test.go` 的 `recvRaw`、`file_test.go` 的 `execCount`、`change_service_approval_kickoff_test.go` 的 `kickoffMeta`+`encodeKickoffMeta`、`rest_steps_test.go` 的 `startBatchStatusHarness`+`notNil`、`gate_test.go` 的 `mu` 字段、`exec_channel_free_test.go` 的 `off` 字段。均为移除测试后遗留的死辅助，无行为影响。
+- **保留** 4 个带 `//nolint:unused` 刻意预留注释的非导出符号（`openCredentialStore`/`reasoningTemperature`/`runtimeOS`/`isAPIPath`）——它们是文档化的未来挂钩，删除属产品判断，不擅动。
+
+
 ### 修复（删除死代码 batch.PoolTuningConfig）
 
 - `internal/batch/pool_tuning.go` 与其测试**删除**：`PoolTuningConfig` 是死代码——零生产消费方（仅自身文件与测试引用），其注释自称"被 Controller 和 ConcurrencyManager 消费"不实（两者都不接收它）。executor.* knob 接线（#542）已按 knob 语义直接接线，未经由此结构。删除不收缩任何 wire 契约、不改任何行为。

@@ -99,18 +99,6 @@ func (m *mockConn) recv(t *testing.T) WSResponse {
 	}
 }
 
-// recvRaw returns the next outbound frame as raw bytes.
-func (m *mockConn) recvRaw(t *testing.T) []byte {
-	t.Helper()
-	select {
-	case data := <-m.writeCh:
-		return data
-	case <-time.After(2 * time.Second):
-		t.Fatal("mockConn: timed out waiting for write")
-		return nil
-	}
-}
-
 // --- test helpers -----------------------------------------------------------
 
 // newTestHub builds a WebHub backed by a real ConversationEngine with nil

@@ -103,12 +103,6 @@ func (m *mockChannel) execAt(i int) string {
 	return m.execs[i]
 }
 
-func (m *mockChannel) execCount() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return len(m.execs)
-}
-
 // --- helpers --------------------------------------------------------------
 
 // writeTempFile creates a temp file with the given content and returns its

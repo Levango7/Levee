@@ -26,19 +26,6 @@ import (
 	"github.com/nexus/levee/internal/state"
 )
 
-// startBatchStatusHarness boots a gateway with a store and a run in it.
-func startBatchStatusHarness(t *testing.T, runID string) (string, state.Store) {
-	t.Helper()
-	_, srv, store := startTestGatewayFull(t, ServeGatewayConfig{})
-	gw, err := srv.URL, error(nil)
-	require.NoError(t, err)
-	_ = gw
-	require.NoError(t, notNil(store))
-	return srv.URL, store
-}
-
-func notNil(_ any) error { return nil }
-
 func TestBatchStatusCarriesPerHostRows(t *testing.T) {
 	gw, srv, store := startTestGatewayFull(t, ServeGatewayConfig{})
 	// The route reads the gateway's own store handle (this fixture builds the

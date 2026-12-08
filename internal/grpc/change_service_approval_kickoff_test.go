@@ -35,29 +35,6 @@ type kickoffStoreAdapter struct {
 }
 
 // kickoffMeta is the Comment JSON schema shared by Create/Get/Update:
-// the state row has no columns for these, so they round-trip through
-// Comment. ALL fields must survive (Decisions included) or decide()'s
-// read-modify-write loses votes between decisions.
-type kickoffMeta struct {
-	Approvers        []string            `json:"approvers,omitempty"`
-	MinApprovers     int                 `json:"min_approvers,omitempty"`
-	Decisions        []approval.Decision `json:"decisions,omitempty"`
-	Initiator        string              `json:"initiator,omitempty"`
-	ExcludeInitiator bool                `json:"exclude_initiator,omitempty"`
-}
-
-// encodeKickoffMeta serialises ap's chain state into the Comment blob.
-func encodeKickoffMeta(ap *approval.Approval) string {
-	raw, _ := json.Marshal(kickoffMeta{
-		Approvers:        ap.Approvers,
-		MinApprovers:     ap.MinApprovers,
-		Decisions:        ap.Decisions,
-		Initiator:        ap.Initiator,
-		ExcludeInitiator: ap.ExcludeInitiator,
-	})
-	return string(raw)
-}
-
 // The kickoff adapter's Create/Get/Update delegate to internal/approval's row
 // mapping (approval/staterow.go) instead of carrying their own encoding: two
 // copies of the row mapping is how a production change to it becomes invisible
