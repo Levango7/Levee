@@ -7,7 +7,7 @@
 // Usage:
 //
 //	levee web --port 8080                          # serve embedded SPA
-//	levee web --port 8080 --api http://localhost:9091  # also proxy /api to gateway
+//	levee web --port 8080 --api http://localhost:8080  # also proxy /api to the REST gateway
 //	levee web --dev --dev-server http://localhost:5173 # dev mode (Vite HMR)
 //
 // The command blocks until SIGINT / SIGTERM is received, then drains for up

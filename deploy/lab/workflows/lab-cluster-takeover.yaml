@@ -14,7 +14,7 @@
 #      起 PostgreSQL，worker 以 --cluster --node-role worker 加入
 #   2. run 跑起来后，第一步 write-marker 很快完成，第二步 hold 睡 5 分钟
 #   3. 在 hold 期间 kill -9 执行节点（worker 进程）
-#   4. 观察 `levee cluster_status` 与 `GET /system/takeover-events`：
+#   4. 观察 `levee cluster status` 与 `GET /system/takeover-events`：
 #      run 从 running 收敛到 interrupted，接管事件可读
 #   5. `levee retry <run-id>` 重新驱动：write-marker **不会**被重跑
 #
