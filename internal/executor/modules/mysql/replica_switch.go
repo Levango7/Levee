@@ -16,9 +16,10 @@ const (
 	replicaStartTimeout = 30 * time.Second
 	replicaPollInterval = 200 * time.Millisecond
 
-	replicaStatusSQL  = "SHOW SLAVE STATUS\\G"
-	serverVarsSQL     = "SELECT @@GLOBAL.server_uuid, @@GLOBAL.gtid_mode, @@GLOBAL.gtid_executed, @@GLOBAL.read_only, @@GLOBAL.super_read_only"
-	replicaDrainedSQL = `SELECT GTID_SUBSET(
+	replicaStatusSQL       = "SHOW REPLICA STATUS\\G"
+	legacyReplicaStatusSQL = "SHOW SLAVE STATUS\\G"
+	serverVarsSQL          = "SELECT @@GLOBAL.server_uuid, @@GLOBAL.gtid_mode, @@GLOBAL.gtid_executed, @@GLOBAL.read_only, @@GLOBAL.super_read_only"
+	replicaDrainedSQL      = `SELECT GTID_SUBSET(
   (SELECT RECEIVED_TRANSACTION_SET FROM performance_schema.replication_connection_status WHERE CHANNEL_NAME = ''),
   @@GLOBAL.gtid_executed)`
 )
@@ -111,11 +112,11 @@ func (m *Module) replicaSwitch(ctx context.Context, input executor.ModuleInput) 
 		return &executor.ModuleOutput{ExitCode: 0, Stdout: "replica already follows " + newPrimary + " with healthy IO and SQL threads", Changed: false}, nil
 	}
 
-	if err := runReplicaMutation(ctx, input.Channel, conn, "STOP SLAVE IO_THREAD"); err != nil {
+	if err := runReplicaMutation(ctx, input.Channel, conn, "STOP REPLICA IO_THREAD", "STOP SLAVE IO_THREAD"); err != nil {
 		return nil, replicaSwitchStoppedError("stop IO thread", err)
 	}
 	if status.value("Slave_SQL_Running") != "Yes" {
-		if err := runReplicaMutation(ctx, input.Channel, conn, "START SLAVE SQL_THREAD"); err != nil {
+		if err := runReplicaMutation(ctx, input.Channel, conn, "START REPLICA SQL_THREAD", "START SLAVE SQL_THREAD"); err != nil {
 			return nil, replicaSwitchStoppedError("start SQL thread for relay drain", err)
 		}
 	}
@@ -123,21 +124,24 @@ func (m *Module) replicaSwitch(ctx context.Context, input executor.ModuleInput) 
 	if err != nil {
 		return nil, replicaSwitchStoppedError("drain relay log", err)
 	}
-	if err := runReplicaMutation(ctx, input.Channel, conn, "STOP SLAVE SQL_THREAD"); err != nil {
+	if err := runReplicaMutation(ctx, input.Channel, conn, "STOP REPLICA SQL_THREAD", "STOP SLAVE SQL_THREAD"); err != nil {
 		return nil, replicaSwitchStoppedError("stop drained SQL thread", err)
 	}
 	if err := checkReplicaCandidate(ctx, input.Channel, candidateConn, targetVars, drained.value("Executed_Gtid_Set")); err != nil {
 		return nil, replicaSwitchStoppedError("recheck candidate after relay drain", err)
 	}
 
-	// Omitting MASTER_USER and MASTER_PASSWORD is intentional: MySQL retains
-	// both existing values. Supplying either would hard-code topology-specific
-	// credentials or put a secret into the SQL stream.
-	switchSQL := fmt.Sprintf("CHANGE MASTER TO MASTER_HOST='%s', MASTER_AUTO_POSITION=1", newPrimary)
-	if err := runReplicaMutation(ctx, input.Channel, conn, switchSQL); err != nil {
-		return nil, replicaSwitchStoppedError("change master (replication may be stopped or already repointed)", err)
+	// Omitting SOURCE_USER/SOURCE_PASSWORD (or MASTER_USER/MASTER_PASSWORD) is
+	// intentional: MySQL retains both existing values. Supplying either would
+	// hard-code topology-specific credentials or put a secret into the SQL
+	// stream. The modern statement is tried first; 5.7-era servers get the
+	// legacy spelling only when the modern one is a syntax error.
+	switchSQL := fmt.Sprintf("CHANGE REPLICATION SOURCE TO SOURCE_HOST='%s', SOURCE_AUTO_POSITION=1", newPrimary)
+	legacySwitchSQL := fmt.Sprintf("CHANGE MASTER TO MASTER_HOST='%s', MASTER_AUTO_POSITION=1", newPrimary)
+	if err := runReplicaMutation(ctx, input.Channel, conn, switchSQL, legacySwitchSQL); err != nil {
+		return nil, replicaSwitchStoppedError("change replication source (replication may be stopped or already repointed)", err)
 	}
-	if err := runReplicaMutation(ctx, input.Channel, conn, "START SLAVE"); err != nil {
+	if err := runReplicaMutation(ctx, input.Channel, conn, "START REPLICA", "START SLAVE"); err != nil {
 		return nil, replicaSwitchStoppedError("start replica after repoint", err)
 	}
 	if err := waitForReplicaHealthy(ctx, input.Channel, conn, newPrimary); err != nil {
@@ -156,7 +160,7 @@ func validateReplicaStatus(status replicaStatus) error {
 		"Last_IO_Errno", "Last_SQL_Errno", "Retrieved_Gtid_Set", "Executed_Gtid_Set",
 	} {
 		if _, ok := status.fields[name]; !ok {
-			return fmt.Errorf("SHOW SLAVE STATUS is missing required field %s", name)
+			return fmt.Errorf("SHOW REPLICA STATUS/SHOW SLAVE STATUS is missing required field %s", name)
 		}
 	}
 	if status.value("Channel_Name") != "" {
@@ -179,10 +183,26 @@ func readReplicaStatus(ctx context.Context, ch channel.Channel, conn mysqlConn) 
 	if err != nil {
 		return replicaStatus{}, fmt.Errorf("read replica status: %w", err)
 	}
+	if out.ExitCode != 0 && replicaSyntaxError(out.Stderr) {
+		// MySQL 5.7 does not understand SHOW REPLICA STATUS. Retry only a
+		// syntax error: auth, connection and privilege failures are real and
+		// must not be masked by a second dialect.
+		out, err = runMysqlReadNamed(ctx, ch, conn, legacyReplicaStatusSQL)
+		if err != nil {
+			return replicaStatus{}, fmt.Errorf("read replica status (legacy syntax): %w", err)
+		}
+	}
 	if out.ExitCode != 0 {
-		return replicaStatus{}, fmt.Errorf("SHOW SLAVE STATUS failed: %s", strings.TrimSpace(out.Stderr))
+		return replicaStatus{}, fmt.Errorf("SHOW REPLICA STATUS/SHOW SLAVE STATUS failed: %s", strings.TrimSpace(out.Stderr))
 	}
 	return parseReplicaStatus(out.Stdout)
+}
+
+// replicaSyntaxError reports whether the server rejected the statement as
+// invalid syntax (MySQL 1064). Only that class is safe to retry with the
+// pre-8.0.22 spelling; everything else is a real failure.
+func replicaSyntaxError(stderr string) bool {
+	return strings.Contains(stderr, "ERROR 1064") || strings.Contains(strings.ToLower(stderr), "syntax")
 }
 
 func parseReplicaStatus(raw string) (replicaStatus, error) {
@@ -292,10 +312,16 @@ func requireReplicaGTIDSubset(ctx context.Context, ch channel.Channel, conn mysq
 	return nil
 }
 
-func runReplicaMutation(ctx context.Context, ch channel.Channel, conn mysqlConn, sql string) error {
+func runReplicaMutation(ctx context.Context, ch channel.Channel, conn mysqlConn, sql, legacySQL string) error {
 	out, err := runMysql(ctx, ch, conn, sql)
 	if err != nil {
 		return err
+	}
+	if out.ExitCode != 0 && legacySQL != "" && replicaSyntaxError(out.Stderr) {
+		out, err = runMysql(ctx, ch, conn, legacySQL)
+		if err != nil {
+			return err
+		}
 	}
 	if out.ExitCode != 0 {
 		return fmt.Errorf("%s failed: %s", sql, strings.TrimSpace(out.Stderr))
@@ -359,5 +385,5 @@ func replicaHealthyAt(status replicaStatus, newPrimary string) bool {
 }
 
 func replicaSwitchStoppedError(stage string, err error) error {
-	return fmt.Errorf("mysql.replica_switch: %s: %w; inspect SHOW SLAVE STATUS before retrying because replication may be stopped or repointed", stage, err)
+	return fmt.Errorf("mysql.replica_switch: %s: %w; inspect SHOW REPLICA STATUS (SHOW SLAVE STATUS on older servers) before retrying because replication may be stopped or repointed", stage, err)
 }
