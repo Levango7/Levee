@@ -95,8 +95,8 @@ proto 描述符生成，计数不再手工回填。）
 | 条款 | 常见写法 | 本仓现状 | 诚实缺口 |
 | --- | --- | --- | --- |
 | M-01 信创适配 | 国产 CPU ＋ 麒麟/统信；达梦/金仓等国产 DB；国产中间件 | 矩阵逐格三态登记（`docs/platform-support-matrix.md`） | 物理裸机与 ARM 真机未验证；达梦/openGauss 实测不兼容 |
-| M-02 等保/审计 | 重要操作留存 ≥6 个月、防篡改、可导出 | 审计链 WORM ＋ 哈希链 ＋ `audit verify/export` | 留存期声明与容量策略未核查；未设 HMAC 口令时是 tamper-evident，非 tamper-proof |
-| M-03 等保/身份 | 双因素、三权分立、最小权限 | 认证/RBAC/ABAC/tenant 已备，角色可映射 | MFA 双因素未核查，无真实 IdP 联调 |
+| M-02 等保/审计 | 重要操作留存 ≥6 个月、防篡改、可导出 | 审计链 WORM ＋ 哈希链 ＋ `audit verify/export`；`audit.retention_days` 默认 180 天，serve 侧 `audit.retention_sweep_interval`（默认 1h）把超龄行导出到 `<dataDir>/audit-archive/audit-archive.jsonl`（追加式、按 audit id 去重），**活表行永不删除** | 归档文件是本地 JSONL：容量/生命周期/异地保存/对象存储 WORM 未做；归档 sweep 与逐 run 的 `audit export <run-id>` 是两条路径；未设 HMAC 口令时是 tamper-evident，非 tamper-proof |
+| M-03 等保/身份 | 双因素、三权分立、最小权限 | 认证/RBAC/ABAC/tenant 已备，角色可映射；`auth.oidc` 已落地 | **双因素未实现，路线已定**：走 OIDC IdP 侧多因子，不自持 TOTP；真实 IdP 联调未做（A-2 资源） |
 | M-04 密评/国密 | SM2/SM3/SM4、国密 SSL、密评 | SM3/SM4 纯 Go 包装 ＋ `sm4-gcm` 凭据 ＋ 审计链 `sm3` 摘要模式 | **大缺口**：仅算法级增量，TLCP/国密 TLS、SM2 签名、硬件密码模块、密评报告均未做 |
 | M-05 4A/运维审计 | 统一账号/认证/授权/审计、操作录像回放 | 账号、审批、审计链具备 | **无会话录像**（无代理设计的边界），须讲清「LEVEE 不是堡垒机」 |
 | M-06 集成对接 | 对接 ITSM/CMDB/监控/工单、开放 API、webhook | gRPC/REST/ChatOps 已备 | webhook HMAC 签名与结构化导出仍为按需项 |
