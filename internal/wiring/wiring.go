@@ -169,6 +169,24 @@ type Engine struct {
 	// the whole list. See WithPluginActionPolicy.
 	pluginActionPolicy dsl.PluginActionPolicy
 
+	// executor tuning knobs (executor.*): the deployment-level
+	// new-connection limiter (global / per-channel / per-target
+	// tiers) and the in-batch concurrency default + ceiling for
+	// batches whose plan declares no max_concurrency. Nil limiter
+	// / zero values preserve the pre-wiring behaviour. See
+	// WithExecutorTuning.
+	execLimiter             *channel.Limiter
+	batchDefaultConcurrency int
+	batchMaxConcurrency     int
+
+	// executor timeout knobs (executor.connect_timeout /
+	// executor.exec_timeout). Zero (the default) leaves the
+	// dial and module-execution contexts unbounded by the
+	// engine, matching the pre-wiring behaviour. See
+	// WithExecutorTimeouts.
+	execConnectTimeout time.Duration
+	execExecTimeout    time.Duration
+
 	// sem is the process-wide parallel-run semaphore (capacity =
 	// maxParallelRuns). Acquire is non-blocking: beyond the cap a run
 	// fast-fails instead of queueing. Initialised in NewEngine after
@@ -229,6 +247,34 @@ func WithChannelRegistry(r *channel.ChannelRegistry) Option {
 // WithLockTTL overrides the per-run target-lock TTL.
 func WithLockTTL(d time.Duration) Option {
 	return func(e *Engine) { e.lockTTL = d }
+}
+
+// WithExecutorTuning wires the deployment's executor.* tuning
+// knobs into batch execution: a three-tier new-connection limiter
+// (global / per-channel / per-target) and the in-batch concurrency
+// default + ceiling. The limiter and the two concurrency values are
+// applied by the run path when it constructs the batch controller.
+// A nil limiter (or zero concurrency values) leaves that tier
+// disabled, matching the pre-wiring behaviour.
+func WithExecutorTuning(limiter *channel.Limiter, defaultConcurrency, maxConcurrency int) Option {
+	return func(e *Engine) {
+		e.execLimiter = limiter
+		e.batchDefaultConcurrency = defaultConcurrency
+		e.batchMaxConcurrency = maxConcurrency
+	}
+}
+
+// WithExecutorTimeouts wires the deployment's executor timeout
+// knobs: execConnectTimeout bounds one channel dial (applied in
+// runExec.channelFor) and execExecTimeout bounds one module
+// execution (applied in runExec before executor.Execute).
+// A zero duration leaves that context unbounded by the engine,
+// matching the pre-wiring behaviour.
+func WithExecutorTimeouts(connectTimeout, execTimeout time.Duration) Option {
+	return func(e *Engine) {
+		e.execConnectTimeout = connectTimeout
+		e.execExecTimeout = execTimeout
+	}
 }
 
 // WithMaxParallelRuns overrides the concurrent-run cap (fast-fail beyond

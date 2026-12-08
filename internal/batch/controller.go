@@ -138,6 +138,15 @@ type Controller struct {
 	targetErrorPolicy ErrorPolicy // within a batch (between targets / steps)
 	limiter           *channel.Limiter
 	manager           *ConcurrencyManager
+
+	// defaultConcurrency is the in-batch concurrency used when the
+	// plan's batch declares no max_concurrency (zero or negative).
+	// Zero (the default) preserves the historical unlimited behaviour.
+	defaultConcurrency int
+	// maxConcurrency is a deployment-wide clamp on the in-batch
+	// concurrency, applied after the plan value (or the default) is
+	// resolved. Zero (the default) disables the clamp.
+	maxConcurrency int
 }
 
 // ControllerOption configures a Controller at construction time.
@@ -195,6 +204,23 @@ func WithConcurrencyLimiter(l *channel.Limiter) ControllerOption {
 // batch execution (MVP task W5-T026).
 func WithConcurrencyManager(m *ConcurrencyManager) ControllerOption {
 	return func(c *Controller) { c.manager = m }
+}
+
+// WithDefaultBatchConcurrency sets the in-batch concurrency used when
+// the plan's batch declares no max_concurrency (zero or negative). A
+// plan that declares max_concurrency always wins over this default.
+// Zero (the default) preserves the historical unlimited behaviour for
+// undeclared batches.
+func WithDefaultBatchConcurrency(n int) ControllerOption {
+	return func(c *Controller) { c.defaultConcurrency = n }
+}
+
+// WithMaxBatchConcurrency clamps the in-batch concurrency to n after
+// the plan value (or the default) is resolved. It is a deployment-wide
+// ceiling, applied on top of — never instead of — the plan's own
+// declaration. Zero (the default) disables the clamp.
+func WithMaxBatchConcurrency(n int) ControllerOption {
+	return func(c *Controller) { c.maxConcurrency = n }
 }
 
 // NewController returns a Controller configured with the given options.
@@ -287,10 +313,20 @@ func (c *Controller) executeBatch(ctx context.Context, b plan.Batch, execFn Exec
 	batchCtx, batchCancel := context.WithCancel(ctx)
 	defer batchCancel()
 
-	// Concurrency cap. Zero or negative means unlimited.
+	// Concurrency cap. A declared max_concurrency wins; an
+	// undeclared batch falls back to the deployment default
+	// (WithDefaultBatchConcurrency). Zero or negative means
+	// unlimited. The deployment ceiling (WithMaxBatchConcurrency)
+	// clamps the resolved value.
 	maxConc := b.MaxConcurrency
+	if maxConc <= 0 {
+		maxConc = c.defaultConcurrency
+	}
 	if maxConc <= 0 || maxConc > len(b.Targets) {
 		maxConc = len(b.Targets)
+	}
+	if c.maxConcurrency > 0 && maxConc > c.maxConcurrency {
+		maxConc = c.maxConcurrency
 	}
 	sem := make(chan struct{}, maxConc)
 

@@ -106,7 +106,17 @@ func (r *runExec) exec(ctx context.Context, host string, step dsl.Step) error {
 	}
 
 	module := step.Module
-	out, err := executor.DefaultExecutor().Execute(ctx, module, step.Action, executor.ModuleInput{
+	// executor.exec_timeout bounds one module execution. Zero
+	// leaves the context unbounded (the pre-wiring behaviour);
+	// modules that self-limit (e.g. shell's 30s) keep their own
+	// tighter budget regardless.
+	execCtx := ctx
+	if r.e.execExecTimeout > 0 {
+		var cancel context.CancelFunc
+		execCtx, cancel = context.WithTimeout(ctx, r.e.execExecTimeout)
+		defer cancel()
+	}
+	out, err := executor.DefaultExecutor().Execute(execCtx, module, step.Action, executor.ModuleInput{
 		Action:  step.Action,
 		Args:    step.Args,
 		Target:  ct,
@@ -224,7 +234,15 @@ func (r *runExec) channelFor(ctx context.Context, host string) (channel.Channel,
 	if err != nil {
 		return nil, nil, fmt.Errorf("dial: %w", err)
 	}
-	if err := fresh.Connect(ctx); err != nil {
+	// executor.connect_timeout bounds one dial. Zero leaves the
+	// context unbounded (the pre-wiring behaviour).
+	dialCtx := ctx
+	if r.e.execConnectTimeout > 0 {
+		var cancel context.CancelFunc
+		dialCtx, cancel = context.WithTimeout(ctx, r.e.execConnectTimeout)
+		defer cancel()
+	}
+	if err := fresh.Connect(dialCtx); err != nil {
 		_ = fresh.Close()
 		return nil, nil, fmt.Errorf("connect: %w", err)
 	}
