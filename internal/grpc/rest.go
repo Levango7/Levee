@@ -130,6 +130,12 @@ type ServeGatewayConfig struct {
 	// AI-proposal intake; empty refuses such certificates (fail closed) rather
 	// than accepting any CA-signed SPIFFE ID.
 	MTLSTrustDomain string
+	// MTLSAllowedTenant, when non-empty, restricts certificate identities to
+	// that tenant. Single-tenant deployments set it to the default tenant so a
+	// certificate cannot key proposal acceptances to a tenant the run/store
+	// does not use; multi-tenant deployments leave it empty and rely on the
+	// tenant registry guard.
+	MTLSAllowedTenant string
 }
 
 // ServeGateway starts an HTTP server on cfg.Addr that proxies /api/v1/*
@@ -3703,6 +3709,11 @@ func (gw *Gateway) authMiddleware(h http.Handler) http.Handler {
 			if id, present, err := mtlsIdentityFromRequest(r, gw.cfg.MTLSTrustDomain); present {
 				if err != nil {
 					writeJSONError(w, http.StatusForbidden, err.Error())
+					return
+				}
+				if allowed := strings.TrimSpace(gw.cfg.MTLSAllowedTenant); allowed != "" && id.Tenant != allowed {
+					writeJSONError(w, http.StatusForbidden,
+						"client certificate tenant is not accepted by this single-tenant deployment")
 					return
 				}
 				r = r.WithContext(withResolvedIdentity(r.Context(), id))

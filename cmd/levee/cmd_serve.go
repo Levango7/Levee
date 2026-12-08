@@ -1066,19 +1066,27 @@ func runServe(cmd *cobra.Command, args []string) error {
 		log.Info("reachability patrol enabled", "interval_seconds", interval)
 	}
 
+	// With tenancy disabled the run/store uses the default tenant; a
+	// certificate naming any other tenant would key a proposal acceptance the
+	// run does not share. Restrict the claim to the default tenant in that mode.
+	mtlsAllowedTenant := ""
+	if gwTLSCfg != nil && !cfg.Tenant.Enabled {
+		mtlsAllowedTenant = state.DefaultTenantID
+	}
 	gw := newServeGateway(grpc.ServeGatewayConfig{
-		Addr:            serveOptHTTPAddr,
-		CORSOrigins:     serveOptCORSOrigins,
-		AuthToken:       token,
-		AuthTokens:      namedTokens,
-		OIDC:            oidcVerifier,
-		GitHub:          githubAuth,
-		Sessions:        sessionMgr,
-		TenantGuard:     tenantGuard,
-		MetricsPublic:   serveOptMetricsPublic,
-		RateLimiter:     rateLimiter,
-		TLSConfig:       gwTLSCfg,
-		MTLSTrustDomain: serveOptHTTPClientTrustDomain,
+		Addr:              serveOptHTTPAddr,
+		CORSOrigins:       serveOptCORSOrigins,
+		AuthToken:         token,
+		AuthTokens:        namedTokens,
+		OIDC:              oidcVerifier,
+		GitHub:            githubAuth,
+		Sessions:          sessionMgr,
+		TenantGuard:       tenantGuard,
+		MetricsPublic:     serveOptMetricsPublic,
+		RateLimiter:       rateLimiter,
+		TLSConfig:         gwTLSCfg,
+		MTLSTrustDomain:   serveOptHTTPClientTrustDomain,
+		MTLSAllowedTenant: mtlsAllowedTenant,
 	}, svcStore, svcs.gateSvc, clusterMgr)
 	// The REST-only endpoints (/system/batch-status, /system/change-trend, ...)
 	// are dispatched by the gateway itself, not by a service, so the policy
