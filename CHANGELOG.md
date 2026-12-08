@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 修复（删除死代码 batch.PoolTuningConfig）
+
+- `internal/batch/pool_tuning.go` 与其测试**删除**：`PoolTuningConfig` 是死代码——零生产消费方（仅自身文件与测试引用），其注释自称"被 Controller 和 ConcurrencyManager 消费"不实（两者都不接收它）。executor.* knob 接线（#542）已按 knob 语义直接接线，未经由此结构。删除不收缩任何 wire 契约、不改任何行为。
+
+
 ### 修复（配置 knob 裁决：接 executor 超时，批 2）
 
 - `executor.connect_timeout` / `executor.exec_timeout` **接线**：`wiring.WithExecutorTimeouts` 把两 knob 送入引擎——`connect_timeout` 在 `runExec.channelFor` 包装一次 dial 的 ctx（0/负数保持无界，即接线前行为），`exec_timeout` 在 `executor.Execute` 前包装一次模块执行的 ctx。默认 10s/300s：dial 从此有显式上限（此前 SSH 无 ctx 期限、内部默认 30s），模块执行从此前不设引擎级上限变为 300s 上限（自带更紧超时的模块如 shell 30s 不受影响）。
