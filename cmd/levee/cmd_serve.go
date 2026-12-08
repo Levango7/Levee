@@ -1377,6 +1377,19 @@ func buildEngineServeOptions(cfg *config.Config, store state.Store,
 			"reversible", len(pluginPolicy.Reversible()),
 			"modules", len(pluginPolicy.Modules()))
 	}
+	// executor.* knobs: three-tier new-connection throttling plus the
+	// in-batch concurrency default/ceiling. The limiter's acquire wait
+	// is unbounded (timeout 0) so back-pressure, not rejection, is the
+	// failure mode; the caller's ctx still bounds the wait.
+	opts = append(opts, wiring.WithExecutorTuning(
+		channel.NewLimiter(
+			cfg.Executor.RateLimit.Global,
+			cfg.Executor.RateLimit.PerChannel,
+			cfg.Executor.RateLimit.PerTarget,
+			0,
+		),
+		cfg.Executor.DefaultConcurrency,
+		cfg.Executor.MaxConcurrency))
 	return opts, nil
 }
 

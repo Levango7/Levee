@@ -114,10 +114,26 @@ func (e *Engine) newRunRunner(ctx context.Context, rx *runExec, changeID string)
 		rollback.WithStopOnError(false),
 	}, snapOpts...)...)
 
-	batchCtrl := batch.NewController(
+	batchCtrlOpts := []batch.ControllerOption{
 		batch.WithBatchErrorPolicy(batch.PolicyAbort),
 		batch.WithTargetErrorPolicy(batch.PolicyAbort),
-	)
+	}
+	if e.execLimiter != nil {
+		// Manager wraps the limiter with first-class ctx support
+		// and stats; a zero wait timeout keeps Acquire bounded by
+		// the caller's ctx (pure back-pressure, never a rejection).
+		batchCtrlOpts = append(batchCtrlOpts,
+			batch.WithConcurrencyManager(batch.NewConcurrencyManager(e.execLimiter, "batch", 0)))
+	}
+	if e.batchDefaultConcurrency > 0 {
+		batchCtrlOpts = append(batchCtrlOpts,
+			batch.WithDefaultBatchConcurrency(e.batchDefaultConcurrency))
+	}
+	if e.batchMaxConcurrency > 0 {
+		batchCtrlOpts = append(batchCtrlOpts,
+			batch.WithMaxBatchConcurrency(e.batchMaxConcurrency))
+	}
+	batchCtrl := batch.NewController(batchCtrlOpts...)
 
 	store := e.store
 	// Post-rollback verification (T037) is wired per run and reuses the same

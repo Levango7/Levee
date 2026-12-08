@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 修复（配置 knob 裁决：接 executor 限流 + 并发兜底/封顶，批 1）
+
+- `executor.rate_limit.{global,per_channel,per_target}` **接线**：serve 构造 `channel.NewLimiter(global, per_channel, per_target, 0)`（acquire 等待无超时、纯背压、由调用方 ctx 兜底），经 `wiring.WithExecutorTuning` 传入，run 路径包装为 `batch.NewConcurrencyManager(limiter, "batch", 0)` 并以 `WithConcurrencyManager` 注入批控制器——每目标执行前 Acquire("batch", target)、执行后 Release，三级限流自此生效。
+- `executor.default_concurrency` / `executor.max_concurrency` **接线**：`batch.Controller` 新增 `WithDefaultBatchConcurrency`（计划批次未声明 `max_concurrency` 时的兜底并发）与 `WithMaxBatchConcurrency`（部署级上限钳制）。优先级：**计划声明 > 配置兜底 > 全局封顶**；默认（未设）保持历史无上限行为，零行为变化。
+- `executor.connect_timeout` / `executor.exec_timeout` **保留登记**：两者要包装 dial 与模块执行的 ctx，会改变默认超时行为（connect 10s 会收紧现无显式超时/SSH 30s；exec 300s 会放宽 shell 步骤 30s），属行为变更，单独成批（批 2）验证，不与本批混。
+- `batch.PoolTuningConfig` 不接：其为死代码（零生产消费方，注释自称被 Controller/ConcurrencyManager 消费不实），且 6 字段与 7 个 executor knob 无一一对应；本批按 knob 语义直接接线，PoolTuningConfig 保持原样（清理属另立项）。
+- 守卫同步：`executor_config_wiring_test.go` 的 `knownUnwiredExecutorConfig` 移除已接 6 条（DefaultConcurrency/MaxConcurrency/RateLimit 及三层），保留 ConnectTimeout/ExecTimeout 两条登记。
+
 ### 修复（配置 knob 裁决：接 lock.ttl + 删 audit.hash_chain/worm_storage）
 
 - `lock.ttl` **接线**：`buildEngineServeOptions` 传 `wiring.WithLockTTL(cfg.Lock.TTL)`（选项早已存在，serve 未传）；配置默认 `lock.ttl` 由 1h 改为 **5m 对齐引擎原硬编码 `DefaultLockTTL`**——TTL 是崩溃安全界（per-run runner 按 TTL/3 续期），默认行为零变化，显式设值自此生效。lock 守卫登记随之清空（保留以约束未来字段）。

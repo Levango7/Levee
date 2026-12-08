@@ -6,11 +6,15 @@ package main
 // Why this guard exists: the `executor.*` config section is
 // validated at load time — a bad value fails the boot with a
 // named message — which reads exactly like a setting that does
-// something. It does not. Measured on 2026-12-05: none of the
-// five top-level fields (nor the three nested rate_limit knobs)
-// reaches the executor. The executor's concurrency / timeout /
-// rate behaviour is governed by its own hardcoded defaults, not
-// by these knobs.
+// something. Measured on 2026-12-08: the rate_limit knobs
+// (global / per_channel / per_target) and the concurrency knobs
+// (default_concurrency / max_concurrency) are wired into batch
+// execution (serve builds a channel.Limiter and passes the
+// concurrency default/ceiling to the batch controller via
+// wiring.WithExecutorTuning). Only connect_timeout and
+// exec_timeout remain unwired: they would wrap the dial and
+// module-execution contexts and change default timeout behaviour,
+// so they are deliberately deferred to their own batch.
 //
 // Note on false positives: `cfg.Executor` also appears in
 // internal/diagnosis/health_probe.go, but that is the diagnosis
@@ -61,14 +65,8 @@ import (
 // `Executor.<Field>` (and `Executor.RateLimit.<Field>` for the
 // nested rate-limit knobs).
 var knownUnwiredExecutorConfig = map[string]string{
-	"Executor.DefaultConcurrency":   "the executor uses its own hardcoded default concurrency; executor.default_concurrency is never consulted",
-	"Executor.MaxConcurrency":       "the executor caps concurrency with its own hardcoded maximum; executor.max_concurrency is never consulted",
-	"Executor.ConnectTimeout":       "channel connection timeouts are governed elsewhere; executor.connect_timeout is never consulted",
-	"Executor.ExecTimeout":          "per-step execution timeouts are governed elsewhere; executor.exec_timeout is never consulted",
-	"Executor.RateLimit":            "the nested rate_limit knobs (per_target / per_channel / global) are all unconsumed; new-connection throttling is not driven by this section",
-	"Executor.RateLimit.PerTarget":  "no per-target new-connection limiter reads executor.rate_limit.per_target",
-	"Executor.RateLimit.PerChannel": "no per-channel new-connection limiter reads executor.rate_limit.per_channel",
-	"Executor.RateLimit.Global":     "no global new-connection limiter reads executor.rate_limit.global",
+	"Executor.ConnectTimeout": "channel connection timeouts are governed elsewhere; executor.connect_timeout is never consulted",
+	"Executor.ExecTimeout":    "per-step execution timeouts are governed elsewhere; executor.exec_timeout is never consulted",
 }
 
 // executorConfigSelectors enumerates every operator-facing field
