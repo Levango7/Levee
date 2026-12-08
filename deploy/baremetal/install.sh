@@ -17,7 +17,7 @@
 #
 # 安装后：
 #   1) 编辑 /etc/levee/levee.env 配认证（serve 无认证默认拒绝启动）
-#   2) systemctl start levee && levee system doctor
+#   2) systemctl start levee && levee -c /etc/levee/config.yaml system doctor
 #   3) 演练一条变更后再接入生产目标机（见 docs/deployment.md 交付检查单）
 
 set -eu
@@ -155,6 +155,6 @@ fi
 say ""
 say "安装完成。建议顺序："
 say "  1) 编辑 $ETC_DIR/levee.env：配置命名令牌（或 LEVEE_TOKEN）与 LEVEE_MASTER_PASSWORD"
-say "  2) $PREFIX/bin/levee system doctor   # 环境自检（配置/存储/权限矩阵）"
+say "  2) $PREFIX/bin/levee -c /etc/levee/config.yaml system doctor   # 环境自检（配置/存储/权限矩阵）"
 say "  3) systemctl enable --now levee levee-web"
 say "  4) 按 docs/deployment.md 的交付检查单走一遍完整演练后再接入生产目标机"

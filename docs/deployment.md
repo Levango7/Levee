@@ -227,7 +227,7 @@ levee web --addr :8081 --api http://127.0.0.1:8080
 ## 8. 健康检查
 
 - `GET /healthz`（位于 `--http-addr`）：服务注册完成后返回 200；未就绪返回 503 `{"status":"unavailable"}`。用于负载均衡健康探测与启动探针。
-- 命令行自检：`levee system doctor`（config / database / permission_matrix 三项）。
+- 命令行自检：`levee -c /etc/levee/config.yaml system doctor`（config / database / permission_matrix 三项；按实际配置文件路径调整）。
 
 ## 9. 监控接入（Prometheus）
 
@@ -376,7 +376,7 @@ helm test levee                                               # 校验 /healthz
 | 1 | 认证为**命名令牌或 OIDC**（非单令牌） | 审计报告里每个审批/执行都有可证明的主体；单令牌模式仅限试用（`docs/security-audit.md` 生产准入清单） |
 | 2 | gRPC 端口（默认 9090）**不直接暴露** | 网络策略/防火墙只放行 REST（:8080）或全部置于内网；gRPC 原生端口虽已内置限流，但直连仍绕过网关的认证面与可观测层 |
 | 3 | `LEVEE_MASTER_PASSWORD` 经 secret 注入 | 环境文件/Secret 0600、不落盘、不进镜像；`install.sh`/Helm 默认即如此 |
-| 4 | `levee system doctor` 全绿 | config / database / permission_matrix 三项均 OK |
+| 4 | `levee -c /etc/levee/config.yaml system doctor` 全绿 | config / database / permission_matrix 三项均 OK |
 | 5 | 试点演练完成（见 `docs/scenario-cross-region-ops.md` §5） | 逐台切换演练、故意失败走收敛、窗外 plan 被拒、杀 worker 走接管、审计报告可离线阅读 |
 | 6 | 备份/恢复演练跑过一次 | `levee backup` → 空库恢复（PG 主路径；破坏性恢复需显式 opt-in）——见 §10 |
 | 7 | 升级路径确认 | §11 的滚动升级步骤在测试环境走过一遍；回滚到上一版本已验证 |

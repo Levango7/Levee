@@ -53,7 +53,7 @@ LEVEE_BIN=./levee ./deploy/lab/bootstrap.sh \
 
 ```sh
 curl -sf http://192.168.56.10:8080/healthz
-ssh root@192.168.56.10 /usr/local/bin/levee system doctor
+ssh root@192.168.56.10 /usr/local/bin/levee -c /etc/levee/config.yaml system doctor
 ```
 
 重复执行 bootstrap 是安全的（更新二进制、不覆盖既有配置）。
