@@ -29,7 +29,7 @@ import (
 // --- loopback transport ------------------------------------------------------
 
 // loopRecorder collects what the fake transport saw and can inject failures
-// and blocking into Exec.
+// and blocking into Exec and Connect.
 type loopRecorder struct {
 	mu      sync.Mutex
 	dials   []string
@@ -38,6 +38,7 @@ type loopRecorder struct {
 	failCmd map[string]bool // exact command → force exit 1
 	release chan struct{}   // non-nil → Exec blocks until closed
 	entered chan string     // non-nil → Exec signals the host once blocked
+	dialBlock chan struct{} // non-nil → Connect blocks until closed
 	uploads []loopUpload    // writes back to targets (snapshot restore)
 }
 
@@ -111,8 +112,15 @@ type loopChannel struct {
 	connected bool
 }
 
-func (c *loopChannel) Connect(context.Context) error {
+func (c *loopChannel) Connect(ctx context.Context) error {
 	c.rec.recordDial(c.host)
+	if c.rec.dialBlock != nil {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-c.rec.dialBlock:
+		}
+	}
 	c.mu.Lock()
 	c.connected = true
 	c.mu.Unlock()

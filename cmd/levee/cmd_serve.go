@@ -1390,6 +1390,12 @@ func buildEngineServeOptions(cfg *config.Config, store state.Store,
 		),
 		cfg.Executor.DefaultConcurrency,
 		cfg.Executor.MaxConcurrency))
+	// executor.connect_timeout / executor.exec_timeout bound one
+	// dial and one module execution respectively. Zero leaves
+	// that context unbounded (the pre-wiring behaviour).
+	opts = append(opts, wiring.WithExecutorTimeouts(
+		cfg.Executor.ConnectTimeout,
+		cfg.Executor.ExecTimeout))
 	return opts, nil
 }
 

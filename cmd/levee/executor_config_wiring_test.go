@@ -6,15 +6,16 @@ package main
 // Why this guard exists: the `executor.*` config section is
 // validated at load time — a bad value fails the boot with a
 // named message — which reads exactly like a setting that does
-// something. Measured on 2026-12-08: the rate_limit knobs
-// (global / per_channel / per_target) and the concurrency knobs
-// (default_concurrency / max_concurrency) are wired into batch
-// execution (serve builds a channel.Limiter and passes the
-// concurrency default/ceiling to the batch controller via
-// wiring.WithExecutorTuning). Only connect_timeout and
-// exec_timeout remain unwired: they would wrap the dial and
-// module-execution contexts and change default timeout behaviour,
-// so they are deliberately deferred to their own batch.
+// something. Measured on 2026-12-08: all seven knobs are wired.
+// rate_limit.{global,per_channel,per_target} and
+// {default,max}_concurrency are wired into batch execution
+// (serve builds a channel.Limiter and passes the concurrency
+// default/ceiling to the batch controller via
+// wiring.WithExecutorTuning); connect_timeout and exec_timeout
+// bound one dial and one module execution via
+// wiring.WithExecutorTimeouts (runExec.channelFor and the
+// executor.Execute call site). The registry is kept empty but
+// present so a future executor-config field is policed.
 //
 // Note on false positives: `cfg.Executor` also appears in
 // internal/diagnosis/health_probe.go, but that is the diagnosis
@@ -64,10 +65,13 @@ import (
 // Keys are the selector the wiring check looks for, i.e.
 // `Executor.<Field>` (and `Executor.RateLimit.<Field>` for the
 // nested rate-limit knobs).
-var knownUnwiredExecutorConfig = map[string]string{
-	"Executor.ConnectTimeout": "channel connection timeouts are governed elsewhere; executor.connect_timeout is never consulted",
-	"Executor.ExecTimeout":    "per-step execution timeouts are governed elsewhere; executor.exec_timeout is never consulted",
-}
+// knownUnwiredExecutorConfig is empty: every executor.* knob is
+// now wired — rate_limit.{global,per_channel,per_target} and
+// {default,max}_concurrency via wiring.WithExecutorTuning, and
+// connect_timeout / exec_timeout via wiring.WithExecutorTimeouts.
+// The registry stays in place so any future executor-config
+// field is policed (wired, or registered here with a reason).
+var knownUnwiredExecutorConfig = map[string]string{}
 
 // executorConfigSelectors enumerates every operator-facing field
 // of ExecutorConfig by reflection, descending into the nested

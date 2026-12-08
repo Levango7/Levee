@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 修复（配置 knob 裁决：接 executor 超时，批 2）
+
+- `executor.connect_timeout` / `executor.exec_timeout` **接线**：`wiring.WithExecutorTimeouts` 把两 knob 送入引擎——`connect_timeout` 在 `runExec.channelFor` 包装一次 dial 的 ctx（0/负数保持无界，即接线前行为），`exec_timeout` 在 `executor.Execute` 前包装一次模块执行的 ctx。默认 10s/300s：dial 从此有显式上限（此前 SSH 无 ctx 期限、内部默认 30s），模块执行从此前不设引擎级上限变为 300s 上限（自带更紧超时的模块如 shell 30s 不受影响）。
+- 守卫同步：`executor_config_wiring_test.go` 的 `knownUnwiredExecutorConfig` 清空（七 knob 全部接线），登记表保留以约束未来字段。
+
 ### 修复（配置 knob 裁决：接 executor 限流 + 并发兜底/封顶，批 1）
 
 - `executor.rate_limit.{global,per_channel,per_target}` **接线**：serve 构造 `channel.NewLimiter(global, per_channel, per_target, 0)`（acquire 等待无超时、纯背压、由调用方 ctx 兜底），经 `wiring.WithExecutorTuning` 传入，run 路径包装为 `batch.NewConcurrencyManager(limiter, "batch", 0)` 并以 `WithConcurrencyManager` 注入批控制器——每目标执行前 Acquire("batch", target)、执行后 Release，三级限流自此生效。

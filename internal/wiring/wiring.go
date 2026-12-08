@@ -179,6 +179,14 @@ type Engine struct {
 	batchDefaultConcurrency int
 	batchMaxConcurrency     int
 
+	// executor timeout knobs (executor.connect_timeout /
+	// executor.exec_timeout). Zero (the default) leaves the
+	// dial and module-execution contexts unbounded by the
+	// engine, matching the pre-wiring behaviour. See
+	// WithExecutorTimeouts.
+	execConnectTimeout time.Duration
+	execExecTimeout    time.Duration
+
 	// sem is the process-wide parallel-run semaphore (capacity =
 	// maxParallelRuns). Acquire is non-blocking: beyond the cap a run
 	// fast-fails instead of queueing. Initialised in NewEngine after
@@ -253,6 +261,19 @@ func WithExecutorTuning(limiter *channel.Limiter, defaultConcurrency, maxConcurr
 		e.execLimiter = limiter
 		e.batchDefaultConcurrency = defaultConcurrency
 		e.batchMaxConcurrency = maxConcurrency
+	}
+}
+
+// WithExecutorTimeouts wires the deployment's executor timeout
+// knobs: execConnectTimeout bounds one channel dial (applied in
+// runExec.channelFor) and execExecTimeout bounds one module
+// execution (applied in runExec before executor.Execute).
+// A zero duration leaves that context unbounded by the engine,
+// matching the pre-wiring behaviour.
+func WithExecutorTimeouts(connectTimeout, execTimeout time.Duration) Option {
+	return func(e *Engine) {
+		e.execConnectTimeout = connectTimeout
+		e.execExecTimeout = execTimeout
 	}
 }
 
