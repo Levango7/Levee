@@ -125,6 +125,11 @@ type ServeGatewayConfig struct {
 	// certificate while browser clients without one still reach the same port.
 	// nil keeps the historical plaintext behaviour (TLS at a sidecar).
 	TLSConfig *tls.Config
+	// MTLSTrustDomain is the SPIFFE trust domain a client certificate claim
+	// must name. Only read when a verified certificate is presented to the
+	// AI-proposal intake; empty refuses such certificates (fail closed) rather
+	// than accepting any CA-signed SPIFFE ID.
+	MTLSTrustDomain string
 }
 
 // ServeGateway starts an HTTP server on cfg.Addr that proxies /api/v1/*
@@ -550,6 +555,18 @@ func apiRelativePath(p string) string {
 		p = p[len(apiPrefix):]
 	}
 	return strings.Trim(p, "/")
+}
+
+// canonicalAPIPath is apiRelativePath with the leading slash the route
+// predicates expect. Auth and dispatch must agree on one spelling: dispatch
+// strips the prefix twice (one in apiCompatPrefix, one in apiRelativePath), so
+// a guard reading r.URL.Path directly would miss the double-prefixed form.
+func canonicalAPIPath(p string) string {
+	rel := apiRelativePath(p)
+	if rel == "" {
+		return "/"
+	}
+	return "/" + rel
 }
 
 // dispatch is the gateway's single router: gRPC-style when the first segment
@@ -3682,8 +3699,8 @@ func (gw *Gateway) authMiddleware(h http.Handler) http.Handler {
 		// bearer/demo fallbacks so a certificate the caller DID present cannot
 		// silently degrade into anonymous/demo access. Other paths ignore
 		// client certificates and keep their existing credential model.
-		if isAIProposalIntakePath(r.URL.Path) {
-			if id, present, err := mtlsIdentityFromRequest(r); present {
+		if isAIProposalIntakePath(canonicalAPIPath(r.URL.Path)) {
+			if id, present, err := mtlsIdentityFromRequest(r, gw.cfg.MTLSTrustDomain); present {
 				if err != nil {
 					writeJSONError(w, http.StatusForbidden, err.Error())
 					return
@@ -3742,7 +3759,7 @@ func (gw *Gateway) authMiddleware(h http.Handler) http.Handler {
 		}
 		r = r.WithContext(withResolvedIdentity(r.Context(), id))
 		if id.Subject == AIProposalServiceSubject {
-			path := r.URL.Path
+			path := canonicalAPIPath(r.URL.Path)
 			if path != "/ai-change/proposals" && !strings.HasPrefix(path, "/ai-change/proposals/") {
 				writeJSONError(w, http.StatusForbidden,
 					"AI proposal service credential is scoped to /ai-change/proposals and cannot call other APIs")

@@ -19,6 +19,7 @@ func resetServeFlags() {
 	serveOptTLSCert = ""
 	serveOptTLSKey = ""
 	serveOptHTTPClientCA = ""
+	serveOptHTTPClientTrustDomain = ""
 	serveOptToken = ""
 	serveOptInsecure = false
 	serveOptCORSOrigins = nil

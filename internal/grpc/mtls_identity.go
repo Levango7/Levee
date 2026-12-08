@@ -24,38 +24,47 @@ import (
 
 const mtlsIntakeService = "opsmesh"
 
-// Tenant ids are used as store keys and labels. Keep the claim grammar
-// deliberately small so a certificate cannot name an id the rest of the
-// system would normalize differently.
-var mtlsTenantPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9_-]{0,62}[a-z0-9])?$`)
+// Tenant ids are used as store keys and labels. Use the same DNS-1123 label
+// grammar as the tenant registry so a certificate cannot name an id the rest of
+// the system would reject or normalize differently.
+var mtlsTenantPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$`)
 
 // mtlsIdentityFromRequest returns present=true whenever the TLS handshake
 // carried a client certificate. A present certificate whose claim is missing
 // or ambiguous is an error, not a fall-through to bearer auth: silently
 // ignoring a credential the caller presented is how a mis-issued certificate
 // becomes a bearer-token deployment.
-func mtlsIdentityFromRequest(r *http.Request) (ResolvedIdentity, bool, error) {
+func mtlsIdentityFromRequest(r *http.Request, trustDomain string) (ResolvedIdentity, bool, error) {
 	if r == nil || r.TLS == nil || len(r.TLS.PeerCertificates) == 0 {
 		return ResolvedIdentity{}, false, nil
 	}
 	if len(r.TLS.VerifiedChains) == 0 || len(r.TLS.VerifiedChains[0]) == 0 {
 		return ResolvedIdentity{}, true, fmt.Errorf("client certificate was not verified against the configured CA")
 	}
-	id, err := identityFromServiceCertificate(r.TLS.PeerCertificates[0])
+	if strings.TrimSpace(trustDomain) == "" {
+		return ResolvedIdentity{}, true, fmt.Errorf("client certificate trust domain is not configured")
+	}
+	id, err := identityFromServiceCertificate(r.TLS.PeerCertificates[0], trustDomain)
 	if err != nil {
 		return ResolvedIdentity{}, true, err
 	}
 	return id, true, nil
 }
 
-func identityFromServiceCertificate(cert *x509.Certificate) (ResolvedIdentity, error) {
+func identityFromServiceCertificate(cert *x509.Certificate, trustDomain string) (ResolvedIdentity, error) {
 	if cert == nil {
 		return ResolvedIdentity{}, fmt.Errorf("client certificate is missing")
+	}
+	if strings.TrimSpace(trustDomain) == "" {
+		return ResolvedIdentity{}, fmt.Errorf("client certificate trust domain is not configured")
 	}
 	tenants := map[string]struct{}{}
 	sawTenantClaim := false
 	for _, uri := range cert.URIs {
 		if uri == nil || !strings.EqualFold(uri.Scheme, "spiffe") {
+			continue
+		}
+		if uri.Host != trustDomain {
 			continue
 		}
 		segments := strings.Split(strings.Trim(uri.Path, "/"), "/")
@@ -73,7 +82,7 @@ func identityFromServiceCertificate(cert *x509.Certificate) (ResolvedIdentity, e
 		tenants[tenantID] = struct{}{}
 	}
 	if !sawTenantClaim {
-		return ResolvedIdentity{}, fmt.Errorf("client certificate has no /tenant/<id>/service/%s URI SAN", mtlsIntakeService)
+		return ResolvedIdentity{}, fmt.Errorf("client certificate has no spiffe://%s/tenant/<id>/service/%s URI SAN", trustDomain, mtlsIntakeService)
 	}
 	if len(tenants) != 1 {
 		return ResolvedIdentity{}, fmt.Errorf("client certificate names %d tenants; exactly one is required", len(tenants))

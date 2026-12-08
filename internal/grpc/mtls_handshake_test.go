@@ -101,7 +101,8 @@ func TestGatewayMTLSHandshakeUsesCertificateTenant(t *testing.T) {
 	gw := &Gateway{cfg: ServeGatewayConfig{
 		// A named token keeps the bearer path enabled, so a missing client
 		// certificate cannot accidentally pass through demo admission.
-		AuthTokens: []TokenIdentity{{Token: "bearer-ok", Subject: "service:other", Tenant: "acme"}},
+		AuthTokens:      []TokenIdentity{{Token: "bearer-ok", Subject: "service:other", Tenant: "acme"}},
+		MTLSTrustDomain: "levee",
 	}}
 	srv := httptest.NewUnstartedServer(gw.authMiddleware(h))
 	srv.TLS = &tls.Config{

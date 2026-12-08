@@ -23,10 +23,10 @@ import (
 )
 
 // AIProposalServiceSubject is the only authenticated identity allowed to
-// submit an OpsMesh proposal in this slice. Binding this to a named bearer
-// credential is what ordinary user JWTs cannot satisfy. Production mTLS
-// certificate-claim mapping is NOT implemented; an mTLS deployment still has
-// to map its certificate identity to this subject at the auth layer.
+// submit an OpsMesh proposal. It is satisfied by either a named static bearer
+// token bound to this subject or a verified mTLS client certificate whose URI
+// SAN names /tenant/<id>/service/opsmesh (credentialSourceMTLS). Ordinary user
+// JWTs, OIDC/session subjects and header-asserted names cannot satisfy it.
 const AIProposalServiceSubject = "service:opsmesh"
 
 var (
