@@ -102,9 +102,9 @@ type ResolvedIdentity struct {
 	Subject string
 	Roles   []string
 	// Source records WHICH credential class produced the subject. The AI
-	// proposal intake accepts only static named tokens: an OIDC/session
-	// subject that happens to spell "service:opsmesh" is a user, not the
-	// provisioned OpsMesh service credential.
+	// proposal intake accepts static named tokens and verified mTLS certificate
+	// claims; an OIDC/session subject that happens to spell "service:opsmesh"
+	// is a user, not the provisioned OpsMesh service credential.
 	Source string
 	// Tenant is bound to the credential, never asserted by the client. See
 	// TokenIdentity.Tenant.

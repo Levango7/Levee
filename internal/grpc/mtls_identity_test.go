@@ -28,7 +28,7 @@ func certWithURIs(t *testing.T, uris ...string) *x509.Certificate {
 
 func TestIdentityFromServiceCertificate(t *testing.T) {
 	cert := certWithURIs(t, "spiffe://levee/tenant/acme/service/opsmesh")
-	id, err := identityFromServiceCertificate(cert)
+	id, err := identityFromServiceCertificate(cert, "levee")
 	require.NoError(t, err)
 	assert.Equal(t, AIProposalServiceSubject, id.Subject)
 	assert.Equal(t, "acme", id.Tenant)
@@ -43,27 +43,28 @@ func TestIdentityFromServiceCertificateRejectsBadClaims(t *testing.T) {
 		"invalid tenant": certWithURIs(t, "spiffe://levee/tenant/Acme/service/opsmesh"),
 		"empty tenant":   certWithURIs(t, "spiffe://levee/tenant//service/opsmesh"),
 		"two tenants":    certWithURIs(t, "spiffe://levee/tenant/a/service/opsmesh", "spiffe://levee/tenant/b/service/opsmesh"),
+		"wrong domain":   certWithURIs(t, "spiffe://staging/tenant/acme/service/opsmesh"),
 	}
 	for name, cert := range cases {
-		_, err := identityFromServiceCertificate(cert)
+		_, err := identityFromServiceCertificate(cert, "levee")
 		assert.Error(t, err, name)
 	}
 }
 
 func TestMTLSIdentityFromRequestDistinguishesAbsentAndInvalid(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/ai-change/proposals", nil)
-	_, present, err := mtlsIdentityFromRequest(req)
+	_, present, err := mtlsIdentityFromRequest(req, "levee")
 	assert.False(t, present)
 	assert.NoError(t, err)
 
 	leaf := certWithURIs(t, "spiffe://levee/tenant/acme/service/opsmesh")
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{leaf}} // no verified chain
-	_, present, err = mtlsIdentityFromRequest(req)
+	_, present, err = mtlsIdentityFromRequest(req, "levee")
 	assert.True(t, present)
 	assert.ErrorContains(t, err, "not verified")
 
 	req.TLS.VerifiedChains = [][]*x509.Certificate{{leaf}}
-	id, present, err := mtlsIdentityFromRequest(req)
+	id, present, err := mtlsIdentityFromRequest(req, "levee")
 	require.NoError(t, err)
 	assert.True(t, present)
 	assert.Equal(t, "acme", id.Tenant)
@@ -92,7 +93,7 @@ func TestGatewayAuthMiddlewareMTLSIntake(t *testing.T) {
 		gotSubject = SubjectFromContext(r.Context())
 		gotTenant, _ = tenant.TenantFromContext(r.Context())
 	})
-	gw := &Gateway{cfg: ServeGatewayConfig{}}
+	gw := &Gateway{cfg: ServeGatewayConfig{MTLSTrustDomain: "levee"}}
 	mw := gw.authMiddleware(h)
 
 	req := httptest.NewRequest(http.MethodPost, "/ai-change/proposals", nil)
@@ -105,6 +106,20 @@ func TestGatewayAuthMiddlewareMTLSIntake(t *testing.T) {
 	assert.True(t, called)
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, AIProposalServiceSubject, gotSubject)
+	assert.Equal(t, "acme", gotTenant)
+
+	// A route with a second /api/v1 prefix is still the intake after the
+	// router's second strip; the auth layer must canonicalize the same way or
+	// the presented certificate would be ignored on that spelling.
+	called = false
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/ai-change/proposals", nil)
+	req.TLS = &tls.ConnectionState{
+		PeerCertificates: []*x509.Certificate{leaf},
+		VerifiedChains:   [][]*x509.Certificate{{leaf}},
+	}
+	rec = httptest.NewRecorder()
+	mw.ServeHTTP(rec, req)
+	assert.True(t, called, "double-prefixed intake must still use the certificate identity")
 	assert.Equal(t, "acme", gotTenant)
 
 	// A certificate with no claim is a credential the caller presented; it

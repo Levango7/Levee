@@ -100,6 +100,9 @@ var (
 	// serveOptHTTPClientCA enables HTTPS on the REST gateway with optional
 	// verified client certificates. Empty keeps the gateway plaintext.
 	serveOptHTTPClientCA string
+	// serveOptHTTPClientTrustDomain is the SPIFFE trust domain a certificate
+	// claim must name. Required whenever --http-client-ca is set.
+	serveOptHTTPClientTrustDomain string
 	// serveOptHTTPAddr is the REST gateway listen address, separate from
 	// the gRPC --addr so both listeners can run side by side.
 	serveOptHTTPAddr string
@@ -211,7 +214,8 @@ func newServeCmd() *cobra.Command {
 	cmd.Flags().StringVar(&serveOptHTTPAddr, "http-addr", ":8080", "REST gateway listen address")
 	cmd.Flags().StringVar(&serveOptTLSCert, "tls-cert", "", "TLS certificate path (optional)")
 	cmd.Flags().StringVar(&serveOptTLSKey, "tls-key", "", "TLS key path (optional)")
-	cmd.Flags().StringVar(&serveOptHTTPClientCA, "http-client-ca", "", "CA bundle for REST gateway client certificates (optional; enables HTTPS on --http-addr using --tls-cert/--tls-key and verifies client certs when presented)")
+	cmd.Flags().StringVar(&serveOptHTTPClientCA, "http-client-ca", "", "CA bundle for REST gateway client certificates (optional; enables HTTPS on --http-addr using --tls-cert/--tls-key and verifies client certs when presented; a bearer token is still required for non-intake APIs unless --insecure)")
+	cmd.Flags().StringVar(&serveOptHTTPClientTrustDomain, "http-client-trust-domain", "levee", "SPIFFE trust domain required in a client certificate URI SAN (used with --http-client-ca)")
 	cmd.Flags().StringVar(&serveOptToken, "token", "", "Bearer token required from clients (empty = no auth)")
 	cmd.Flags().BoolVar(&serveOptInsecure, "insecure", false, "Allow running without --token and with wildcard CORS (development only)")
 	cmd.Flags().StringSliceVar(&serveOptCORSOrigins, "cors-origin", nil, "Allowed CORS origins for the REST gateway (repeatable)")
@@ -982,6 +986,15 @@ func runServe(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if serveOptHTTPClientCA != "" && strings.TrimSpace(serveOptHTTPClientTrustDomain) == "" {
+		return errors.New("--http-client-ca requires a non-empty --http-client-trust-domain")
+	}
+	if tlsCfg != nil && gwTLSCfg == nil {
+		log.Warn("REST gateway is plaintext although --tls-cert/--tls-key are set; pass --http-client-ca to serve HTTPS on --http-addr, or terminate TLS at a sidecar")
+	}
+	if gwTLSCfg != nil && serveOptInsecure {
+		log.Warn("mTLS certificate-only lab: --insecure leaves every non-intake REST endpoint unauthenticated; use it only on an isolated host")
+	}
 
 	serverOpts = append(serverOpts, grpc.WithTenantGuard(tenantGuard))
 
@@ -1054,17 +1067,18 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}
 
 	gw := newServeGateway(grpc.ServeGatewayConfig{
-		Addr:          serveOptHTTPAddr,
-		CORSOrigins:   serveOptCORSOrigins,
-		AuthToken:     token,
-		AuthTokens:    namedTokens,
-		OIDC:          oidcVerifier,
-		GitHub:        githubAuth,
-		Sessions:      sessionMgr,
-		TenantGuard:   tenantGuard,
-		MetricsPublic: serveOptMetricsPublic,
-		RateLimiter:   rateLimiter,
-		TLSConfig:     gwTLSCfg,
+		Addr:            serveOptHTTPAddr,
+		CORSOrigins:     serveOptCORSOrigins,
+		AuthToken:       token,
+		AuthTokens:      namedTokens,
+		OIDC:            oidcVerifier,
+		GitHub:          githubAuth,
+		Sessions:        sessionMgr,
+		TenantGuard:     tenantGuard,
+		MetricsPublic:   serveOptMetricsPublic,
+		RateLimiter:     rateLimiter,
+		TLSConfig:       gwTLSCfg,
+		MTLSTrustDomain: serveOptHTTPClientTrustDomain,
 	}, svcStore, svcs.gateSvc, clusterMgr)
 	// The REST-only endpoints (/system/batch-status, /system/change-trend, ...)
 	// are dispatched by the gateway itself, not by a service, so the policy
@@ -1101,7 +1115,11 @@ func runServe(cmd *cobra.Command, args []string) error {
 	if err := gw.Start(ctx); err != nil {
 		return fmt.Errorf("start gateway: %w", err)
 	}
-	log.Info("REST gateway listening", "addr", serveOptHTTPAddr)
+	gwScheme := "http"
+	if gwTLSCfg != nil {
+		gwScheme = "https"
+	}
+	log.Info("REST gateway listening", "addr", serveOptHTTPAddr, "scheme", gwScheme)
 
 	// 6. Use the configured address (fall back to listen addr option).
 	addr := serveOptAddr
