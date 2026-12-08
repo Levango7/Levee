@@ -525,6 +525,36 @@ func TestReplicaSwitchOrchestration(t *testing.T) {
 	}
 }
 
+// A replica's gtid_executed includes its own local transactions; the candidate
+// can never contain those. Coverage must be judged on the transactions the
+// target retrieved from its source, not its full executed set.
+func TestReplicaSwitchIgnoresTargetLocalGTIDs(t *testing.T) {
+	const (
+		targetLocal    = ",cccccccc-cccc-cccc-cccc-cccccccccccc:1-5"
+		candidateLocal = ",bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb:1-5"
+	)
+	targetStatus := strings.Replace(replicaStatusForTest("db01.prod"),
+		"Executed_Gtid_Set: "+replicaGTIDOld,
+		"Executed_Gtid_Set: "+replicaGTIDOld+targetLocal, 1)
+	candidateGTID := replicaGTIDNew + candidateLocal
+	responses := successfulReplicaResponses()
+	responses[0] = execResponse{result: okResult(targetStatus)}
+	responses[2] = execResponse{result: okResult(replicaServerVarsForTest("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", candidateGTID, "0", "0"))}
+	responses[6] = execResponse{result: okResult(targetStatus)}
+	responses[8] = execResponse{result: okResult(replicaServerVarsForTest("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", candidateGTID, "0", "0"))}
+	ch := &mockChannel{execResponses: responses}
+	out, err := New().Execute(context.Background(), "replica_switch", newInput(ch, replicaArgs("db02.prod", "yes")))
+	require.NoError(t, err)
+	assert.True(t, out.Changed)
+
+	firstCoverage := decodedPayload(t, ch.execAt(3))
+	assert.Contains(t, firstCoverage, replicaGTIDOld)
+	assert.NotContains(t, firstCoverage, "cccccccc", "target-local GTIDs must not be demanded of the candidate")
+	secondCoverage := decodedPayload(t, ch.execAt(9))
+	assert.Contains(t, secondCoverage, replicaGTIDOld)
+	assert.NotContains(t, secondCoverage, "cccccccc")
+}
+
 func TestReplicaStatusAcceptsCurrentAliases(t *testing.T) {
 	raw := strings.NewReplacer(
 		"Master_Host", "Source_Host",
