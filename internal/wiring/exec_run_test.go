@@ -31,15 +31,15 @@ import (
 // loopRecorder collects what the fake transport saw and can inject failures
 // and blocking into Exec and Connect.
 type loopRecorder struct {
-	mu      sync.Mutex
-	dials   []string
-	cmds    []string // "host\x00cmd"
-	closes  int
-	failCmd map[string]bool // exact command → force exit 1
-	release chan struct{}   // non-nil → Exec blocks until closed
-	entered chan string     // non-nil → Exec signals the host once blocked
-	dialBlock chan struct{} // non-nil → Connect blocks until closed
-	uploads []loopUpload    // writes back to targets (snapshot restore)
+	mu        sync.Mutex
+	dials     []string
+	cmds      []string // "host\x00cmd"
+	closes    int
+	failCmd   map[string]bool // exact command → force exit 1
+	release   chan struct{}   // non-nil → Exec blocks until closed
+	entered   chan string     // non-nil → Exec signals the host once blocked
+	dialBlock chan struct{}   // non-nil → Connect blocks until closed
+	uploads   []loopUpload    // writes back to targets (snapshot restore)
 }
 
 func (r *loopRecorder) recordDial(host string) {
