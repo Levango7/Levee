@@ -137,6 +137,25 @@ func TestGatewayAuthMiddlewareMTLSIntake(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, rec.Code)
 }
 
+func TestGatewayAuthMiddlewareMTLSRejectsForeignTenantInSingleTenantMode(t *testing.T) {
+	leaf := certWithURIs(t, "spiffe://levee/tenant/acme/service/opsmesh")
+	called := false
+	gw := &Gateway{cfg: ServeGatewayConfig{
+		MTLSTrustDomain:   "levee",
+		MTLSAllowedTenant: "default",
+	}}
+	mw := gw.authMiddleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
+	req := httptest.NewRequest(http.MethodPost, "/ai-change/proposals", nil)
+	req.TLS = &tls.ConnectionState{
+		PeerCertificates: []*x509.Certificate{leaf},
+		VerifiedChains:   [][]*x509.Certificate{{leaf}},
+	}
+	rec := httptest.NewRecorder()
+	mw.ServeHTTP(rec, req)
+	assert.False(t, called)
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+}
+
 // Non-intake paths keep their bearer/demo model even when a client happens to
 // present a certificate: an unrelated mTLS client must not be knocked out of
 // the normal API by the intake rule.
