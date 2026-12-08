@@ -19,6 +19,7 @@ import (
 	"github.com/nexus/levee/internal/plan"
 	"github.com/nexus/levee/internal/runstatus"
 	"github.com/nexus/levee/internal/state"
+	"github.com/nexus/levee/internal/tenant"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -78,6 +79,30 @@ func (c *proposalPlanCounter) engine() *EngineAdapter {
 func proposalContext() context.Context {
 	ctx := ContextWithSubject(context.Background(), AIProposalServiceSubject)
 	return context.WithValue(ctx, credentialSourceKey{}, credentialSourceStatic)
+}
+
+func mtlsProposalContext(tenantID string) context.Context {
+	ctx := ContextWithSubject(context.Background(), AIProposalServiceSubject)
+	ctx = context.WithValue(ctx, credentialSourceKey{}, credentialSourceMTLS)
+	return tenant.ContextWithTenant(ctx, tenantID)
+}
+
+func TestAcceptAIProposalAcceptsMTLSCertificateIdentity(t *testing.T) {
+	store := newTestStore(t)
+	counter := &proposalPlanCounter{}
+	svc := NewChangeService(store, counter.engine(), nil, nil)
+	raw := proposalForTest(t, "proposal-mtls-1", "proposal-mtls-1-v1", "acme")
+
+	first, err := svc.AcceptAIProposal(mtlsProposalContext("acme"), raw, "acme")
+	require.NoError(t, err)
+	require.NoError(t, aichange.ValidateProposalAcceptance(first))
+	assert.Equal(t, aichange.AcceptanceDraftCreated, first.State)
+	assert.Equal(t, "acme", first.TenantID)
+
+	// A certificate bound to acme cannot assert another tenant's header.
+	other := proposalForTest(t, "proposal-mtls-2", "proposal-mtls-2-v1", "other")
+	_, err = svc.AcceptAIProposal(mtlsProposalContext("acme"), other, "other")
+	require.ErrorIs(t, err, ErrAIProposalForbidden)
 }
 
 func TestAcceptAIProposalCompilesOnceAndReplaysWithoutDuplicateChange(t *testing.T) {

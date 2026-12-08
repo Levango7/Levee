@@ -14,6 +14,13 @@
 - 删除 11 个 staticcheck U1000 证实零消费的测试辅助符号：`cli_reference_flags_test.go` 的 `docFlagRE`、`cmd_e2e_helpers_test.go` 的 `containsAll`、`controller_test.go` 的 `errorOnStep`、`web_hub_test.go` 的 `recvRaw`、`file_test.go` 的 `execCount`、`change_service_approval_kickoff_test.go` 的 `kickoffMeta`+`encodeKickoffMeta`、`rest_steps_test.go` 的 `startBatchStatusHarness`+`notNil`、`gate_test.go` 的 `mu` 字段、`exec_channel_free_test.go` 的 `off` 字段。均为移除测试后遗留的死辅助，无行为影响。
 - **保留** 4 个带 `//nolint:unused` 刻意预留注释的非导出符号（`openCredentialStore`/`reasoningTemperature`/`runtimeOS`/`isAPIPath`）——它们是文档化的未来挂钩，删除属产品判断，不擅动。
 
+### 安全（AI 提案 intake：mTLS 证书 claim → 租户）
+
+- `levee serve --http-client-ca <pem>` 让 REST gateway 在 `--http-addr` 上以 `--tls-cert/--tls-key` 提供 HTTPS，并以 `VerifyClientCertIfGiven` 校验客户端证书；浏览器无证书仍可访问，AI proposal intake 可用证书认证。
+- 证书 claim 采用单条 URI SAN：`spiffe://<trust-domain>/tenant/<tenant-id>/service/opsmesh`；`--http-client-trust-domain`（默认 `levee`）必须匹配信任域，tenant 语法对齐租户注册表。无 claim、跨信任域、多个租户、非法租户 id 或错误 service 一律 403，不会回落到 bearer/demo；认证路径与 dispatch 一样规范化双 `/api/v1` 前缀。
+- `AcceptAIProposal` / `GetAIProposalAcceptance` 接受 `credentialSourceMTLS`；租户来自证书 context，`X-Tenant-ID` 只做一致性校验。静态令牌保留为实验室替代。**非 intake API 与 gRPC 仍需 bearer token**；证书是补充身份，不是无 token 部署的替代（`--insecure` 仅隔离实验）。单租户模式下证书租户必须为 default。
+- 验证：真实 `levee serve --http-client-ca` 进程上，证书 POST 真实 Proposal 返回 200（tenant=default）；同证书 + `X-Tenant-ID: other` 返回 403；无证书返回 403。另有真实 TLS 握手、双前缀、坏 claim、跨信任域与单租户限制测试。
+- **边界**：证书签发/轮换 runbook 与 OpsMesh 客户端的证书生命周期自动化未在本切片。
 
 ### 修复（删除死代码 batch.PoolTuningConfig）
 

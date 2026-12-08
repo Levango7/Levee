@@ -60,7 +60,7 @@ const aiRiskFloorParam = "__ai_change_risk_floor"
 // the Change reserved by the first accepted submission.
 func (s *ChangeService) AcceptAIProposal(ctx context.Context, raw []byte, assertedTenant string) (*aichange.ProposalAcceptance, error) {
 	if !aiProposalServiceIdentity(ctx) {
-		return nil, fmt.Errorf("%w: a static %s token is required", ErrAIProposalForbidden, AIProposalServiceSubject)
+		return nil, fmt.Errorf("%w: a static %s token or a verified mTLS certificate claim is required", ErrAIProposalForbidden, AIProposalServiceSubject)
 	}
 	digest, err := aichange.ComputeProposalDigest(raw)
 	if err != nil {
@@ -157,8 +157,15 @@ func (s *ChangeService) replayExpiredProposal(ctx context.Context, store state.P
 // subject equality alone would let a user whose IdP name is "service:opsmesh"
 // impersonate the machine credential.
 func aiProposalServiceIdentity(ctx context.Context) bool {
-	return SubjectFromContext(ctx) == AIProposalServiceSubject &&
-		credentialSourceFromContext(ctx) == credentialSourceStatic
+	if SubjectFromContext(ctx) != AIProposalServiceSubject {
+		return false
+	}
+	switch credentialSourceFromContext(ctx) {
+	case credentialSourceStatic, credentialSourceMTLS:
+		return true
+	default:
+		return false
+	}
 }
 
 // aiRiskFloorFromRun reads the intake decision persisted on the run.
@@ -396,7 +403,7 @@ func (s *ChangeService) persistAIProposalManifest(ctx context.Context, store sta
 // identity and tenant binding, no mutation, no Change creation.
 func (s *ChangeService) GetAIProposalAcceptance(ctx context.Context, proposalID string, revision int, assertedTenant string) (*aichange.ProposalAcceptance, error) {
 	if !aiProposalServiceIdentity(ctx) {
-		return nil, fmt.Errorf("%w: a static %s token is required", ErrAIProposalForbidden, AIProposalServiceSubject)
+		return nil, fmt.Errorf("%w: a static %s token or a verified mTLS certificate claim is required", ErrAIProposalForbidden, AIProposalServiceSubject)
 	}
 	if proposalID == "" || revision < 1 {
 		return nil, fmt.Errorf("%w: proposal_id and revision are required", aichange.ErrProposalSemantic)
