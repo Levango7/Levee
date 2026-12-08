@@ -363,8 +363,18 @@ type ApprovalConfig struct {
 
 // AuditConfig controls the tamper-evident audit subsystem.
 type AuditConfig struct {
-	RetentionDays int    `json:"retention_days" mapstructure:"retention_days"`
-	ExportFormat  string `json:"export_format"  mapstructure:"export_format"`
+	// RetentionDays is the audit retention floor in days. Audit rows
+	// older than this are exported to the append-only archive by the
+	// retention sweeper. It is a MINIMUM retention: the sweeper never
+	// deletes live rows (the audit table is WORM and hash-chained), so
+	// evidence is always retained at least this long. The tender
+	// (M-02) requires >= 6 months, hence the 180-day default.
+	RetentionDays int `json:"retention_days" mapstructure:"retention_days"`
+	// RetentionSweepInterval is how often the retention sweeper runs.
+	// Zero or negative disables the sweeper (retention is then a
+	// declaration only, with no archive export).
+	RetentionSweepInterval time.Duration `json:"retention_sweep_interval" mapstructure:"retention_sweep_interval"`
+	ExportFormat           string        `json:"export_format"  mapstructure:"export_format"`
 	// DigestMode selects the audit hash family for NEW rows: sha256 (default)
 	// or sm3 (GM/T 0004-2012). Historical rows are verified by the algorithm
 	// encoded in their own hash, so switching never breaks existing chains.
@@ -928,6 +938,9 @@ func Validate(cfg *Config) error { //nolint:gocyclo // inherently complex: valid
 	if cfg.Audit.RetentionDays <= 0 {
 		problems = append(problems, "audit.retention_days must be > 0")
 	}
+	if cfg.Audit.RetentionSweepInterval < 0 {
+		problems = append(problems, "audit.retention_sweep_interval must be >= 0")
+	}
 	switch cfg.Audit.DigestMode {
 	case "", "sha256", "sm3":
 	default:
@@ -1087,7 +1100,8 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("approval.expiry_sweep_interval", "1m")
 
 	// Audit
-	v.SetDefault("audit.retention_days", 90)
+	v.SetDefault("audit.retention_days", 180)
+	v.SetDefault("audit.retention_sweep_interval", "1h")
 	v.SetDefault("audit.export_format", "json")
 	v.SetDefault("audit.digest_mode", "sha256")
 
@@ -1262,7 +1276,7 @@ func allKeys() []string {
 		"channel.winrm.connect_timeout", "channel.winrm.pool_size",
 		"approval.standard_timeout", "approval.high_timeout",
 		"approval.emergency_supplement",
-		"audit.retention_days", "audit.export_format", "audit.digest_mode",
+		"audit.retention_days", "audit.retention_sweep_interval", "audit.export_format", "audit.digest_mode",
 		"lock.ttl",
 		"credential.encryption",
 		"notify.webhook.enabled", "notify.webhook.url",

@@ -735,6 +735,34 @@ func TestAudit_CRUD(t *testing.T) {
 	require.Len(t, list, 1)
 }
 
+func TestAuditListBeforeFilter(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+
+	old := &Audit{
+		ID: "old", RunID: "r1", Action: "apply", Actor: "alice",
+		Target: "host-01", Result: "success", Timestamp: now.Add(-48 * time.Hour),
+	}
+	require.NoError(t, store.CreateAudit(ctx, old))
+	fresh := &Audit{
+		ID: "fresh", RunID: "r1", Action: "apply", Actor: "alice",
+		Target: "host-01", Result: "success", Timestamp: now,
+	}
+	require.NoError(t, store.CreateAudit(ctx, fresh))
+
+	// Before cuts strictly: only the 48h-old row is returned.
+	list, err := store.ListAudits(ctx, AuditFilter{Before: now.Add(-24 * time.Hour)})
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Equal(t, "old", list[0].ID)
+
+	// Zero Before disables the predicate.
+	list, err = store.ListAudits(ctx, AuditFilter{})
+	require.NoError(t, err)
+	assert.Len(t, list, 2)
+}
+
 // =========================================================================
 // Store interface compile-time check
 // =========================================================================
