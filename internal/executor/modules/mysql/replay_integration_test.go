@@ -167,7 +167,7 @@ func TestRealMySQLReplicaSwitchReplay(t *testing.T) {
 	// new primary has. This action deliberately does not automate promotion.
 	candidateConn := conn
 	candidateConn.Host = "db02"
-	promoted, err := runMysql(ctx, ch, candidateConn, `STOP SLAVE;
+	promoted, err := runMysql(ctx, ch, candidateConn, `STOP REPLICA;
 		SET GLOBAL read_only=OFF;
 		SET GLOBAL super_read_only=OFF;
 		INSERT INTO levee_test.events VALUES (3, 'new-primary');`)
@@ -200,9 +200,9 @@ func TestRealMySQLReplicaSwitchReplay(t *testing.T) {
 	assert.Equal(t, before+4, ch.execs)
 	for _, command := range ch.commands[before:] {
 		sql := decodedPayload(t, command)
-		assert.NotContains(t, sql, "STOP SLAVE")
-		assert.NotContains(t, sql, "START SLAVE")
-		assert.NotContains(t, sql, "CHANGE MASTER")
+		assert.NotContains(t, sql, "STOP REPLICA")
+		assert.NotContains(t, sql, "START REPLICA")
+		assert.NotContains(t, sql, "CHANGE REPLICATION SOURCE")
 	}
 
 	// The old primary lacks new-primary row 3. GTID coverage must refuse a

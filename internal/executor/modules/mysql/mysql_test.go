@@ -514,13 +514,13 @@ func TestReplicaSwitchOrchestration(t *testing.T) {
 	require.Equal(t, 13, ch.execCount())
 	assert.Contains(t, ch.execAt(0), "mysql -B --column-names")
 	assert.NotContains(t, ch.execAt(0), "mysql -N -B")
-	assert.Contains(t, ch.execAt(0), base64.StdEncoding.EncodeToString([]byte("SHOW SLAVE STATUS\\G")))
-	assert.Contains(t, ch.execAt(4), base64.StdEncoding.EncodeToString([]byte("STOP SLAVE IO_THREAD")))
-	assert.Contains(t, ch.execAt(7), base64.StdEncoding.EncodeToString([]byte("STOP SLAVE SQL_THREAD")))
+	assert.Contains(t, ch.execAt(0), base64.StdEncoding.EncodeToString([]byte("SHOW REPLICA STATUS\\G")))
+	assert.Contains(t, ch.execAt(4), base64.StdEncoding.EncodeToString([]byte("STOP REPLICA IO_THREAD")))
+	assert.Contains(t, ch.execAt(7), base64.StdEncoding.EncodeToString([]byte("STOP REPLICA SQL_THREAD")))
 	switchSQL := decodedPayload(t, ch.execAt(10))
-	assert.Equal(t, "CHANGE MASTER TO MASTER_HOST='db02.prod', MASTER_AUTO_POSITION=1", switchSQL)
-	assert.Contains(t, ch.execAt(11), base64.StdEncoding.EncodeToString([]byte("START SLAVE")))
-	for _, forbidden := range []string{"MASTER_USER", "MASTER_PASSWORD", "rpl_user"} {
+	assert.Equal(t, "CHANGE REPLICATION SOURCE TO SOURCE_HOST='db02.prod', SOURCE_AUTO_POSITION=1", switchSQL)
+	assert.Contains(t, ch.execAt(11), base64.StdEncoding.EncodeToString([]byte("START REPLICA")))
+	for _, forbidden := range []string{"SOURCE_USER", "SOURCE_PASSWORD", "MASTER_PASSWORD", "rpl_user"} {
 		assert.NotContains(t, switchSQL, forbidden)
 	}
 }
@@ -539,6 +539,41 @@ func TestReplicaStatusAcceptsCurrentAliases(t *testing.T) {
 	assert.Equal(t, "repl_custom", status.value("Master_User"))
 }
 
+func TestReplicaStatusFallsBackToLegacySyntax(t *testing.T) {
+	// MySQL 8.4 removed SHOW SLAVE STATUS; older servers do not understand
+	// SHOW REPLICA STATUS. A syntax error is the only case that retries.
+	responses := append([]execResponse{
+		{result: failResult("ERROR 1064 (42000) at line 1: You have an error in your SQL syntax near 'REPLICA STATUS'")},
+	}, successfulReplicaResponses()...)
+	ch := &mockChannel{execResponses: responses}
+	out, err := New().Execute(context.Background(), "replica_switch", newInput(ch, replicaArgs("db02.prod", "yes")))
+	require.NoError(t, err)
+	assert.True(t, out.Changed)
+	require.Equal(t, 14, ch.execCount())
+	assert.Contains(t, ch.execAt(1), base64.StdEncoding.EncodeToString([]byte("SHOW SLAVE STATUS\\G")))
+}
+
+func TestReplicaMutationFallsBackToLegacySyntax(t *testing.T) {
+	ch := &mockChannel{execResponses: []execResponse{
+		{result: failResult("ERROR 1064 (42000): syntax error near 'REPLICA'")},
+		{result: okResult("")},
+	}}
+	conn := mysqlConn{Host: "db01.prod", Port: "3306", User: "root"}
+	require.NoError(t, runReplicaMutation(context.Background(), ch, conn, "STOP REPLICA IO_THREAD", "STOP SLAVE IO_THREAD"))
+	require.Equal(t, 2, ch.execCount())
+	assert.Contains(t, ch.execAt(1), base64.StdEncoding.EncodeToString([]byte("STOP SLAVE IO_THREAD")))
+}
+
+func TestReplicaMutationDoesNotRetryNonSyntaxErrors(t *testing.T) {
+	ch := &mockChannel{execResponses: []execResponse{
+		{result: failResult("ERROR 1045 (28000): Access denied for user 'root'@'localhost'")},
+	}}
+	conn := mysqlConn{Host: "db01.prod", Port: "3306", User: "root"}
+	err := runReplicaMutation(context.Background(), ch, conn, "STOP REPLICA IO_THREAD", "STOP SLAVE IO_THREAD")
+	require.ErrorContains(t, err, "Access denied")
+	assert.Equal(t, 1, ch.execCount())
+}
+
 func TestReplicaSwitchAlreadyHealthyIsReadOnly(t *testing.T) {
 	responses := successfulReplicaResponses()[:4]
 	responses[0] = execResponse{result: okResult(replicaStatusForTest("db02.prod"))}
@@ -549,9 +584,9 @@ func TestReplicaSwitchAlreadyHealthyIsReadOnly(t *testing.T) {
 	assert.Equal(t, 4, ch.execCount())
 	for i := 0; i < ch.execCount(); i++ {
 		sql := decodedPayload(t, ch.execAt(i))
-		assert.NotContains(t, sql, "STOP SLAVE")
-		assert.NotContains(t, sql, "START SLAVE")
-		assert.NotContains(t, sql, "CHANGE MASTER")
+		assert.NotContains(t, sql, "STOP REPLICA")
+		assert.NotContains(t, sql, "START REPLICA")
+		assert.NotContains(t, sql, "CHANGE REPLICATION SOURCE")
 	}
 }
 
@@ -582,8 +617,8 @@ func TestReplicaSwitchStartsStoppedSQLThreadToDrain(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, out.Changed)
 	require.Equal(t, 14, ch.execCount())
-	assert.Equal(t, "START SLAVE SQL_THREAD", decodedPayload(t, ch.execAt(5)))
-	assert.Equal(t, "STOP SLAVE SQL_THREAD", decodedPayload(t, ch.execAt(8)))
+	assert.Equal(t, "START REPLICA SQL_THREAD", decodedPayload(t, ch.execAt(5)))
+	assert.Equal(t, "STOP REPLICA SQL_THREAD", decodedPayload(t, ch.execAt(8)))
 }
 
 func TestReplicaSwitchAbortsWhenStatusFails(t *testing.T) {
@@ -611,9 +646,9 @@ func TestReplicaSwitchAbortsWhenChangeMasterFails(t *testing.T) {
 	ch := &mockChannel{execResponses: failingReplicaResponses(10, "change refused")}
 	_, err := New().Execute(context.Background(), "replica_switch", newInput(ch, replicaArgs("db02.prod", "yes")))
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "change master")
-	assert.Contains(t, err.Error(), "inspect SHOW SLAVE STATUS")
-	assert.Equal(t, 11, ch.execCount(), "START SLAVE must not follow a failed CHANGE MASTER")
+	assert.Contains(t, err.Error(), "change replication source")
+	assert.Contains(t, err.Error(), "inspect SHOW REPLICA STATUS")
+	assert.Equal(t, 11, ch.execCount(), "START REPLICA must not follow a failed CHANGE REPLICATION SOURCE")
 }
 
 func TestReplicaSwitchAbortsWhenStartFails(t *testing.T) {
@@ -621,7 +656,7 @@ func TestReplicaSwitchAbortsWhenStartFails(t *testing.T) {
 	_, err := New().Execute(context.Background(), "replica_switch", newInput(ch, replicaArgs("db02.prod", "yes")))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "start replica after repoint")
-	assert.Contains(t, err.Error(), "inspect SHOW SLAVE STATUS")
+	assert.Contains(t, err.Error(), "inspect SHOW REPLICA STATUS")
 	assert.Equal(t, 12, ch.execCount())
 }
 
