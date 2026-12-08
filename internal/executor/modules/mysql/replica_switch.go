@@ -102,10 +102,19 @@ func (m *Module) replicaSwitch(ctx context.Context, input executor.ModuleInput) 
 	if targetVars.superReadOnly != "1" {
 		return nil, fmt.Errorf("mysql.replica_switch: target must remain super_read_only=1 during the switch; refusing concurrent local writes")
 	}
+	// A replica's gtid_executed also contains its OWN local transactions (system
+	// setup, local bookkeeping). Those can never exist on the candidate and must
+	// not be demanded of it. The transactions that matter are the ones this
+	// replica retrieved from its source; the candidate must contain all of them
+	// so no received transaction is lost when the target repoints.
+	retrieved := strings.TrimSpace(status.value("Retrieved_Gtid_Set"))
+	if retrieved == "" {
+		return nil, fmt.Errorf("mysql.replica_switch: target has retrieved no source transactions; refusing a switch with no coverage proof")
+	}
 	candidateConn := conn
 	candidateConn.Host = newPrimary
 	candidateConn.Database = ""
-	if err := checkReplicaCandidate(ctx, input.Channel, candidateConn, targetVars, targetVars.executed); err != nil {
+	if err := checkReplicaCandidate(ctx, input.Channel, candidateConn, targetVars, retrieved); err != nil {
 		return nil, fmt.Errorf("mysql.replica_switch: %w", err)
 	}
 	if replicaHealthyAt(status, newPrimary) {
@@ -127,7 +136,7 @@ func (m *Module) replicaSwitch(ctx context.Context, input executor.ModuleInput) 
 	if err := runReplicaMutation(ctx, input.Channel, conn, "STOP REPLICA SQL_THREAD", "STOP SLAVE SQL_THREAD"); err != nil {
 		return nil, replicaSwitchStoppedError("stop drained SQL thread", err)
 	}
-	if err := checkReplicaCandidate(ctx, input.Channel, candidateConn, targetVars, drained.value("Executed_Gtid_Set")); err != nil {
+	if err := checkReplicaCandidate(ctx, input.Channel, candidateConn, targetVars, drained.value("Retrieved_Gtid_Set")); err != nil {
 		return nil, replicaSwitchStoppedError("recheck candidate after relay drain", err)
 	}
 
@@ -262,7 +271,7 @@ func readReplicaServerVars(ctx context.Context, ch channel.Channel, conn mysqlCo
 	return vars, nil
 }
 
-func checkReplicaCandidate(ctx context.Context, ch channel.Channel, conn mysqlConn, target replicaServerVars, executed string) error {
+func checkReplicaCandidate(ctx context.Context, ch channel.Channel, conn mysqlConn, target replicaServerVars, requiredGTID string) error {
 	candidate, err := readReplicaServerVars(ctx, ch, conn)
 	if err != nil {
 		return fmt.Errorf("read candidate new primary: %w", err)
@@ -276,7 +285,7 @@ func checkReplicaCandidate(ctx context.Context, ch channel.Channel, conn mysqlCo
 	if candidate.readOnly != "0" || candidate.superReadOnly != "0" {
 		return fmt.Errorf("candidate new primary is not writable (read_only=%s super_read_only=%s)", candidate.readOnly, candidate.superReadOnly)
 	}
-	return requireReplicaGTIDSubset(ctx, ch, conn, executed, candidate.executed)
+	return requireReplicaGTIDSubset(ctx, ch, conn, requiredGTID, candidate.executed)
 }
 
 func validateReplicaGTIDSet(set string) error {
@@ -307,7 +316,7 @@ func requireReplicaGTIDSubset(ctx context.Context, ch channel.Channel, conn mysq
 		return fmt.Errorf("candidate GTID coverage check failed: %s", strings.TrimSpace(out.Stderr))
 	}
 	if strings.TrimSpace(out.Stdout) != "1" {
-		return fmt.Errorf("candidate new primary does not contain the target's executed GTID set; refusing divergent or missing transactions")
+		return fmt.Errorf("candidate new primary does not contain the target's retrieved source GTID set; refusing divergent or missing transactions")
 	}
 	return nil
 }
