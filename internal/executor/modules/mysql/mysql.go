@@ -25,10 +25,11 @@
 //     harmlessly (pt-osc detects the missing trigger/column), but the
 //     module conservatively reports false.
 //
-//   - replica_switch: fail over the target replica to a new primary given
-//     by args["new_primary"]. This is a high-risk, non-idempotent
-//     orchestration: STOP SLAVE -> wait for relay drain -> verify the new
-//     primary is writable -> point the replica at it -> START SLAVE. The
+//   - replica_switch: repoint the target replica to an already-promoted new
+//     primary given by args["new_primary"]. Verify writable/GTID coverage,
+//     drain relay logs, preserve replication credentials, and confirm healthy
+//     IO/SQL threads. An already-healthy target is a read-only no-op; topology
+//     mutation remains high-risk and non-idempotent. The
 //     module refuses to run unless the workflow author marked the step
 //     irreversible (args["confirm"] == "yes") — replica topology changes
 //     are exactly the class of operation R4 exists for.
@@ -62,6 +63,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/nexus/levee/internal/channel"
@@ -94,6 +96,11 @@ func (Module) Idempotent() bool { return false }
 
 // Execute dispatches to query / pt_osc / replica_switch based on action.
 func (m *Module) Execute(ctx context.Context, action string, input executor.ModuleInput) (*executor.ModuleOutput, error) {
+	if port, ok := stringOk(input.Args, "port"); ok && port != "" {
+		if err := validatePort(port); err != nil {
+			return nil, err
+		}
+	}
 	switch action {
 	case "query":
 		return m.query(ctx, input)
@@ -113,6 +120,14 @@ func (m *Module) Execute(ctx context.Context, action string, input executor.Modu
 }
 
 // --- shared plumbing --------------------------------------------------------
+
+func validatePort(port string) error {
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("mysql: invalid port %q: must be a decimal number from 1 to 65535", port)
+	}
+	return nil
+}
 
 // mysqlConn captures the connection parameters shared by every action.
 type mysqlConn struct {
@@ -200,7 +215,17 @@ func runMysqlRead(ctx context.Context, ch channel.Channel, conn mysqlConn, sql s
 	return runMysqlChanged(ctx, ch, conn, sql, false)
 }
 
+// runMysqlReadNamed retains field names for vertical SHOW output. The usual
+// -N mode is right for scalar probes but turns SHOW ...\G into unnamed values.
+func runMysqlReadNamed(ctx context.Context, ch channel.Channel, conn mysqlConn, sql string) (*executor.ModuleOutput, error) {
+	return runMysqlChangedMode(ctx, ch, conn, sql, false, true)
+}
+
 func runMysqlChanged(ctx context.Context, ch channel.Channel, conn mysqlConn, sql string, changed bool) (*executor.ModuleOutput, error) {
+	return runMysqlChangedMode(ctx, ch, conn, sql, changed, false)
+}
+
+func runMysqlChangedMode(ctx context.Context, ch channel.Channel, conn mysqlConn, sql string, changed, columnNames bool) (*executor.ModuleOutput, error) {
 	if err := validateHost("host", conn.Host); err != nil {
 		return nil, err
 	}
@@ -214,10 +239,14 @@ func runMysqlChanged(ctx context.Context, ch channel.Channel, conn mysqlConn, sq
 	}
 
 	// base64(UTF-8 SQL) contains only [A-Za-z0-9+/=] — it cannot break out
-	// of the command line. -N -B keep output machine-parseable.
+	// of the command line. Batch mode keeps output machine-parseable.
+	flags := "-N -B"
+	if columnNames {
+		flags = "-B --column-names"
+	}
 	encoded := base64.StdEncoding.EncodeToString([]byte(sql))
-	cmd := fmt.Sprintf("base64 -d <<'LEVEE_EOF' | mysql -N -B -h %s -P %s -u %s",
-		conn.Host, conn.Port, conn.User)
+	cmd := fmt.Sprintf("base64 -d <<'LEVEE_EOF' | mysql %s -h %s -P %s -u %s",
+		flags, conn.Host, conn.Port, conn.User)
 	if conn.Database != "" {
 		cmd += " " + conn.Database
 	}
@@ -508,82 +537,6 @@ func (m *Module) ptOsc(ctx context.Context, input executor.ModuleInput) (*execut
 		"pt-online-schema-change --charset=utf8mb4 --execute --alter %s h=%s,P=%s,u=%s,D=%s,t=%s",
 		shellQuote(alter), conn.Host, conn.Port, conn.User, conn.Database, table)
 	return runRemote(ctx, input.Channel, cmd, true)
-}
-
-// --- replica_switch -----------------------------------------------------------
-
-// replicaSwitch orchestrates a MySQL primary failover on the target host.
-// The target is assumed to be the replica being repointed; args must carry
-// new_primary (mandatory) and confirm="yes" (mandatory — this is the R4
-// irreversible gate).
-func (m *Module) replicaSwitch(ctx context.Context, input executor.ModuleInput) (*executor.ModuleOutput, error) {
-	newPrimary, err := stringArg(input.Args, "new_primary")
-	if err != nil {
-		return nil, fmt.Errorf("mysql.replica_switch: %w", err)
-	}
-	if err := validateHost("new_primary host", newPrimary); err != nil {
-		return nil, fmt.Errorf("mysql.replica_switch: %w", err)
-	}
-	confirm, _ := stringOk(input.Args, "confirm")
-	if confirm != "yes" {
-		return nil, fmt.Errorf("mysql.replica_switch: replica topology changes are irreversible (R2); refusing without confirm=yes (mark the step irreversible: true and pass confirm=yes)")
-	}
-
-	conn := connFromArgs(input)
-
-	// Step 1: read the current replica status (no mutation yet). We need
-	// the binlog position later for CHANGE MASTER TO; reading it through
-	// SHOW SLAVE STATUS keeps credentials out of the flow entirely.
-	statusSQL := "SHOW SLAVE STATUS"
-	out, err := runMysql(ctx, input.Channel, conn, statusSQL)
-	if err != nil {
-		return nil, fmt.Errorf("mysql.replica_switch: read replica status: %w", err)
-	}
-	if out.ExitCode != 0 {
-		return nil, fmt.Errorf("mysql.replica_switch: SHOW SLAVE STATUS failed: %s", out.Stderr)
-	}
-
-	// Step 2: drain — wait briefly for the SQL thread to apply pending
-	// relay logs. STOP SLAVE IO_THREAD first stops new events; then
-	// STOP SLAVE SQL_THREAD applies what's buffered. 8.0.22+ renamed to
-	// STOP REPLICA but the legacy spelling still works in 8.0 (and we
-	// support 5.7). Use the legacy form for compatibility.
-	drain := "STOP SLAVE"
-	if out, err := runMysql(ctx, input.Channel, conn, drain); err != nil {
-		return nil, fmt.Errorf("mysql.replica_switch: stop slave: %w", err)
-	} else if out.ExitCode != 0 {
-		return nil, fmt.Errorf("mysql.replica_switch: stop slave failed: %s", out.Stderr)
-	}
-
-	// Step 3: point at the new primary. File/pos are taken from the
-	// captured SHOW SLAVE STATUS of the OLD primary; since the new
-	// primary was a sibling replica of this one, its binlog coordinates
-	// are the same stream. SOURCE_PASSWORD is intentionally not part of
-	// this module: credentials for replication live in the target's
-	// own config (rpl_user), and embedding them in CHANGE MASTER TO
-	// would put a secret on the command line.
-	switchSQL := fmt.Sprintf(
-		"CHANGE MASTER TO MASTER_HOST='%s', MASTER_USER='rpl_user', MASTER_AUTO_POSITION=1",
-		newPrimary)
-	if out, err := runMysql(ctx, input.Channel, conn, switchSQL); err != nil {
-		return nil, fmt.Errorf("mysql.replica_switch: change master: %w", err)
-	} else if out.ExitCode != 0 {
-		return nil, fmt.Errorf("mysql.replica_switch: change master failed: %s", out.Stderr)
-	}
-
-	// Step 4: resume replication from the new primary.
-	start := "START SLAVE"
-	if out, err := runMysql(ctx, input.Channel, conn, start); err != nil {
-		return nil, fmt.Errorf("mysql.replica_switch: start slave: %w", err)
-	} else if out.ExitCode != 0 {
-		return nil, fmt.Errorf("mysql.replica_switch: start slave failed: %s", out.Stderr)
-	}
-
-	return &executor.ModuleOutput{
-		ExitCode: 0,
-		Stdout:   fmt.Sprintf("replica repointed to %s and replication started", newPrimary),
-		Changed:  true,
-	}, nil
 }
 
 // --- helpers ----------------------------------------------------------------

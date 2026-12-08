@@ -205,9 +205,23 @@ func (s *remoteSnapshotter) RestoreForStep(ctx context.Context, runID, target st
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
+	pgFullRestored, err := restorePGFullPayloads(ctx, ch, targetDesc, step, keys, payloads)
+	if err != nil {
+		return err
+	}
+	pgRestoredAsSet, err := restorePGSchemaSet(ctx, ch, targetDesc, step, keys, payloads)
+	if err != nil {
+		return err
+	}
 	for _, origPath := range keys {
 		content := payloads[origPath]
+		if _, ok := strings.CutPrefix(origPath, pgFullPayloadPrefix); ok && pgFullRestored {
+			continue
+		}
 		if table, ok := strings.CutPrefix(origPath, pgSchemaPayloadPrefix); ok {
+			if pgRestoredAsSet {
+				continue
+			}
 			args := cloneStepArgs(step.Args)
 			args["table"] = table
 			args["snapshot"] = content
@@ -272,6 +286,7 @@ func latestSnapshotMatching(snaps []*rollback.Snapshot, matches func(*rollback.S
 const (
 	mysqlSchemaPayloadPrefix = "__mysql_schema__/"
 	pgSchemaPayloadPrefix    = "__pg_schema__/"
+	pgFullPayloadPrefix      = "__pg_full__/"
 )
 
 func isPGSchemaStep(step plan.PlanStep) bool {
@@ -280,7 +295,7 @@ func isPGSchemaStep(step plan.PlanStep) bool {
 
 func hasPGSchemaPayload(payloads map[string]string) bool {
 	for key := range payloads {
-		if strings.HasPrefix(key, pgSchemaPayloadPrefix) {
+		if strings.HasPrefix(key, pgSchemaPayloadPrefix) || strings.HasPrefix(key, pgFullPayloadPrefix) {
 			return true
 		}
 	}
@@ -344,9 +359,9 @@ func (s *remoteSnapshotter) captureMySQLSchema(ctx context.Context, ch channel.C
 	return out, nil
 }
 
-// capturePGSchema records a versioned pg_dump payload per affected table. It
-// shares MySQL's DDL-only boundary: DML, DBDDL and unread statements cannot be
-// called complete schema recoveries and fail before the apply starts.
+// capturePGSchema records schema-only payloads for DDL and full DDL+rows
+// payloads for pure DML. Mixed DDL+DML, DBDDL and unread statements fail before
+// the apply starts because one snapshot cannot claim to cover those atomically.
 func capturePGSchema(ctx context.Context, ch channel.Channel, target channel.Target, step plan.PlanStep) (map[string]string, error) {
 	out := map[string]string{}
 	raw, _ := step.Args["sql"].(string)
@@ -363,16 +378,42 @@ func capturePGSchema(ctx context.Context, ch channel.Channel, target channel.Tar
 	if res.Impact.Incomplete {
 		return nil, fmt.Errorf("PostgreSQL schema snapshot review is incomplete for step %q", step.Name)
 	}
-	var tables []string
+	var tables, dmlTables []string
 	for _, statement := range res.Statements {
 		switch statement.Kind {
 		case sqlreview.KindInsert, sqlreview.KindUpdate, sqlreview.KindDelete:
-			return nil, fmt.Errorf("PostgreSQL schema restore supports DDL only; step %q also changes rows and cannot be recovered by a schema snapshot", step.Name)
+			dmlTables = append(dmlTables, statement.Impact.Writes...)
 		case sqlreview.KindDBDDL:
 			return nil, fmt.Errorf("PostgreSQL schema restore does not cover database-level DDL in step %q", step.Name)
 		case sqlreview.KindDDL:
 			tables = append(tables, statement.Impact.Writes...)
 		}
+	}
+	if len(dmlTables) > 0 {
+		if len(tables) > 0 {
+			return nil, fmt.Errorf("PostgreSQL restore cannot mix DDL and DML in one snapshot step: %q", step.Name)
+		}
+		for _, table := range sqlguard.SortedUnique(dmlTables) {
+			args := cloneStepArgs(step.Args)
+			args["tables"] = []any{table}
+			capture, err := pg.New().Execute(ctx, "schema_snapshot_full", executor.ModuleInput{
+				Action: "schema_snapshot_full", Args: args, Target: target, Channel: ch,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("capture full snapshot for table %q: %w", table, err)
+			}
+			if capture.ExitCode != 0 {
+				return nil, fmt.Errorf("capture full snapshot for table %q failed: %s", table, strings.TrimSpace(capture.Stderr))
+			}
+			var header struct {
+				Table string `json:"table"`
+			}
+			if err := json.Unmarshal([]byte(capture.Stdout), &header); err != nil || header.Table == "" {
+				return nil, fmt.Errorf("capture full snapshot for table %q returned an invalid payload", table)
+			}
+			out[pgFullPayloadPrefix+header.Table] = capture.Stdout
+		}
+		return out, nil
 	}
 	tables = sqlguard.SortedUnique(tables)
 	if len(tables) == 0 {

@@ -423,9 +423,15 @@ type stubMobileApproval struct {
 	err        error
 	// What DeeplinkState reports. The zero value (ok=false) keeps the flat
 	// 401 answer, which is what the pins below exercise.
-	state    approval.DeeplinkState
-	stateOK  bool
-	stateErr error
+	state     approval.DeeplinkState
+	stateOK   bool
+	stateErr  error
+	binding   push.Binding
+	bindingOK bool
+}
+
+func (s *stubMobileApproval) DeeplinkBinding(_ context.Context, _ string) (push.Binding, bool, error) {
+	return s.binding, s.bindingOK, nil
 }
 
 func (s *stubMobileApproval) ApproveViaDeepLink(_ context.Context, token string) (string, error) {

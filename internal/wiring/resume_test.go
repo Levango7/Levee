@@ -224,7 +224,7 @@ func TestNarrowPlanPreservesGovernance(t *testing.T) {
 	assert.Equal(t, p.Batches[0].Gate, got.Batches[0].Gate)
 }
 
-func TestBuildResumePlan_RemovesSkippedBatchesAndRenumbers(t *testing.T) {
+func TestBuildResumePlan_RemovesSkippedBatchesAndPreservesBatchNumbers(t *testing.T) {
 	p := &plan.Plan{
 		ID: "plan-6", CreatedAt: utcNow(),
 		RiskScore: 73, RiskFactors: []plan.RiskFactor{{Rule: "r", Points: 73}},
@@ -246,12 +246,12 @@ func TestBuildResumePlan_RemovesSkippedBatchesAndRenumbers(t *testing.T) {
 
 	resume, skipped := buildResumePlan(p, skip)
 
-	// Two batches remain, renumbered 0 and 1.
+	// Remaining batches retain the persisted run's original numbering.
 	require.Len(t, resume.Batches, 2)
-	assert.Equal(t, 0, resume.Batches[0].Index)
-	assert.Equal(t, "shell", resume.Batches[0].Steps[0].Module) // was batch 1
-	assert.Equal(t, 1, resume.Batches[1].Index)
-	assert.Equal(t, "svc", resume.Batches[1].Steps[0].Module) // was batch 2
+	assert.Equal(t, 1, resume.Batches[0].Index)
+	assert.Equal(t, "shell", resume.Batches[0].Steps[0].Module)
+	assert.Equal(t, 2, resume.Batches[1].Index)
+	assert.Equal(t, "svc", resume.Batches[1].Steps[0].Module)
 	assert.Equal(t, 73, resume.RiskScore)
 	assert.Equal(t, "high", resume.ApprovalFloor)
 	assert.Equal(t, p.Approval, resume.Approval)
@@ -268,6 +268,33 @@ func TestBuildResumePlan_RemovesSkippedBatchesAndRenumbers(t *testing.T) {
 	// Input plan is not mutated.
 	assert.Len(t, p.Batches, 3)
 	assert.Equal(t, 0, p.Batches[0].Index)
+}
+
+func TestCompletedIdempotentBatches_ResumeKeepsOriginalEvidenceMapping(t *testing.T) {
+	eng, store := newResumeEngineAndStore(t)
+	ctx := context.Background()
+	const runID = "run-resume-original-numbers"
+	p := &plan.Plan{
+		ID: "plan-original-numbers", CreatedAt: utcNow(),
+		Batches: []plan.Batch{
+			{Index: 0, Targets: []string{"web-1"}, Steps: []plan.PlanStep{{Name: "install", Module: "pkg", Action: "install"}}},
+			{Index: 1, Targets: []string{"web-1"}, Steps: []plan.PlanStep{{Name: "deploy", Module: "file", Action: "copy"}}},
+			{Index: 2, Targets: []string{"web-1"}, Steps: []plan.PlanStep{{Name: "enable", Module: "svc", Action: "enable"}}},
+		},
+	}
+	seedBatchAndSteps(t, store, runID, p.Batches[0], 1)
+	seedRunRow(t, store, runID, "interrupted")
+	require.NoError(t, store.CreateBatch(ctx, &state.Batch{
+		ID: batchNoID(runID, 2), RunID: runID, BatchNo: 2, Status: "running",
+	}))
+	seedBatchAndSteps(t, store, runID, p.Batches[2], 3)
+
+	resume, _ := buildResumePlan(p, map[int]bool{1: true})
+	skip, err := eng.completedIdempotentBatches(ctx, runID, resume)
+	require.NoError(t, err)
+	assert.False(t, skip[1], "batch 1 was already removed from this resume plan")
+	assert.False(t, skip[2], "unfinished original batch 2 must run")
+	assert.True(t, skip[3], "completed original batch 3 must not run again")
 }
 
 func TestBuildResumePlan_AllBatchesSkippedReturnsEmptyPlan(t *testing.T) {

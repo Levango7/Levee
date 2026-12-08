@@ -181,6 +181,57 @@ func (tm *TenantManager) List() []*Tenant {
 	return result
 }
 
+func (tm *TenantManager) Reload(other *TenantManager) error {
+	if tm == nil || other == nil {
+		return errors.New("tenant: nil manager")
+	}
+	tenants := make(map[string]*Tenant)
+	quotas := make(map[string]Quota)
+	for _, t := range other.List() {
+		cp := *t
+		tenants[t.ID] = &cp
+		q, err := other.QuotaManager().GetQuota(t.ID)
+		if err != nil {
+			return fmt.Errorf("tenant: reload quota for %s: %w", t.ID, err)
+		}
+		quotas[t.ID] = *q
+	}
+
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	if err := tm.quotaMgr.Replace(quotas); err != nil {
+		return err
+	}
+	tm.tenants = tenants
+	tm.byName = make(map[string]string, len(tenants))
+	for id, t := range tenants {
+		if t.Status != TenantDeleted {
+			tm.byName[t.Name] = id
+		}
+	}
+	return nil
+}
+
+func (tm *TenantManager) RequireOperational(_ context.Context, tenantID string) error {
+	tm.mu.RLock()
+	defer tm.mu.RUnlock()
+
+	t, ok := tm.tenants[tenantID]
+	if !ok {
+		return ErrTenantNotFound
+	}
+	switch t.Status {
+	case TenantActive:
+		return nil
+	case TenantSuspended:
+		return ErrTenantSuspended
+	case TenantDeleted:
+		return ErrTenantDeleted
+	default:
+		return fmt.Errorf("%w: unknown status %d for tenant %s", ErrInvalidTenant, t.Status, tenantID)
+	}
+}
+
 // Suspend transitions a tenant to TenantSuspended and records why. reason is
 // free-form operator text ("" means "not stated"); it lives on the tenant
 // record so that `tenant show` can still answer "why is this one parked" after

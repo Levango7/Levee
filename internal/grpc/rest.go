@@ -42,7 +42,10 @@ import (
 	"github.com/nexus/levee/internal/conversation"
 	"github.com/nexus/levee/internal/grpc/pb"
 	"github.com/nexus/levee/internal/permission"
+	"github.com/nexus/levee/internal/push"
+	"github.com/nexus/levee/internal/recommend/feedback"
 	"github.com/nexus/levee/internal/state"
+	"github.com/nexus/levee/internal/tenant"
 )
 
 // Default gateway rate-limit values. The limiter is a global token
@@ -82,7 +85,8 @@ type ServeGatewayConfig struct {
 	// login endpoints. When nil while GitHub is enabled, NewGateway
 	// substitutes an ephemeral per-process manager (single-node only;
 	// cluster deployments must share a configured session_secret).
-	Sessions *auth.SessionManager
+	Sessions    *auth.SessionManager
+	TenantGuard *TenantGuard
 	// MetricsPublic, when true, leaves operational extra routes (e.g.
 	// /metrics) reachable without a bearer token. By default (false) those
 	// routes require authentication whenever any token is configured, so
@@ -90,11 +94,17 @@ type ServeGatewayConfig struct {
 	MetricsPublic bool
 	// RatePerSec is the global token-bucket refill rate for the gateway.
 	// Zero selects DefaultRatePerSec; a negative value disables rate
-	// limiting entirely.
+	// limiting entirely. Ignored when RateLimiter is non-nil.
 	RatePerSec float64
 	// RateBurst is the token-bucket burst size. Zero selects
-	// DefaultRateBurst. Ignored when rate limiting is disabled.
+	// DefaultRateBurst. Ignored when rate limiting is disabled or
+	// RateLimiter is non-nil.
 	RateBurst int
+	// RateLimiter is the explicit token bucket shared with the native
+	// gRPC server. When non-nil it wins over RatePerSec/RateBurst, so
+	// both entry points draw from ONE bucket. nil lets the gateway
+	// construct its own bucket from RatePerSec/RateBurst.
+	RateLimiter *rate.Limiter
 	// ClusterEnabled announces that THIS process runs cluster coordination: a
 	// cluster manager exists, so membership, leases and the dispatch sweep are
 	// live. The gateway cannot discover this by itself — coordination is
@@ -152,6 +162,10 @@ type Gateway struct {
 	// gateService is optional; non-nil when ad-hoc gate verification is
 	// configured. Used by the POST /gates/verify endpoint (rest_gate.go).
 	gateService gateServiceHandler
+	// feedbackLearner owns learned knowledge candidates. Nil means the
+	// deployment did not enable effect learning; the /knowledge endpoints
+	// answer 503 rather than pretending there is nothing to curate.
+	feedbackLearner *feedback.FeedbackLearner
 
 	// limiterOnce lazily initialises the gateway-wide rate limiter so
 	// that BOTH route trees (RESTful "/" and legacy "/api/v1/") share a
@@ -190,6 +204,7 @@ type extraRoute struct {
 type mobileApprovalHandler interface {
 	ApproveViaDeepLink(ctx context.Context, token string) (string, error)
 	RejectViaDeepLink(ctx context.Context, token string) (string, error)
+	DeeplinkBinding(ctx context.Context, token string) (push.Binding, bool, error)
 	// DeeplinkState reports what has already happened to the approval a
 	// deep-link token points at, consuming nothing. ok is false when the
 	// token is not one this server issued: the caller must then disclose
@@ -254,6 +269,42 @@ func (gw *Gateway) SetMobileApproval(m mobileApprovalHandler) {
 // SetStore sets the backend store the gateway queries directly for endpoints
 // that do not map to a gRPC service (e.g. cluster status).
 func (gw *Gateway) SetStore(s state.Store) { gw.store = s }
+
+// SetFeedbackLearner registers the effect-learning learner whose candidates
+// the /knowledge routes expose for human curation. Nil leaves the routes
+// mounted but unable to answer (503), which is more honest than an empty list
+// that looks like "nothing was learned".
+func (gw *Gateway) SetFeedbackLearner(l *feedback.FeedbackLearner) {
+	gw.feedbackLearner = l
+}
+
+// AdmitPublicRun binds a self-authenticated public command to the run's
+// persisted tenant and checks that tenant before the command reads or mutates
+// approval state. Missing runs are refused like any other unavailable tenant.
+func (gw *Gateway) AdmitPublicRun(ctx context.Context, runID string) (context.Context, error) {
+	if gw.cfg.TenantGuard == nil || gw.cfg.TenantGuard.manager == nil {
+		return ctx, nil
+	}
+	if gw.store == nil || runID == "" {
+		return nil, status.Error(grpccodes.PermissionDenied, "tenant is not operational")
+	}
+	base := gw.store
+	if scoped, ok := gw.store.(interface{ Base() state.Store }); ok {
+		base = scoped.Base()
+	}
+	run, err := base.GetRun(ctx, runID)
+	if err != nil {
+		return nil, status.Error(grpccodes.Internal, "tenant state unavailable")
+	}
+	if run == nil || run.TenantID == "" {
+		return nil, status.Error(grpccodes.PermissionDenied, "tenant is not operational")
+	}
+	ctx = tenant.ContextWithTenant(ctx, run.TenantID)
+	if err := gw.cfg.TenantGuard.Check(ctx); err != nil {
+		return nil, err
+	}
+	return ctx, nil
+}
 
 // ClusterEnabled reports what this gateway announces on
 // /system/cluster-status about cluster coordination.
@@ -550,6 +601,8 @@ func (gw *Gateway) restResourceHandlers() map[string]func(http.ResponseWriter, *
 		"agents":       gw.dispatchAgents,
 		"alerts":       gw.dispatchAlerts,
 		"conversation": gw.dispatchConversation,
+		"ai-change":    gw.dispatchAIChange,
+		"knowledge":    gw.dispatchKnowledge,
 		"audit": func(w http.ResponseWriter, r *http.Request, method, path string) {
 			gw.dispatchOperationalRest(w, r, "audit", method, path)
 		},
@@ -719,7 +772,7 @@ func (gw *Gateway) dispatchChangeSubPath(w http.ResponseWriter, r *http.Request,
 			return
 		}
 		gw.handleChangeGet(w, r, id)
-	case "plan", "apply", "approve", "reject", "pause", "resume", "cancel", "retry", "rollback", "archive":
+	case "plan", "apply", "start", "approve", "reject", "pause", "resume", "cancel", "retry", "rollback", "archive":
 		// State-changing actions must use POST. Rejecting other verbs
 		// prevents crawlers, link prefetchers and cached GETs from
 		// mutating change state (e.g. GET /changes/<id>/pause pausing a
@@ -747,6 +800,8 @@ func (gw *Gateway) handleChangeAction(w http.ResponseWriter, r *http.Request, id
 		gw.handleChangePlan(w, r, id)
 	case "apply":
 		gw.handleChangeApply(w, r, id)
+	case "start":
+		gw.handleChangeStart(w, r, id)
 	case "approve":
 		gw.handleChangeApprove(w, r, id)
 	case "reject":
@@ -965,6 +1020,34 @@ func (gw *Gateway) handleChangeApply(w http.ResponseWriter, r *http.Request, id 
 		return
 	}
 	writeProto(w, resp)
+}
+
+func (gw *Gateway) handleChangeStart(w http.ResponseWriter, r *http.Request, id string) {
+	svc := gw.change
+	ctx := metadata.NewOutgoingContext(r.Context(), extractAuth(r))
+	body := struct {
+		AutoApprove    bool   `json:"autoApprove"`
+		MaxConcurrency int32  `json:"maxConcurrency"`
+		DryRun         bool   `json:"dryRun"`
+		IdempotencyKey string `json:"idempotencyKey"`
+	}{}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid body: "+err.Error())
+		return
+	}
+	resp, err := svc.StartChange(ctx, &pb.StartChangeRequest{
+		ChangeId: id, AutoApprove: body.AutoApprove, MaxConcurrency: body.MaxConcurrency,
+		DryRun: body.DryRun, IdempotencyKey: body.IdempotencyKey,
+	})
+	if err != nil {
+		writeGRPCError(w, err)
+		return
+	}
+	if resp.GetDuplicate() {
+		writeProto(w, resp)
+		return
+	}
+	writeProtoStatus(w, resp, http.StatusAccepted)
 }
 
 func (gw *Gateway) handleChangeApprove(w http.ResponseWriter, r *http.Request, id string) {
@@ -1273,7 +1356,10 @@ func (gw *Gateway) handleDeeplinkApprove(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, http.StatusBadRequest, "token is required")
 		return
 	}
-	ctx := metadata.NewOutgoingContext(r.Context(), extractAuth(r))
+	ctx, admitted := gw.admitDeeplink(w, r, body.Token)
+	if !admitted {
+		return
+	}
 	runID, err := gw.mobileApproval.ApproveViaDeepLink(ctx, body.Token)
 	if err != nil {
 		gw.writeDeeplinkFailure(w, ctx, body.Token)
@@ -1307,7 +1393,10 @@ func (gw *Gateway) handleDeeplinkReject(w http.ResponseWriter, r *http.Request) 
 		writeJSONError(w, http.StatusBadRequest, "token is required")
 		return
 	}
-	ctx := metadata.NewOutgoingContext(r.Context(), extractAuth(r))
+	ctx, admitted := gw.admitDeeplink(w, r, body.Token)
+	if !admitted {
+		return
+	}
 	runID, err := gw.mobileApproval.RejectViaDeepLink(ctx, body.Token)
 	if err != nil {
 		gw.writeDeeplinkFailure(w, ctx, body.Token)
@@ -1321,6 +1410,47 @@ func (gw *Gateway) handleDeeplinkReject(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	writeJSON(w, map[string]string{"status": "rejected"})
+}
+
+// admitDeeplink resolves the token's run before spending it, binds that run's
+// verified tenant to the request, and applies the same lifecycle gate as the
+// authenticated API. A refused tap must leave the one-time token unspent.
+func (gw *Gateway) admitDeeplink(w http.ResponseWriter, r *http.Request, token string) (context.Context, bool) {
+	ctx := metadata.NewOutgoingContext(r.Context(), extractAuth(r))
+	if gw.cfg.TenantGuard == nil || gw.cfg.TenantGuard.manager == nil {
+		return ctx, true
+	}
+	binding, ok, err := gw.mobileApproval.DeeplinkBinding(r.Context(), token)
+	if err != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "mobile approval service unavailable")
+		return nil, false
+	}
+	if !ok || binding.RunID == "" {
+		writeJSONError(w, http.StatusUnauthorized, "invalid or expired deeplink token")
+		return nil, false
+	}
+	if gw.store == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "tenant is not operational")
+		return nil, false
+	}
+	base := gw.store
+	if scoped, ok := gw.store.(interface{ Base() state.Store }); ok {
+		base = scoped.Base()
+	}
+	run, err := base.GetRun(ctx, binding.RunID)
+	if err != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "tenant is not operational")
+		return nil, false
+	}
+	if run == nil || run.TenantID == "" {
+		writeJSONError(w, http.StatusUnauthorized, "invalid or expired deeplink token")
+		return nil, false
+	}
+	ctx = tenant.ContextWithTenant(ctx, run.TenantID)
+	if !gw.cfg.TenantGuard.checkHTTP(w, r.WithContext(ctx)) {
+		return nil, false
+	}
+	return ctx, true
 }
 
 // writeDeeplinkFailure answers a one-tap whose token can no longer be
@@ -2290,13 +2420,17 @@ func readProto(req proto.Message) func(r *http.Request) error {
 
 // writeProto marshals a proto message to JSON and writes it as the response.
 func writeProto(w http.ResponseWriter, v proto.Message) {
+	writeProtoStatus(w, v, http.StatusOK)
+}
+
+func writeProtoStatus(w http.ResponseWriter, v proto.Message, statusCode int) {
 	out, err := marshalProtoWithEmptyCollections(v)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "marshal error: "+err.Error())
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
+	w.WriteHeader(statusCode)
 	_, _ = w.Write(out)
 }
 
@@ -2500,6 +2634,22 @@ func (gw *Gateway) handleChange(w http.ResponseWriter, r *http.Request, method s
 			return
 		}
 		writeProto(w, resp)
+	case "StartChange":
+		req := &pb.StartChangeRequest{}
+		if err := readProto(req)(r); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		resp, err := svc.StartChange(ctx, req)
+		if err != nil {
+			writeGRPCError(w, err)
+			return
+		}
+		if resp.GetDuplicate() {
+			writeProto(w, resp)
+			return
+		}
+		writeProtoStatus(w, resp, http.StatusAccepted)
 	case "PauseChange":
 		req := &pb.PauseRequest{}
 		if err := readProto(req)(r); err != nil {
@@ -3143,13 +3293,10 @@ func (gw *Gateway) dispatchConversation(w http.ResponseWriter, r *http.Request, 
 }
 
 // conversationPrincipal resolves the user identity that owns conversation
-// sessions (P2-2). An authenticated subject — named token / OIDC / web
-// session, injected by authMiddleware under actorKey — always wins over any
-// client-asserted user_id. The asserted value is the fallback for
-// development mode and legacy static-token callers, which carry no verified
-// subject (same trust model as actorFromCtx).
+// sessions. Only a verified subject may override the asserted user_id;
+// actorKey is an audit label and can be client-supplied by legacy token callers.
 func conversationPrincipal(r *http.Request, asserted string) string {
-	if v, ok := r.Context().Value(actorKey{}).(string); ok && v != "" {
+	if v := SubjectFromContext(r.Context()); v != "" {
 		return v
 	}
 	return strings.TrimSpace(asserted)
@@ -3391,24 +3538,37 @@ func corsMiddleware(origins []string, h http.Handler) http.Handler {
 	})
 }
 
+// NewRateLimiter builds a token bucket with the exact semantics
+// shared by the REST gateway and the native gRPC port: perSec zero
+// selects DefaultRatePerSec, burst zero selects DefaultRateBurst, and
+// a negative perSec disables limiting by returning nil. The
+// composition root uses one instance for both entry points.
+func NewRateLimiter(perSec float64, burst int) *rate.Limiter {
+	rps := perSec
+	b := burst
+	if rps == 0 {
+		rps = DefaultRatePerSec
+	}
+	if b == 0 {
+		b = DefaultRateBurst
+	}
+	if rps < 0 {
+		return nil
+	}
+	return rate.NewLimiter(rate.Limit(rps), b)
+}
+
 // sharedRateLimiter lazily initialises and returns the gateway-wide token
-// bucket shared by BOTH route trees. It returns nil when rate limiting is
+// bucket shared by BOTH route trees. An explicit RateLimiter installed by
+// the composition root wins, so the REST gateway and the native gRPC port
+// can draw from the same bucket. It returns nil when rate limiting is
 // explicitly disabled via a negative RatePerSec.
 func (gw *Gateway) sharedRateLimiter() *rate.Limiter {
+	if gw.cfg.RateLimiter != nil {
+		return gw.cfg.RateLimiter
+	}
 	gw.limiterOnce.Do(func() {
-		rps := gw.cfg.RatePerSec
-		burst := gw.cfg.RateBurst
-		if rps == 0 {
-			rps = DefaultRatePerSec
-		}
-		if burst == 0 {
-			burst = DefaultRateBurst
-		}
-		if rps < 0 {
-			// Explicitly disabled; leave gw.limiter nil.
-			return
-		}
-		gw.limiter = rate.NewLimiter(rate.Limit(rps), burst)
+		gw.limiter = NewRateLimiter(gw.cfg.RatePerSec, gw.cfg.RateBurst)
 	})
 	return gw.limiter
 }
@@ -3514,6 +3674,9 @@ func (gw *Gateway) authMiddleware(h http.Handler) http.Handler {
 			// governance subject (see admitAssertedIdentity).
 			r = r.WithContext(admitAssertedIdentity(
 				r.Context(), sanitizeHeaderValue(r.Header.Get(actingAsHeaderName))))
+			if !gw.cfg.TenantGuard.checkHTTP(w, r) {
+				return
+			}
 			h.ServeHTTP(w, r)
 			return
 		}
@@ -3548,8 +3711,17 @@ func (gw *Gateway) authMiddleware(h http.Handler) http.Handler {
 			writeJSONError(w, http.StatusUnauthorized, "invalid token")
 			return
 		}
-		if id.Subject != "" || len(id.Roles) > 0 {
-			r = r.WithContext(withResolvedIdentity(r.Context(), id))
+		r = r.WithContext(withResolvedIdentity(r.Context(), id))
+		if id.Subject == AIProposalServiceSubject {
+			path := r.URL.Path
+			if path != "/ai-change/proposals" && !strings.HasPrefix(path, "/ai-change/proposals/") {
+				writeJSONError(w, http.StatusForbidden,
+					"AI proposal service credential is scoped to /ai-change/proposals and cannot call other APIs")
+				return
+			}
+		}
+		if !gw.cfg.TenantGuard.checkHTTP(w, r) {
+			return
 		}
 		h.ServeHTTP(w, r)
 	})

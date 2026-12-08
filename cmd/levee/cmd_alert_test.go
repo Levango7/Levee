@@ -101,6 +101,49 @@ func TestAlertSilenceAddInProcess(t *testing.T) {
 	assert.Contains(t, out, "maintenance")
 }
 
+// TestAlertSilenceAddAgainstServer exercises the remote add path: the gateway
+// answers 201 with a JSON body and the CLI must print the decoded payload.
+func TestAlertSilenceAddAgainstServer(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":"silence-test","rule":{"reason":"maintenance"}}`))
+	}))
+	defer srv.Close()
+
+	alertOptServer = srv.URL
+	alertOptMatch = []string{"host=n1", "env=prod"}
+	alertOptDuration = time.Hour
+	alertOptReason = "maintenance"
+	alertOptSource = "prometheus"
+
+	out, err := captureStdout(func() error { return runAlertSilenceAdd(nil, nil) })
+	require.NoError(t, err)
+	assert.Contains(t, out, "silence-test")
+	assert.Contains(t, out, "maintenance")
+}
+
+// TestAlertSilenceAddRejectsUndecodable201 pins that a 201 whose body cannot be
+// decoded is an error, not {"data": null} with exit 0. The rule may exist on
+// the gateway, so silence about the failure is the one answer we cannot give.
+func TestAlertSilenceAddRejectsUndecodable201(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("not-json"))
+	}))
+	defer srv.Close()
+
+	alertOptServer = srv.URL
+	alertOptMatch = []string{"host=n1"}
+	alertOptDuration = time.Hour
+	alertOptReason = "maintenance"
+	alertOptSource = ""
+
+	err := runAlertSilenceAdd(nil, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "decode response")
+}
+
 // TestAlertSilenceListAgainstServer lists rules via HTTP.
 func TestAlertSilenceListAgainstServer(t *testing.T) {
 	g := alert.NewAlertGateway(alert.GatewayConfig{Addr: ":0"}, nil)
@@ -136,6 +179,37 @@ func TestAlertSilenceRemoveNotFound(t *testing.T) {
 	alertOptServer = srv.URL
 	err := runAlertSilenceRemove(nil, []string{"no-such"})
 	require.Error(t, err)
+}
+
+// TestAlertListTimesOutWhenGatewayHangs pins that the CLI client is bounded:
+// a gateway that accepts the connection but never answers must not hang the
+// command (the previous http.Get used the default client, which has no timeout).
+func TestAlertListTimesOutWhenGatewayHangs(t *testing.T) {
+	oldClient := alertHTTPClient
+	alertHTTPClient = &http.Client{Timeout: 50 * time.Millisecond}
+	t.Cleanup(func() { alertHTTPClient = oldClient })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+	}))
+	defer srv.Close()
+
+	alertOptServer = srv.URL
+	err := runAlertList(nil, nil)
+	require.Error(t, err)
+}
+
+// TestAlertSilenceRemoveRejectsMalformedServerURL pins that a malformed
+// operator-supplied --server is reported, not turned into a nil-request panic:
+// http.NewRequest returns (nil, err) and the old code discarded err.
+func TestAlertSilenceRemoveRejectsMalformedServerURL(t *testing.T) {
+	alertOptServer = "http://[::1"
+	t.Cleanup(func() { alertOptServer = "" })
+
+	var err error
+	require.NotPanics(t, func() { err = runAlertSilenceRemove(nil, []string{"silence-1"}) })
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "build request")
 }
 
 // TestAlertHistoryAgainstServer exercises the history command.

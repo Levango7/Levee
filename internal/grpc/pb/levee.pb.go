@@ -183,11 +183,8 @@ type Plan struct {
 	TargetHosts   []string               `protobuf:"bytes,2,rep,name=target_hosts,json=targetHosts,proto3" json:"target_hosts,omitempty"`
 	Batches       []*Batch               `protobuf:"bytes,3,rep,name=batches,proto3" json:"batches,omitempty"`
 	ImpactSummary string                 `protobuf:"bytes,4,opt,name=impact_summary,json=impactSummary,proto3" json:"impact_summary,omitempty"`
-	// Estimated duration in seconds.
-	EstimatedDuration  int64    `protobuf:"varint,5,opt,name=estimated_duration,json=estimatedDuration,proto3" json:"estimated_duration,omitempty"`
-	PotentialConflicts []string `protobuf:"bytes,6,rep,name=potential_conflicts,json=potentialConflicts,proto3" json:"potential_conflicts,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Plan) Reset() {
@@ -248,30 +245,14 @@ func (x *Plan) GetImpactSummary() string {
 	return ""
 }
 
-func (x *Plan) GetEstimatedDuration() int64 {
-	if x != nil {
-		return x.EstimatedDuration
-	}
-	return 0
-}
-
-func (x *Plan) GetPotentialConflicts() []string {
-	if x != nil {
-		return x.PotentialConflicts
-	}
-	return nil
-}
-
 // Batch is a single execution batch within a plan.
 type Batch struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	Index          int32                  `protobuf:"varint,1,opt,name=index,proto3" json:"index,omitempty"`
 	Hosts          []string               `protobuf:"bytes,2,rep,name=hosts,proto3" json:"hosts,omitempty"`
 	MaxConcurrency int32                  `protobuf:"varint,3,opt,name=max_concurrency,json=maxConcurrency,proto3" json:"max_concurrency,omitempty"`
-	// Wait duration in seconds after this batch completes.
-	WaitAfter     int64 `protobuf:"varint,4,opt,name=wait_after,json=waitAfter,proto3" json:"wait_after,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Batch) Reset() {
@@ -321,13 +302,6 @@ func (x *Batch) GetHosts() []string {
 func (x *Batch) GetMaxConcurrency() int32 {
 	if x != nil {
 		return x.MaxConcurrency
-	}
-	return 0
-}
-
-func (x *Batch) GetWaitAfter() int64 {
-	if x != nil {
-		return x.WaitAfter
 	}
 	return 0
 }
@@ -1509,7 +1483,6 @@ func (x *ApplyChangeRequest) GetDryRun() bool {
 type ApplyResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Change *Change                `protobuf:"bytes,1,opt,name=change,proto3" json:"change,omitempty"`
-	Plan   *Plan                  `protobuf:"bytes,2,opt,name=plan,proto3" json:"plan,omitempty"`
 	// Run identifier of this apply attempt.
 	RunId string `protobuf:"bytes,3,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
 	// Whether the apply completed successfully.
@@ -1556,13 +1529,6 @@ func (x *ApplyResponse) GetChange() *Change {
 	return nil
 }
 
-func (x *ApplyResponse) GetPlan() *Plan {
-	if x != nil {
-		return x.Plan
-	}
-	return nil
-}
-
 func (x *ApplyResponse) GetRunId() string {
 	if x != nil {
 		return x.RunId
@@ -1584,6 +1550,163 @@ func (x *ApplyResponse) GetMessage() string {
 	return ""
 }
 
+// StartChangeRequest starts an asynchronous execution. idempotency_key is
+// required so retries after disconnects or process restarts cannot double-apply.
+type StartChangeRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ChangeId       string                 `protobuf:"bytes,1,opt,name=change_id,json=changeId,proto3" json:"change_id,omitempty"`
+	AutoApprove    bool                   `protobuf:"varint,2,opt,name=auto_approve,json=autoApprove,proto3" json:"auto_approve,omitempty"`
+	MaxConcurrency int32                  `protobuf:"varint,3,opt,name=max_concurrency,json=maxConcurrency,proto3" json:"max_concurrency,omitempty"`
+	DryRun         bool                   `protobuf:"varint,4,opt,name=dry_run,json=dryRun,proto3" json:"dry_run,omitempty"`
+	IdempotencyKey string                 `protobuf:"bytes,5,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *StartChangeRequest) Reset() {
+	*x = StartChangeRequest{}
+	mi := &file_levee_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartChangeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartChangeRequest) ProtoMessage() {}
+
+func (x *StartChangeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_levee_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartChangeRequest.ProtoReflect.Descriptor instead.
+func (*StartChangeRequest) Descriptor() ([]byte, []int) {
+	return file_levee_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *StartChangeRequest) GetChangeId() string {
+	if x != nil {
+		return x.ChangeId
+	}
+	return ""
+}
+
+func (x *StartChangeRequest) GetAutoApprove() bool {
+	if x != nil {
+		return x.AutoApprove
+	}
+	return false
+}
+
+func (x *StartChangeRequest) GetMaxConcurrency() int32 {
+	if x != nil {
+		return x.MaxConcurrency
+	}
+	return 0
+}
+
+func (x *StartChangeRequest) GetDryRun() bool {
+	if x != nil {
+		return x.DryRun
+	}
+	return false
+}
+
+func (x *StartChangeRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+// StartChangeResponse is an acceptance, not a terminal verdict. execution_id is
+// the change id; use GetChange or WatchChange for the actual terminal status.
+type StartChangeResponse struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Change      *Change                `protobuf:"bytes,1,opt,name=change,proto3" json:"change,omitempty"`
+	ExecutionId string                 `protobuf:"bytes,2,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`
+	Status      string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`
+	// duplicate=true means an existing key was replayed and no new execution ran.
+	Duplicate     bool   `protobuf:"varint,4,opt,name=duplicate,proto3" json:"duplicate,omitempty"`
+	Message       string `protobuf:"bytes,5,opt,name=message,proto3" json:"message,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StartChangeResponse) Reset() {
+	*x = StartChangeResponse{}
+	mi := &file_levee_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StartChangeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StartChangeResponse) ProtoMessage() {}
+
+func (x *StartChangeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_levee_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StartChangeResponse.ProtoReflect.Descriptor instead.
+func (*StartChangeResponse) Descriptor() ([]byte, []int) {
+	return file_levee_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *StartChangeResponse) GetChange() *Change {
+	if x != nil {
+		return x.Change
+	}
+	return nil
+}
+
+func (x *StartChangeResponse) GetExecutionId() string {
+	if x != nil {
+		return x.ExecutionId
+	}
+	return ""
+}
+
+func (x *StartChangeResponse) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+func (x *StartChangeResponse) GetDuplicate() bool {
+	if x != nil {
+		return x.Duplicate
+	}
+	return false
+}
+
+func (x *StartChangeResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
 type PauseRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	ChangeId string                 `protobuf:"bytes,1,opt,name=change_id,json=changeId,proto3" json:"change_id,omitempty"`
@@ -1595,7 +1718,7 @@ type PauseRequest struct {
 
 func (x *PauseRequest) Reset() {
 	*x = PauseRequest{}
-	mi := &file_levee_proto_msgTypes[16]
+	mi := &file_levee_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1607,7 +1730,7 @@ func (x *PauseRequest) String() string {
 func (*PauseRequest) ProtoMessage() {}
 
 func (x *PauseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[16]
+	mi := &file_levee_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1620,7 +1743,7 @@ func (x *PauseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PauseRequest.ProtoReflect.Descriptor instead.
 func (*PauseRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{16}
+	return file_levee_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *PauseRequest) GetChangeId() string {
@@ -1649,7 +1772,7 @@ type PauseAllRequest struct {
 
 func (x *PauseAllRequest) Reset() {
 	*x = PauseAllRequest{}
-	mi := &file_levee_proto_msgTypes[17]
+	mi := &file_levee_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1661,7 +1784,7 @@ func (x *PauseAllRequest) String() string {
 func (*PauseAllRequest) ProtoMessage() {}
 
 func (x *PauseAllRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[17]
+	mi := &file_levee_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1674,7 +1797,7 @@ func (x *PauseAllRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PauseAllRequest.ProtoReflect.Descriptor instead.
 func (*PauseAllRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{17}
+	return file_levee_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *PauseAllRequest) GetTeams() []string {
@@ -1710,7 +1833,7 @@ type PauseAllResponse struct {
 
 func (x *PauseAllResponse) Reset() {
 	*x = PauseAllResponse{}
-	mi := &file_levee_proto_msgTypes[18]
+	mi := &file_levee_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1722,7 +1845,7 @@ func (x *PauseAllResponse) String() string {
 func (*PauseAllResponse) ProtoMessage() {}
 
 func (x *PauseAllResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[18]
+	mi := &file_levee_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1735,7 +1858,7 @@ func (x *PauseAllResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PauseAllResponse.ProtoReflect.Descriptor instead.
 func (*PauseAllResponse) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{18}
+	return file_levee_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *PauseAllResponse) GetPausedChangeIds() []string {
@@ -1771,7 +1894,7 @@ type CancelRequest struct {
 
 func (x *CancelRequest) Reset() {
 	*x = CancelRequest{}
-	mi := &file_levee_proto_msgTypes[19]
+	mi := &file_levee_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1783,7 +1906,7 @@ func (x *CancelRequest) String() string {
 func (*CancelRequest) ProtoMessage() {}
 
 func (x *CancelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[19]
+	mi := &file_levee_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1796,7 +1919,7 @@ func (x *CancelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelRequest.ProtoReflect.Descriptor instead.
 func (*CancelRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{19}
+	return file_levee_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *CancelRequest) GetChangeId() string {
@@ -1833,7 +1956,7 @@ type RetryRequest struct {
 
 func (x *RetryRequest) Reset() {
 	*x = RetryRequest{}
-	mi := &file_levee_proto_msgTypes[20]
+	mi := &file_levee_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1845,7 +1968,7 @@ func (x *RetryRequest) String() string {
 func (*RetryRequest) ProtoMessage() {}
 
 func (x *RetryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[20]
+	mi := &file_levee_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1858,7 +1981,7 @@ func (x *RetryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryRequest.ProtoReflect.Descriptor instead.
 func (*RetryRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{20}
+	return file_levee_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *RetryRequest) GetChangeId() string {
@@ -1883,18 +2006,16 @@ func (x *RetryRequest) GetTargetHosts() []string {
 }
 
 type RetryHostRequest struct {
-	state    protoimpl.MessageState `protogen:"open.v1"`
-	ChangeId string                 `protobuf:"bytes,1,opt,name=change_id,json=changeId,proto3" json:"change_id,omitempty"`
-	Hosts    []string               `protobuf:"bytes,2,rep,name=hosts,proto3" json:"hosts,omitempty"`
-	// If true, clear previous failure state for the hosts before retrying.
-	ClearState    bool `protobuf:"varint,3,opt,name=clear_state,json=clearState,proto3" json:"clear_state,omitempty"`
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ChangeId      string                 `protobuf:"bytes,1,opt,name=change_id,json=changeId,proto3" json:"change_id,omitempty"`
+	Hosts         []string               `protobuf:"bytes,2,rep,name=hosts,proto3" json:"hosts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RetryHostRequest) Reset() {
 	*x = RetryHostRequest{}
-	mi := &file_levee_proto_msgTypes[21]
+	mi := &file_levee_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1906,7 +2027,7 @@ func (x *RetryHostRequest) String() string {
 func (*RetryHostRequest) ProtoMessage() {}
 
 func (x *RetryHostRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[21]
+	mi := &file_levee_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1919,7 +2040,7 @@ func (x *RetryHostRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetryHostRequest.ProtoReflect.Descriptor instead.
 func (*RetryHostRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{21}
+	return file_levee_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *RetryHostRequest) GetChangeId() string {
@@ -1934,13 +2055,6 @@ func (x *RetryHostRequest) GetHosts() []string {
 		return x.Hosts
 	}
 	return nil
-}
-
-func (x *RetryHostRequest) GetClearState() bool {
-	if x != nil {
-		return x.ClearState
-	}
-	return false
 }
 
 type RollbackRequest struct {
@@ -1958,7 +2072,7 @@ type RollbackRequest struct {
 
 func (x *RollbackRequest) Reset() {
 	*x = RollbackRequest{}
-	mi := &file_levee_proto_msgTypes[22]
+	mi := &file_levee_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1970,7 +2084,7 @@ func (x *RollbackRequest) String() string {
 func (*RollbackRequest) ProtoMessage() {}
 
 func (x *RollbackRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[22]
+	mi := &file_levee_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1983,7 +2097,7 @@ func (x *RollbackRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RollbackRequest.ProtoReflect.Descriptor instead.
 func (*RollbackRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{22}
+	return file_levee_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *RollbackRequest) GetChangeId() string {
@@ -2028,7 +2142,7 @@ type RollbackResponse struct {
 
 func (x *RollbackResponse) Reset() {
 	*x = RollbackResponse{}
-	mi := &file_levee_proto_msgTypes[23]
+	mi := &file_levee_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2040,7 +2154,7 @@ func (x *RollbackResponse) String() string {
 func (*RollbackResponse) ProtoMessage() {}
 
 func (x *RollbackResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[23]
+	mi := &file_levee_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2053,7 +2167,7 @@ func (x *RollbackResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RollbackResponse.ProtoReflect.Descriptor instead.
 func (*RollbackResponse) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{23}
+	return file_levee_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *RollbackResponse) GetChange() *Change {
@@ -2111,7 +2225,7 @@ type ApproveRequest struct {
 
 func (x *ApproveRequest) Reset() {
 	*x = ApproveRequest{}
-	mi := &file_levee_proto_msgTypes[24]
+	mi := &file_levee_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2123,7 +2237,7 @@ func (x *ApproveRequest) String() string {
 func (*ApproveRequest) ProtoMessage() {}
 
 func (x *ApproveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[24]
+	mi := &file_levee_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2136,7 +2250,7 @@ func (x *ApproveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveRequest.ProtoReflect.Descriptor instead.
 func (*ApproveRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{24}
+	return file_levee_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ApproveRequest) GetChangeId() string {
@@ -2171,7 +2285,7 @@ type RejectRequest struct {
 
 func (x *RejectRequest) Reset() {
 	*x = RejectRequest{}
-	mi := &file_levee_proto_msgTypes[25]
+	mi := &file_levee_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2183,7 +2297,7 @@ func (x *RejectRequest) String() string {
 func (*RejectRequest) ProtoMessage() {}
 
 func (x *RejectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[25]
+	mi := &file_levee_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2196,7 +2310,7 @@ func (x *RejectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RejectRequest.ProtoReflect.Descriptor instead.
 func (*RejectRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{25}
+	return file_levee_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *RejectRequest) GetChangeId() string {
@@ -2231,7 +2345,7 @@ type GetChangeRequest struct {
 
 func (x *GetChangeRequest) Reset() {
 	*x = GetChangeRequest{}
-	mi := &file_levee_proto_msgTypes[26]
+	mi := &file_levee_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2243,7 +2357,7 @@ func (x *GetChangeRequest) String() string {
 func (*GetChangeRequest) ProtoMessage() {}
 
 func (x *GetChangeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[26]
+	mi := &file_levee_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2256,7 +2370,7 @@ func (x *GetChangeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetChangeRequest.ProtoReflect.Descriptor instead.
 func (*GetChangeRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{26}
+	return file_levee_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *GetChangeRequest) GetId() string {
@@ -2281,19 +2395,15 @@ type ListChangesRequest struct {
 	Environments  []string `protobuf:"bytes,3,rep,name=environments,proto3" json:"environments,omitempty"`
 	LabelContains string   `protobuf:"bytes,4,opt,name=label_contains,json=labelContains,proto3" json:"label_contains,omitempty"`
 	// Pagination.
-	PageSize  int32  `protobuf:"varint,5,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	PageToken string `protobuf:"bytes,6,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
-	// Sort field, e.g. "created_at" or "updated_at".
-	SortBy string `protobuf:"bytes,7,opt,name=sort_by,json=sortBy,proto3" json:"sort_by,omitempty"`
-	// "asc" or "desc".
-	SortOrder     string `protobuf:"bytes,8,opt,name=sort_order,json=sortOrder,proto3" json:"sort_order,omitempty"`
+	PageSize      int32  `protobuf:"varint,5,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageToken     string `protobuf:"bytes,6,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ListChangesRequest) Reset() {
 	*x = ListChangesRequest{}
-	mi := &file_levee_proto_msgTypes[27]
+	mi := &file_levee_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2305,7 +2415,7 @@ func (x *ListChangesRequest) String() string {
 func (*ListChangesRequest) ProtoMessage() {}
 
 func (x *ListChangesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[27]
+	mi := &file_levee_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2318,7 +2428,7 @@ func (x *ListChangesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListChangesRequest.ProtoReflect.Descriptor instead.
 func (*ListChangesRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{27}
+	return file_levee_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ListChangesRequest) GetStatuses() []string {
@@ -2363,20 +2473,6 @@ func (x *ListChangesRequest) GetPageToken() string {
 	return ""
 }
 
-func (x *ListChangesRequest) GetSortBy() string {
-	if x != nil {
-		return x.SortBy
-	}
-	return ""
-}
-
-func (x *ListChangesRequest) GetSortOrder() string {
-	if x != nil {
-		return x.SortOrder
-	}
-	return ""
-}
-
 type ListChangesResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Changes       []*Change              `protobuf:"bytes,1,rep,name=changes,proto3" json:"changes,omitempty"`
@@ -2388,7 +2484,7 @@ type ListChangesResponse struct {
 
 func (x *ListChangesResponse) Reset() {
 	*x = ListChangesResponse{}
-	mi := &file_levee_proto_msgTypes[28]
+	mi := &file_levee_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2400,7 +2496,7 @@ func (x *ListChangesResponse) String() string {
 func (*ListChangesResponse) ProtoMessage() {}
 
 func (x *ListChangesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[28]
+	mi := &file_levee_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2413,7 +2509,7 @@ func (x *ListChangesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListChangesResponse.ProtoReflect.Descriptor instead.
 func (*ListChangesResponse) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{28}
+	return file_levee_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ListChangesResponse) GetChanges() []*Change {
@@ -2448,7 +2544,7 @@ type ArchiveRequest struct {
 
 func (x *ArchiveRequest) Reset() {
 	*x = ArchiveRequest{}
-	mi := &file_levee_proto_msgTypes[29]
+	mi := &file_levee_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2460,7 +2556,7 @@ func (x *ArchiveRequest) String() string {
 func (*ArchiveRequest) ProtoMessage() {}
 
 func (x *ArchiveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[29]
+	mi := &file_levee_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2473,7 +2569,7 @@ func (x *ArchiveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArchiveRequest.ProtoReflect.Descriptor instead.
 func (*ArchiveRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{29}
+	return file_levee_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *ArchiveRequest) GetChangeId() string {
@@ -2499,8 +2595,6 @@ type GetLogsRequest struct {
 	Levels []string `protobuf:"bytes,3,rep,name=levels,proto3" json:"levels,omitempty"`
 	// Return logs after this Unix timestamp.
 	Since int64 `protobuf:"varint,4,opt,name=since,proto3" json:"since,omitempty"`
-	// Return logs before this Unix timestamp.
-	Until int64 `protobuf:"varint,5,opt,name=until,proto3" json:"until,omitempty"`
 	// Limit number of log entries returned.
 	Limit int32 `protobuf:"varint,6,opt,name=limit,proto3" json:"limit,omitempty"`
 	// If non-empty, only return logs from this source.
@@ -2511,7 +2605,7 @@ type GetLogsRequest struct {
 
 func (x *GetLogsRequest) Reset() {
 	*x = GetLogsRequest{}
-	mi := &file_levee_proto_msgTypes[30]
+	mi := &file_levee_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2523,7 +2617,7 @@ func (x *GetLogsRequest) String() string {
 func (*GetLogsRequest) ProtoMessage() {}
 
 func (x *GetLogsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[30]
+	mi := &file_levee_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2536,7 +2630,7 @@ func (x *GetLogsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetLogsRequest.ProtoReflect.Descriptor instead.
 func (*GetLogsRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{30}
+	return file_levee_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *GetLogsRequest) GetChangeId() string {
@@ -2567,13 +2661,6 @@ func (x *GetLogsRequest) GetSince() int64 {
 	return 0
 }
 
-func (x *GetLogsRequest) GetUntil() int64 {
-	if x != nil {
-		return x.Until
-	}
-	return 0
-}
-
 func (x *GetLogsRequest) GetLimit() int32 {
 	if x != nil {
 		return x.Limit
@@ -2599,7 +2686,7 @@ type GetLogsResponse struct {
 
 func (x *GetLogsResponse) Reset() {
 	*x = GetLogsResponse{}
-	mi := &file_levee_proto_msgTypes[31]
+	mi := &file_levee_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2611,7 +2698,7 @@ func (x *GetLogsResponse) String() string {
 func (*GetLogsResponse) ProtoMessage() {}
 
 func (x *GetLogsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[31]
+	mi := &file_levee_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2624,7 +2711,7 @@ func (x *GetLogsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetLogsResponse.ProtoReflect.Descriptor instead.
 func (*GetLogsResponse) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{31}
+	return file_levee_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *GetLogsResponse) GetEntries() []*LogEntry {
@@ -2656,7 +2743,7 @@ type GetDiffRequest struct {
 
 func (x *GetDiffRequest) Reset() {
 	*x = GetDiffRequest{}
-	mi := &file_levee_proto_msgTypes[32]
+	mi := &file_levee_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2668,7 +2755,7 @@ func (x *GetDiffRequest) String() string {
 func (*GetDiffRequest) ProtoMessage() {}
 
 func (x *GetDiffRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[32]
+	mi := &file_levee_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2681,7 +2768,7 @@ func (x *GetDiffRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDiffRequest.ProtoReflect.Descriptor instead.
 func (*GetDiffRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{32}
+	return file_levee_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *GetDiffRequest) GetChangeId() string {
@@ -2725,7 +2812,7 @@ type GetDiffResponse struct {
 
 func (x *GetDiffResponse) Reset() {
 	*x = GetDiffResponse{}
-	mi := &file_levee_proto_msgTypes[33]
+	mi := &file_levee_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2737,7 +2824,7 @@ func (x *GetDiffResponse) String() string {
 func (*GetDiffResponse) ProtoMessage() {}
 
 func (x *GetDiffResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[33]
+	mi := &file_levee_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2750,7 +2837,7 @@ func (x *GetDiffResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDiffResponse.ProtoReflect.Descriptor instead.
 func (*GetDiffResponse) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{33}
+	return file_levee_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *GetDiffResponse) GetChangeId() string {
@@ -2794,7 +2881,7 @@ type GetTraceRequest struct {
 
 func (x *GetTraceRequest) Reset() {
 	*x = GetTraceRequest{}
-	mi := &file_levee_proto_msgTypes[34]
+	mi := &file_levee_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2806,7 +2893,7 @@ func (x *GetTraceRequest) String() string {
 func (*GetTraceRequest) ProtoMessage() {}
 
 func (x *GetTraceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[34]
+	mi := &file_levee_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2819,7 +2906,7 @@ func (x *GetTraceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTraceRequest.ProtoReflect.Descriptor instead.
 func (*GetTraceRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{34}
+	return file_levee_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *GetTraceRequest) GetChangeId() string {
@@ -2856,7 +2943,7 @@ type GetTraceResponse struct {
 
 func (x *GetTraceResponse) Reset() {
 	*x = GetTraceResponse{}
-	mi := &file_levee_proto_msgTypes[35]
+	mi := &file_levee_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2868,7 +2955,7 @@ func (x *GetTraceResponse) String() string {
 func (*GetTraceResponse) ProtoMessage() {}
 
 func (x *GetTraceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[35]
+	mi := &file_levee_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2881,7 +2968,7 @@ func (x *GetTraceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTraceResponse.ProtoReflect.Descriptor instead.
 func (*GetTraceResponse) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{35}
+	return file_levee_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *GetTraceResponse) GetRunId() string {
@@ -2921,7 +3008,7 @@ type GetApprovalsRequest struct {
 
 func (x *GetApprovalsRequest) Reset() {
 	*x = GetApprovalsRequest{}
-	mi := &file_levee_proto_msgTypes[36]
+	mi := &file_levee_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2933,7 +3020,7 @@ func (x *GetApprovalsRequest) String() string {
 func (*GetApprovalsRequest) ProtoMessage() {}
 
 func (x *GetApprovalsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[36]
+	mi := &file_levee_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2946,7 +3033,7 @@ func (x *GetApprovalsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetApprovalsRequest.ProtoReflect.Descriptor instead.
 func (*GetApprovalsRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{36}
+	return file_levee_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *GetApprovalsRequest) GetChangeId() string {
@@ -2997,7 +3084,7 @@ type ApprovalInfo struct {
 
 func (x *ApprovalInfo) Reset() {
 	*x = ApprovalInfo{}
-	mi := &file_levee_proto_msgTypes[37]
+	mi := &file_levee_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3009,7 +3096,7 @@ func (x *ApprovalInfo) String() string {
 func (*ApprovalInfo) ProtoMessage() {}
 
 func (x *ApprovalInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[37]
+	mi := &file_levee_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3022,7 +3109,7 @@ func (x *ApprovalInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApprovalInfo.ProtoReflect.Descriptor instead.
 func (*ApprovalInfo) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{37}
+	return file_levee_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ApprovalInfo) GetId() string {
@@ -3131,7 +3218,7 @@ type ApprovalDecision struct {
 
 func (x *ApprovalDecision) Reset() {
 	*x = ApprovalDecision{}
-	mi := &file_levee_proto_msgTypes[38]
+	mi := &file_levee_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3143,7 +3230,7 @@ func (x *ApprovalDecision) String() string {
 func (*ApprovalDecision) ProtoMessage() {}
 
 func (x *ApprovalDecision) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[38]
+	mi := &file_levee_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3156,7 +3243,7 @@ func (x *ApprovalDecision) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApprovalDecision.ProtoReflect.Descriptor instead.
 func (*ApprovalDecision) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{38}
+	return file_levee_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ApprovalDecision) GetApprover() string {
@@ -3196,7 +3283,7 @@ type GetApprovalsResponse struct {
 
 func (x *GetApprovalsResponse) Reset() {
 	*x = GetApprovalsResponse{}
-	mi := &file_levee_proto_msgTypes[39]
+	mi := &file_levee_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3208,7 +3295,7 @@ func (x *GetApprovalsResponse) String() string {
 func (*GetApprovalsResponse) ProtoMessage() {}
 
 func (x *GetApprovalsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[39]
+	mi := &file_levee_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3221,7 +3308,7 @@ func (x *GetApprovalsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetApprovalsResponse.ProtoReflect.Descriptor instead.
 func (*GetApprovalsResponse) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{39}
+	return file_levee_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *GetApprovalsResponse) GetApprovals() []*ApprovalInfo {
@@ -3244,7 +3331,7 @@ type WatchChangeRequest struct {
 
 func (x *WatchChangeRequest) Reset() {
 	*x = WatchChangeRequest{}
-	mi := &file_levee_proto_msgTypes[40]
+	mi := &file_levee_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3256,7 +3343,7 @@ func (x *WatchChangeRequest) String() string {
 func (*WatchChangeRequest) ProtoMessage() {}
 
 func (x *WatchChangeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[40]
+	mi := &file_levee_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3269,7 +3356,7 @@ func (x *WatchChangeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchChangeRequest.ProtoReflect.Descriptor instead.
 func (*WatchChangeRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{40}
+	return file_levee_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *WatchChangeRequest) GetChangeId() string {
@@ -3310,7 +3397,7 @@ type StreamLogsRequest struct {
 
 func (x *StreamLogsRequest) Reset() {
 	*x = StreamLogsRequest{}
-	mi := &file_levee_proto_msgTypes[41]
+	mi := &file_levee_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3322,7 +3409,7 @@ func (x *StreamLogsRequest) String() string {
 func (*StreamLogsRequest) ProtoMessage() {}
 
 func (x *StreamLogsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[41]
+	mi := &file_levee_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3335,7 +3422,7 @@ func (x *StreamLogsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamLogsRequest.ProtoReflect.Descriptor instead.
 func (*StreamLogsRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{41}
+	return file_levee_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *StreamLogsRequest) GetChangeId() string {
@@ -3382,7 +3469,7 @@ type GetDBChangeTicketRequest struct {
 
 func (x *GetDBChangeTicketRequest) Reset() {
 	*x = GetDBChangeTicketRequest{}
-	mi := &file_levee_proto_msgTypes[42]
+	mi := &file_levee_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3394,7 +3481,7 @@ func (x *GetDBChangeTicketRequest) String() string {
 func (*GetDBChangeTicketRequest) ProtoMessage() {}
 
 func (x *GetDBChangeTicketRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[42]
+	mi := &file_levee_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3407,7 +3494,7 @@ func (x *GetDBChangeTicketRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDBChangeTicketRequest.ProtoReflect.Descriptor instead.
 func (*GetDBChangeTicketRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{42}
+	return file_levee_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *GetDBChangeTicketRequest) GetChangeId() string {
@@ -3435,7 +3522,7 @@ type DBChangeTicket struct {
 
 func (x *DBChangeTicket) Reset() {
 	*x = DBChangeTicket{}
-	mi := &file_levee_proto_msgTypes[43]
+	mi := &file_levee_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3447,7 +3534,7 @@ func (x *DBChangeTicket) String() string {
 func (*DBChangeTicket) ProtoMessage() {}
 
 func (x *DBChangeTicket) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[43]
+	mi := &file_levee_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3460,7 +3547,7 @@ func (x *DBChangeTicket) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DBChangeTicket.ProtoReflect.Descriptor instead.
 func (*DBChangeTicket) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{43}
+	return file_levee_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *DBChangeTicket) GetChange() *ChangeSection {
@@ -3533,7 +3620,7 @@ type ChangeSection struct {
 
 func (x *ChangeSection) Reset() {
 	*x = ChangeSection{}
-	mi := &file_levee_proto_msgTypes[44]
+	mi := &file_levee_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3545,7 +3632,7 @@ func (x *ChangeSection) String() string {
 func (*ChangeSection) ProtoMessage() {}
 
 func (x *ChangeSection) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[44]
+	mi := &file_levee_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3558,7 +3645,7 @@ func (x *ChangeSection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeSection.ProtoReflect.Descriptor instead.
 func (*ChangeSection) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{44}
+	return file_levee_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *ChangeSection) GetId() string {
@@ -3656,7 +3743,7 @@ type SQLSection struct {
 
 func (x *SQLSection) Reset() {
 	*x = SQLSection{}
-	mi := &file_levee_proto_msgTypes[45]
+	mi := &file_levee_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3668,7 +3755,7 @@ func (x *SQLSection) String() string {
 func (*SQLSection) ProtoMessage() {}
 
 func (x *SQLSection) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[45]
+	mi := &file_levee_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3681,7 +3768,7 @@ func (x *SQLSection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SQLSection.ProtoReflect.Descriptor instead.
 func (*SQLSection) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{45}
+	return file_levee_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *SQLSection) GetSteps() []*SQLStep {
@@ -3715,7 +3802,7 @@ type SQLStep struct {
 
 func (x *SQLStep) Reset() {
 	*x = SQLStep{}
-	mi := &file_levee_proto_msgTypes[46]
+	mi := &file_levee_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3727,7 +3814,7 @@ func (x *SQLStep) String() string {
 func (*SQLStep) ProtoMessage() {}
 
 func (x *SQLStep) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[46]
+	mi := &file_levee_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3740,7 +3827,7 @@ func (x *SQLStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SQLStep.ProtoReflect.Descriptor instead.
 func (*SQLStep) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{46}
+	return file_levee_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *SQLStep) GetStep() string {
@@ -3771,7 +3858,7 @@ type RollbackSection struct {
 
 func (x *RollbackSection) Reset() {
 	*x = RollbackSection{}
-	mi := &file_levee_proto_msgTypes[47]
+	mi := &file_levee_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3783,7 +3870,7 @@ func (x *RollbackSection) String() string {
 func (*RollbackSection) ProtoMessage() {}
 
 func (x *RollbackSection) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[47]
+	mi := &file_levee_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3796,7 +3883,7 @@ func (x *RollbackSection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RollbackSection.ProtoReflect.Descriptor instead.
 func (*RollbackSection) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{47}
+	return file_levee_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *RollbackSection) GetStrategy() string {
@@ -3853,7 +3940,7 @@ type StepUndo struct {
 
 func (x *StepUndo) Reset() {
 	*x = StepUndo{}
-	mi := &file_levee_proto_msgTypes[48]
+	mi := &file_levee_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3865,7 +3952,7 @@ func (x *StepUndo) String() string {
 func (*StepUndo) ProtoMessage() {}
 
 func (x *StepUndo) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[48]
+	mi := &file_levee_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3878,7 +3965,7 @@ func (x *StepUndo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StepUndo.ProtoReflect.Descriptor instead.
 func (*StepUndo) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{48}
+	return file_levee_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *StepUndo) GetStep() string {
@@ -3920,7 +4007,7 @@ type WindowSection struct {
 
 func (x *WindowSection) Reset() {
 	*x = WindowSection{}
-	mi := &file_levee_proto_msgTypes[49]
+	mi := &file_levee_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3932,7 +4019,7 @@ func (x *WindowSection) String() string {
 func (*WindowSection) ProtoMessage() {}
 
 func (x *WindowSection) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[49]
+	mi := &file_levee_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3945,7 +4032,7 @@ func (x *WindowSection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WindowSection.ProtoReflect.Descriptor instead.
 func (*WindowSection) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{49}
+	return file_levee_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *WindowSection) GetEnforcedAt() string {
@@ -3988,7 +4075,7 @@ type ApprovalSection struct {
 
 func (x *ApprovalSection) Reset() {
 	*x = ApprovalSection{}
-	mi := &file_levee_proto_msgTypes[50]
+	mi := &file_levee_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4000,7 +4087,7 @@ func (x *ApprovalSection) String() string {
 func (*ApprovalSection) ProtoMessage() {}
 
 func (x *ApprovalSection) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[50]
+	mi := &file_levee_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4013,7 +4100,7 @@ func (x *ApprovalSection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApprovalSection.ProtoReflect.Descriptor instead.
 func (*ApprovalSection) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{50}
+	return file_levee_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *ApprovalSection) GetLevel() string {
@@ -4108,7 +4195,7 @@ type ExecutionSection struct {
 
 func (x *ExecutionSection) Reset() {
 	*x = ExecutionSection{}
-	mi := &file_levee_proto_msgTypes[51]
+	mi := &file_levee_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4120,7 +4207,7 @@ func (x *ExecutionSection) String() string {
 func (*ExecutionSection) ProtoMessage() {}
 
 func (x *ExecutionSection) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[51]
+	mi := &file_levee_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4133,7 +4220,7 @@ func (x *ExecutionSection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecutionSection.ProtoReflect.Descriptor instead.
 func (*ExecutionSection) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{51}
+	return file_levee_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ExecutionSection) GetVerdict() string {
@@ -4192,7 +4279,7 @@ type AuditSection struct {
 
 func (x *AuditSection) Reset() {
 	*x = AuditSection{}
-	mi := &file_levee_proto_msgTypes[52]
+	mi := &file_levee_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4204,7 +4291,7 @@ func (x *AuditSection) String() string {
 func (*AuditSection) ProtoMessage() {}
 
 func (x *AuditSection) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[52]
+	mi := &file_levee_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4217,7 +4304,7 @@ func (x *AuditSection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuditSection.ProtoReflect.Descriptor instead.
 func (*AuditSection) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{52}
+	return file_levee_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *AuditSection) GetValid() bool {
@@ -4276,7 +4363,7 @@ type SQLReviewSummary struct {
 
 func (x *SQLReviewSummary) Reset() {
 	*x = SQLReviewSummary{}
-	mi := &file_levee_proto_msgTypes[53]
+	mi := &file_levee_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4288,7 +4375,7 @@ func (x *SQLReviewSummary) String() string {
 func (*SQLReviewSummary) ProtoMessage() {}
 
 func (x *SQLReviewSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[53]
+	mi := &file_levee_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4301,7 +4388,7 @@ func (x *SQLReviewSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SQLReviewSummary.ProtoReflect.Descriptor instead.
 func (*SQLReviewSummary) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{53}
+	return file_levee_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *SQLReviewSummary) GetVerdict() string {
@@ -4345,7 +4432,7 @@ type SQLReviewFinding struct {
 
 func (x *SQLReviewFinding) Reset() {
 	*x = SQLReviewFinding{}
-	mi := &file_levee_proto_msgTypes[54]
+	mi := &file_levee_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4357,7 +4444,7 @@ func (x *SQLReviewFinding) String() string {
 func (*SQLReviewFinding) ProtoMessage() {}
 
 func (x *SQLReviewFinding) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[54]
+	mi := &file_levee_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4370,7 +4457,7 @@ func (x *SQLReviewFinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SQLReviewFinding.ProtoReflect.Descriptor instead.
 func (*SQLReviewFinding) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{54}
+	return file_levee_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *SQLReviewFinding) GetRule() string {
@@ -4422,7 +4509,7 @@ type CreateTemplateRequest struct {
 
 func (x *CreateTemplateRequest) Reset() {
 	*x = CreateTemplateRequest{}
-	mi := &file_levee_proto_msgTypes[55]
+	mi := &file_levee_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4434,7 +4521,7 @@ func (x *CreateTemplateRequest) String() string {
 func (*CreateTemplateRequest) ProtoMessage() {}
 
 func (x *CreateTemplateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[55]
+	mi := &file_levee_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4447,7 +4534,7 @@ func (x *CreateTemplateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateTemplateRequest.ProtoReflect.Descriptor instead.
 func (*CreateTemplateRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{55}
+	return file_levee_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *CreateTemplateRequest) GetName() string {
@@ -4494,7 +4581,7 @@ type GetTemplateRequest struct {
 
 func (x *GetTemplateRequest) Reset() {
 	*x = GetTemplateRequest{}
-	mi := &file_levee_proto_msgTypes[56]
+	mi := &file_levee_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4506,7 +4593,7 @@ func (x *GetTemplateRequest) String() string {
 func (*GetTemplateRequest) ProtoMessage() {}
 
 func (x *GetTemplateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[56]
+	mi := &file_levee_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4519,7 +4606,7 @@ func (x *GetTemplateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTemplateRequest.ProtoReflect.Descriptor instead.
 func (*GetTemplateRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{56}
+	return file_levee_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *GetTemplateRequest) GetName() string {
@@ -4541,7 +4628,7 @@ type ListTemplatesRequest struct {
 
 func (x *ListTemplatesRequest) Reset() {
 	*x = ListTemplatesRequest{}
-	mi := &file_levee_proto_msgTypes[57]
+	mi := &file_levee_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4553,7 +4640,7 @@ func (x *ListTemplatesRequest) String() string {
 func (*ListTemplatesRequest) ProtoMessage() {}
 
 func (x *ListTemplatesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[57]
+	mi := &file_levee_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4566,7 +4653,7 @@ func (x *ListTemplatesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTemplatesRequest.ProtoReflect.Descriptor instead.
 func (*ListTemplatesRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{57}
+	return file_levee_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *ListTemplatesRequest) GetNameContains() string {
@@ -4601,7 +4688,7 @@ type ListTemplatesResponse struct {
 
 func (x *ListTemplatesResponse) Reset() {
 	*x = ListTemplatesResponse{}
-	mi := &file_levee_proto_msgTypes[58]
+	mi := &file_levee_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4613,7 +4700,7 @@ func (x *ListTemplatesResponse) String() string {
 func (*ListTemplatesResponse) ProtoMessage() {}
 
 func (x *ListTemplatesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[58]
+	mi := &file_levee_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4626,7 +4713,7 @@ func (x *ListTemplatesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTemplatesResponse.ProtoReflect.Descriptor instead.
 func (*ListTemplatesResponse) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{58}
+	return file_levee_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *ListTemplatesResponse) GetTemplates() []*Template {
@@ -4661,7 +4748,7 @@ type DeleteTemplateRequest struct {
 
 func (x *DeleteTemplateRequest) Reset() {
 	*x = DeleteTemplateRequest{}
-	mi := &file_levee_proto_msgTypes[59]
+	mi := &file_levee_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4673,7 +4760,7 @@ func (x *DeleteTemplateRequest) String() string {
 func (*DeleteTemplateRequest) ProtoMessage() {}
 
 func (x *DeleteTemplateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[59]
+	mi := &file_levee_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4686,7 +4773,7 @@ func (x *DeleteTemplateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteTemplateRequest.ProtoReflect.Descriptor instead.
 func (*DeleteTemplateRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{59}
+	return file_levee_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *DeleteTemplateRequest) GetName() string {
@@ -4719,7 +4806,7 @@ type InstantiateTemplateRequest struct {
 
 func (x *InstantiateTemplateRequest) Reset() {
 	*x = InstantiateTemplateRequest{}
-	mi := &file_levee_proto_msgTypes[60]
+	mi := &file_levee_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4731,7 +4818,7 @@ func (x *InstantiateTemplateRequest) String() string {
 func (*InstantiateTemplateRequest) ProtoMessage() {}
 
 func (x *InstantiateTemplateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[60]
+	mi := &file_levee_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4744,7 +4831,7 @@ func (x *InstantiateTemplateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstantiateTemplateRequest.ProtoReflect.Descriptor instead.
 func (*InstantiateTemplateRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{60}
+	return file_levee_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *InstantiateTemplateRequest) GetTemplateName() string {
@@ -4812,7 +4899,7 @@ type AddTargetRequest struct {
 
 func (x *AddTargetRequest) Reset() {
 	*x = AddTargetRequest{}
-	mi := &file_levee_proto_msgTypes[61]
+	mi := &file_levee_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4824,7 +4911,7 @@ func (x *AddTargetRequest) String() string {
 func (*AddTargetRequest) ProtoMessage() {}
 
 func (x *AddTargetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[61]
+	mi := &file_levee_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4837,7 +4924,7 @@ func (x *AddTargetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddTargetRequest.ProtoReflect.Descriptor instead.
 func (*AddTargetRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{61}
+	return file_levee_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *AddTargetRequest) GetHostname() string {
@@ -4893,7 +4980,7 @@ type RemoveTargetRequest struct {
 
 func (x *RemoveTargetRequest) Reset() {
 	*x = RemoveTargetRequest{}
-	mi := &file_levee_proto_msgTypes[62]
+	mi := &file_levee_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4905,7 +4992,7 @@ func (x *RemoveTargetRequest) String() string {
 func (*RemoveTargetRequest) ProtoMessage() {}
 
 func (x *RemoveTargetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[62]
+	mi := &file_levee_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4918,7 +5005,7 @@ func (x *RemoveTargetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveTargetRequest.ProtoReflect.Descriptor instead.
 func (*RemoveTargetRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{62}
+	return file_levee_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *RemoveTargetRequest) GetId() string {
@@ -4959,7 +5046,7 @@ type ListTargetsRequest struct {
 
 func (x *ListTargetsRequest) Reset() {
 	*x = ListTargetsRequest{}
-	mi := &file_levee_proto_msgTypes[63]
+	mi := &file_levee_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4971,7 +5058,7 @@ func (x *ListTargetsRequest) String() string {
 func (*ListTargetsRequest) ProtoMessage() {}
 
 func (x *ListTargetsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[63]
+	mi := &file_levee_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4984,7 +5071,7 @@ func (x *ListTargetsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTargetsRequest.ProtoReflect.Descriptor instead.
 func (*ListTargetsRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{63}
+	return file_levee_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *ListTargetsRequest) GetLabelSelector() map[string]string {
@@ -5047,7 +5134,7 @@ type ListTargetsResponse struct {
 
 func (x *ListTargetsResponse) Reset() {
 	*x = ListTargetsResponse{}
-	mi := &file_levee_proto_msgTypes[64]
+	mi := &file_levee_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5059,7 +5146,7 @@ func (x *ListTargetsResponse) String() string {
 func (*ListTargetsResponse) ProtoMessage() {}
 
 func (x *ListTargetsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[64]
+	mi := &file_levee_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5072,7 +5159,7 @@ func (x *ListTargetsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTargetsResponse.ProtoReflect.Descriptor instead.
 func (*ListTargetsResponse) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{64}
+	return file_levee_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *ListTargetsResponse) GetTargets() []*Target {
@@ -5105,7 +5192,7 @@ type GetTargetRequest struct {
 
 func (x *GetTargetRequest) Reset() {
 	*x = GetTargetRequest{}
-	mi := &file_levee_proto_msgTypes[65]
+	mi := &file_levee_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5117,7 +5204,7 @@ func (x *GetTargetRequest) String() string {
 func (*GetTargetRequest) ProtoMessage() {}
 
 func (x *GetTargetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[65]
+	mi := &file_levee_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5130,7 +5217,7 @@ func (x *GetTargetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTargetRequest.ProtoReflect.Descriptor instead.
 func (*GetTargetRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{65}
+	return file_levee_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *GetTargetRequest) GetId() string {
@@ -5153,7 +5240,7 @@ type CheckTargetRequest struct {
 
 func (x *CheckTargetRequest) Reset() {
 	*x = CheckTargetRequest{}
-	mi := &file_levee_proto_msgTypes[66]
+	mi := &file_levee_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5165,7 +5252,7 @@ func (x *CheckTargetRequest) String() string {
 func (*CheckTargetRequest) ProtoMessage() {}
 
 func (x *CheckTargetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[66]
+	mi := &file_levee_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5178,7 +5265,7 @@ func (x *CheckTargetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckTargetRequest.ProtoReflect.Descriptor instead.
 func (*CheckTargetRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{66}
+	return file_levee_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *CheckTargetRequest) GetId() string {
@@ -5218,7 +5305,7 @@ type CheckTargetResponse struct {
 
 func (x *CheckTargetResponse) Reset() {
 	*x = CheckTargetResponse{}
-	mi := &file_levee_proto_msgTypes[67]
+	mi := &file_levee_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5230,7 +5317,7 @@ func (x *CheckTargetResponse) String() string {
 func (*CheckTargetResponse) ProtoMessage() {}
 
 func (x *CheckTargetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[67]
+	mi := &file_levee_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5243,7 +5330,7 @@ func (x *CheckTargetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckTargetResponse.ProtoReflect.Descriptor instead.
 func (*CheckTargetResponse) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{67}
+	return file_levee_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *CheckTargetResponse) GetTarget() *Target {
@@ -5301,7 +5388,7 @@ type GetAuditLogRequest struct {
 
 func (x *GetAuditLogRequest) Reset() {
 	*x = GetAuditLogRequest{}
-	mi := &file_levee_proto_msgTypes[68]
+	mi := &file_levee_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5313,7 +5400,7 @@ func (x *GetAuditLogRequest) String() string {
 func (*GetAuditLogRequest) ProtoMessage() {}
 
 func (x *GetAuditLogRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[68]
+	mi := &file_levee_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5326,7 +5413,7 @@ func (x *GetAuditLogRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAuditLogRequest.ProtoReflect.Descriptor instead.
 func (*GetAuditLogRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{68}
+	return file_levee_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *GetAuditLogRequest) GetChangeId() string {
@@ -5396,7 +5483,7 @@ type GetAuditLogResponse struct {
 
 func (x *GetAuditLogResponse) Reset() {
 	*x = GetAuditLogResponse{}
-	mi := &file_levee_proto_msgTypes[69]
+	mi := &file_levee_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5408,7 +5495,7 @@ func (x *GetAuditLogResponse) String() string {
 func (*GetAuditLogResponse) ProtoMessage() {}
 
 func (x *GetAuditLogResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[69]
+	mi := &file_levee_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5421,7 +5508,7 @@ func (x *GetAuditLogResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAuditLogResponse.ProtoReflect.Descriptor instead.
 func (*GetAuditLogResponse) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{69}
+	return file_levee_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *GetAuditLogResponse) GetEntries() []*TraceEntry {
@@ -5460,7 +5547,7 @@ type ListAuditTracesRequest struct {
 
 func (x *ListAuditTracesRequest) Reset() {
 	*x = ListAuditTracesRequest{}
-	mi := &file_levee_proto_msgTypes[70]
+	mi := &file_levee_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5472,7 +5559,7 @@ func (x *ListAuditTracesRequest) String() string {
 func (*ListAuditTracesRequest) ProtoMessage() {}
 
 func (x *ListAuditTracesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[70]
+	mi := &file_levee_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5485,7 +5572,7 @@ func (x *ListAuditTracesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAuditTracesRequest.ProtoReflect.Descriptor instead.
 func (*ListAuditTracesRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{70}
+	return file_levee_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *ListAuditTracesRequest) GetChangeId() string {
@@ -5541,7 +5628,7 @@ type ListAuditTracesResponse struct {
 
 func (x *ListAuditTracesResponse) Reset() {
 	*x = ListAuditTracesResponse{}
-	mi := &file_levee_proto_msgTypes[71]
+	mi := &file_levee_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5553,7 +5640,7 @@ func (x *ListAuditTracesResponse) String() string {
 func (*ListAuditTracesResponse) ProtoMessage() {}
 
 func (x *ListAuditTracesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[71]
+	mi := &file_levee_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5566,7 +5653,7 @@ func (x *ListAuditTracesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAuditTracesResponse.ProtoReflect.Descriptor instead.
 func (*ListAuditTracesResponse) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{71}
+	return file_levee_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *ListAuditTracesResponse) GetEntries() []*TraceEntry {
@@ -5599,7 +5686,7 @@ type GetAuditTraceRequest struct {
 
 func (x *GetAuditTraceRequest) Reset() {
 	*x = GetAuditTraceRequest{}
-	mi := &file_levee_proto_msgTypes[72]
+	mi := &file_levee_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5611,7 +5698,7 @@ func (x *GetAuditTraceRequest) String() string {
 func (*GetAuditTraceRequest) ProtoMessage() {}
 
 func (x *GetAuditTraceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[72]
+	mi := &file_levee_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5624,7 +5711,7 @@ func (x *GetAuditTraceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAuditTraceRequest.ProtoReflect.Descriptor instead.
 func (*GetAuditTraceRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{72}
+	return file_levee_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *GetAuditTraceRequest) GetTraceId() string {
@@ -5646,7 +5733,7 @@ type VerifyHashChainRequest struct {
 
 func (x *VerifyHashChainRequest) Reset() {
 	*x = VerifyHashChainRequest{}
-	mi := &file_levee_proto_msgTypes[73]
+	mi := &file_levee_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5658,7 +5745,7 @@ func (x *VerifyHashChainRequest) String() string {
 func (*VerifyHashChainRequest) ProtoMessage() {}
 
 func (x *VerifyHashChainRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[73]
+	mi := &file_levee_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5671,7 +5758,7 @@ func (x *VerifyHashChainRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifyHashChainRequest.ProtoReflect.Descriptor instead.
 func (*VerifyHashChainRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{73}
+	return file_levee_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *VerifyHashChainRequest) GetRunId() string {
@@ -5704,7 +5791,7 @@ type VerifyHashChainResponse struct {
 
 func (x *VerifyHashChainResponse) Reset() {
 	*x = VerifyHashChainResponse{}
-	mi := &file_levee_proto_msgTypes[74]
+	mi := &file_levee_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5716,7 +5803,7 @@ func (x *VerifyHashChainResponse) String() string {
 func (*VerifyHashChainResponse) ProtoMessage() {}
 
 func (x *VerifyHashChainResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[74]
+	mi := &file_levee_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5729,7 +5816,7 @@ func (x *VerifyHashChainResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VerifyHashChainResponse.ProtoReflect.Descriptor instead.
 func (*VerifyHashChainResponse) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{74}
+	return file_levee_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *VerifyHashChainResponse) GetValid() bool {
@@ -5786,7 +5873,7 @@ type RunVerification struct {
 
 func (x *RunVerification) Reset() {
 	*x = RunVerification{}
-	mi := &file_levee_proto_msgTypes[75]
+	mi := &file_levee_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5798,7 +5885,7 @@ func (x *RunVerification) String() string {
 func (*RunVerification) ProtoMessage() {}
 
 func (x *RunVerification) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[75]
+	mi := &file_levee_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5811,7 +5898,7 @@ func (x *RunVerification) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunVerification.ProtoReflect.Descriptor instead.
 func (*RunVerification) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{75}
+	return file_levee_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *RunVerification) GetRunId() string {
@@ -5877,7 +5964,7 @@ type AuditChainFailure struct {
 
 func (x *AuditChainFailure) Reset() {
 	*x = AuditChainFailure{}
-	mi := &file_levee_proto_msgTypes[76]
+	mi := &file_levee_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5889,7 +5976,7 @@ func (x *AuditChainFailure) String() string {
 func (*AuditChainFailure) ProtoMessage() {}
 
 func (x *AuditChainFailure) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[76]
+	mi := &file_levee_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5902,7 +5989,7 @@ func (x *AuditChainFailure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuditChainFailure.ProtoReflect.Descriptor instead.
 func (*AuditChainFailure) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{76}
+	return file_levee_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *AuditChainFailure) GetTraceId() string {
@@ -5967,7 +6054,7 @@ type GetRunReportRequest struct {
 
 func (x *GetRunReportRequest) Reset() {
 	*x = GetRunReportRequest{}
-	mi := &file_levee_proto_msgTypes[77]
+	mi := &file_levee_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5979,7 +6066,7 @@ func (x *GetRunReportRequest) String() string {
 func (*GetRunReportRequest) ProtoMessage() {}
 
 func (x *GetRunReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[77]
+	mi := &file_levee_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5992,7 +6079,7 @@ func (x *GetRunReportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRunReportRequest.ProtoReflect.Descriptor instead.
 func (*GetRunReportRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{77}
+	return file_levee_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *GetRunReportRequest) GetChangeId() string {
@@ -6040,7 +6127,7 @@ type RunReport struct {
 
 func (x *RunReport) Reset() {
 	*x = RunReport{}
-	mi := &file_levee_proto_msgTypes[78]
+	mi := &file_levee_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6052,7 +6139,7 @@ func (x *RunReport) String() string {
 func (*RunReport) ProtoMessage() {}
 
 func (x *RunReport) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[78]
+	mi := &file_levee_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6065,7 +6152,7 @@ func (x *RunReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunReport.ProtoReflect.Descriptor instead.
 func (*RunReport) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{78}
+	return file_levee_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *RunReport) GetChangeId() string {
@@ -6167,7 +6254,7 @@ type HostResult struct {
 
 func (x *HostResult) Reset() {
 	*x = HostResult{}
-	mi := &file_levee_proto_msgTypes[79]
+	mi := &file_levee_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6179,7 +6266,7 @@ func (x *HostResult) String() string {
 func (*HostResult) ProtoMessage() {}
 
 func (x *HostResult) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[79]
+	mi := &file_levee_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6192,7 +6279,7 @@ func (x *HostResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostResult.ProtoReflect.Descriptor instead.
 func (*HostResult) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{79}
+	return file_levee_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *HostResult) GetHost() string {
@@ -6242,7 +6329,7 @@ type GetConfigRequest struct {
 
 func (x *GetConfigRequest) Reset() {
 	*x = GetConfigRequest{}
-	mi := &file_levee_proto_msgTypes[80]
+	mi := &file_levee_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6254,7 +6341,7 @@ func (x *GetConfigRequest) String() string {
 func (*GetConfigRequest) ProtoMessage() {}
 
 func (x *GetConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[80]
+	mi := &file_levee_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6267,7 +6354,7 @@ func (x *GetConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetConfigRequest.ProtoReflect.Descriptor instead.
 func (*GetConfigRequest) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{80}
+	return file_levee_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *GetConfigRequest) GetRedactSecrets() bool {
@@ -6299,7 +6386,7 @@ type Config struct {
 
 func (x *Config) Reset() {
 	*x = Config{}
-	mi := &file_levee_proto_msgTypes[81]
+	mi := &file_levee_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6311,7 +6398,7 @@ func (x *Config) String() string {
 func (*Config) ProtoMessage() {}
 
 func (x *Config) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[81]
+	mi := &file_levee_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6324,7 +6411,7 @@ func (x *Config) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Config.ProtoReflect.Descriptor instead.
 func (*Config) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{81}
+	return file_levee_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *Config) GetFormat() string {
@@ -6368,7 +6455,7 @@ type DoctorReport struct {
 
 func (x *DoctorReport) Reset() {
 	*x = DoctorReport{}
-	mi := &file_levee_proto_msgTypes[82]
+	mi := &file_levee_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6380,7 +6467,7 @@ func (x *DoctorReport) String() string {
 func (*DoctorReport) ProtoMessage() {}
 
 func (x *DoctorReport) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[82]
+	mi := &file_levee_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6393,7 +6480,7 @@ func (x *DoctorReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DoctorReport.ProtoReflect.Descriptor instead.
 func (*DoctorReport) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{82}
+	return file_levee_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *DoctorReport) GetStatus() string {
@@ -6431,7 +6518,7 @@ type DoctorCheck struct {
 
 func (x *DoctorCheck) Reset() {
 	*x = DoctorCheck{}
-	mi := &file_levee_proto_msgTypes[83]
+	mi := &file_levee_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6443,7 +6530,7 @@ func (x *DoctorCheck) String() string {
 func (*DoctorCheck) ProtoMessage() {}
 
 func (x *DoctorCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_levee_proto_msgTypes[83]
+	mi := &file_levee_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6456,7 +6543,7 @@ func (x *DoctorCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DoctorCheck.ProtoReflect.Descriptor instead.
 func (*DoctorCheck) Descriptor() ([]byte, []int) {
-	return file_levee_proto_rawDescGZIP(), []int{83}
+	return file_levee_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *DoctorCheck) GetName() string {
@@ -6512,20 +6599,16 @@ const file_levee_proto_rawDesc = "" +
 	"\x04plan\x18\r \x01(\v2\v.levee.PlanR\x04plan\x1a9\n" +
 	"\vParamsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xf5\x01\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x95\x01\n" +
 	"\x04Plan\x12\x1b\n" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12!\n" +
 	"\ftarget_hosts\x18\x02 \x03(\tR\vtargetHosts\x12&\n" +
 	"\abatches\x18\x03 \x03(\v2\f.levee.BatchR\abatches\x12%\n" +
-	"\x0eimpact_summary\x18\x04 \x01(\tR\rimpactSummary\x12-\n" +
-	"\x12estimated_duration\x18\x05 \x01(\x03R\x11estimatedDuration\x12/\n" +
-	"\x13potential_conflicts\x18\x06 \x03(\tR\x12potentialConflicts\"{\n" +
+	"\x0eimpact_summary\x18\x04 \x01(\tR\rimpactSummary\"\\\n" +
 	"\x05Batch\x12\x14\n" +
 	"\x05index\x18\x01 \x01(\x05R\x05index\x12\x14\n" +
 	"\x05hosts\x18\x02 \x03(\tR\x05hosts\x12'\n" +
-	"\x0fmax_concurrency\x18\x03 \x01(\x05R\x0emaxConcurrency\x12\x1d\n" +
-	"\n" +
-	"wait_after\x18\x04 \x01(\x03R\twaitAfter\"\xb5\x03\n" +
+	"\x0fmax_concurrency\x18\x03 \x01(\x05R\x0emaxConcurrency\"\xb5\x03\n" +
 	"\x06Target\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
 	"\bhostname\x18\x02 \x01(\tR\bhostname\x12!\n" +
@@ -6652,12 +6735,23 @@ const file_levee_proto_rawDesc = "" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12!\n" +
 	"\fauto_approve\x18\x02 \x01(\bR\vautoApprove\x12'\n" +
 	"\x0fmax_concurrency\x18\x03 \x01(\x05R\x0emaxConcurrency\x12\x17\n" +
-	"\adry_run\x18\x04 \x01(\bR\x06dryRun\"\xa2\x01\n" +
+	"\adry_run\x18\x04 \x01(\bR\x06dryRun\"\x81\x01\n" +
 	"\rApplyResponse\x12%\n" +
-	"\x06change\x18\x01 \x01(\v2\r.levee.ChangeR\x06change\x12\x1f\n" +
-	"\x04plan\x18\x02 \x01(\v2\v.levee.PlanR\x04plan\x12\x15\n" +
+	"\x06change\x18\x01 \x01(\v2\r.levee.ChangeR\x06change\x12\x15\n" +
 	"\x06run_id\x18\x03 \x01(\tR\x05runId\x12\x18\n" +
 	"\asuccess\x18\x04 \x01(\bR\asuccess\x12\x18\n" +
+	"\amessage\x18\x05 \x01(\tR\amessage\"\xbf\x01\n" +
+	"\x12StartChangeRequest\x12\x1b\n" +
+	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12!\n" +
+	"\fauto_approve\x18\x02 \x01(\bR\vautoApprove\x12'\n" +
+	"\x0fmax_concurrency\x18\x03 \x01(\x05R\x0emaxConcurrency\x12\x17\n" +
+	"\adry_run\x18\x04 \x01(\bR\x06dryRun\x12'\n" +
+	"\x0fidempotency_key\x18\x05 \x01(\tR\x0eidempotencyKey\"\xaf\x01\n" +
+	"\x13StartChangeResponse\x12%\n" +
+	"\x06change\x18\x01 \x01(\v2\r.levee.ChangeR\x06change\x12!\n" +
+	"\fexecution_id\x18\x02 \x01(\tR\vexecutionId\x12\x16\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\x12\x1c\n" +
+	"\tduplicate\x18\x04 \x01(\bR\tduplicate\x12\x18\n" +
 	"\amessage\x18\x05 \x01(\tR\amessage\"C\n" +
 	"\fPauseRequest\x12\x1b\n" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12\x16\n" +
@@ -6677,12 +6771,10 @@ const file_levee_proto_rawDesc = "" +
 	"\fRetryRequest\x12\x1b\n" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12\x16\n" +
 	"\x06replan\x18\x02 \x01(\bR\x06replan\x12!\n" +
-	"\ftarget_hosts\x18\x03 \x03(\tR\vtargetHosts\"f\n" +
+	"\ftarget_hosts\x18\x03 \x03(\tR\vtargetHosts\"E\n" +
 	"\x10RetryHostRequest\x12\x1b\n" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12\x14\n" +
-	"\x05hosts\x18\x02 \x03(\tR\x05hosts\x12\x1f\n" +
-	"\vclear_state\x18\x03 \x01(\bR\n" +
-	"clearState\"\x81\x01\n" +
+	"\x05hosts\x18\x02 \x03(\tR\x05hosts\"\x81\x01\n" +
 	"\x0fRollbackRequest\x12\x1b\n" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12\x15\n" +
 	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12\x17\n" +
@@ -6705,7 +6797,7 @@ const file_levee_proto_rawDesc = "" +
 	"\x06reason\x18\x03 \x01(\tR\x06reason\"E\n" +
 	"\x10GetChangeRequest\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
-	"\finclude_plan\x18\x02 \x01(\bR\vincludePlan\"\x85\x02\n" +
+	"\finclude_plan\x18\x02 \x01(\bR\vincludePlan\"\xcd\x01\n" +
 	"\x12ListChangesRequest\x12\x1a\n" +
 	"\bstatuses\x18\x01 \x03(\tR\bstatuses\x12\x14\n" +
 	"\x05teams\x18\x02 \x03(\tR\x05teams\x12\"\n" +
@@ -6713,10 +6805,7 @@ const file_levee_proto_rawDesc = "" +
 	"\x0elabel_contains\x18\x04 \x01(\tR\rlabelContains\x12\x1b\n" +
 	"\tpage_size\x18\x05 \x01(\x05R\bpageSize\x12\x1d\n" +
 	"\n" +
-	"page_token\x18\x06 \x01(\tR\tpageToken\x12\x17\n" +
-	"\asort_by\x18\a \x01(\tR\x06sortBy\x12\x1d\n" +
-	"\n" +
-	"sort_order\x18\b \x01(\tR\tsortOrder\"\x85\x01\n" +
+	"page_token\x18\x06 \x01(\tR\tpageToken\"\x85\x01\n" +
 	"\x13ListChangesResponse\x12'\n" +
 	"\achanges\x18\x01 \x03(\v2\r.levee.ChangeR\achanges\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12\x1d\n" +
@@ -6724,13 +6813,12 @@ const file_levee_proto_rawDesc = "" +
 	"total_size\x18\x03 \x01(\x05R\ttotalSize\"V\n" +
 	"\x0eArchiveRequest\x12\x1b\n" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12'\n" +
-	"\x0fpurge_artifacts\x18\x02 \x01(\bR\x0epurgeArtifacts\"\xb6\x01\n" +
+	"\x0fpurge_artifacts\x18\x02 \x01(\bR\x0epurgeArtifacts\"\xa0\x01\n" +
 	"\x0eGetLogsRequest\x12\x1b\n" +
 	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12\x15\n" +
 	"\x06run_id\x18\x02 \x01(\tR\x05runId\x12\x16\n" +
 	"\x06levels\x18\x03 \x03(\tR\x06levels\x12\x14\n" +
 	"\x05since\x18\x04 \x01(\x03R\x05since\x12\x14\n" +
-	"\x05until\x18\x05 \x01(\x03R\x05until\x12\x14\n" +
 	"\x05limit\x18\x06 \x01(\x05R\x05limit\x12\x16\n" +
 	"\x06source\x18\a \x01(\tR\x06source\"Z\n" +
 	"\x0fGetLogsResponse\x12)\n" +
@@ -7068,13 +7156,14 @@ const file_levee_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x18\n" +
 	"\amessage\x18\x03 \x01(\tR\amessage\x12 \n" +
-	"\vremediation\x18\x04 \x01(\tR\vremediation2\x9a\v\n" +
+	"\vremediation\x18\x04 \x01(\tR\vremediation2\xe0\v\n" +
 	"\rChangeService\x129\n" +
 	"\fCreateChange\x12\x1a.levee.CreateChangeRequest\x1a\r.levee.Change\x127\n" +
 	"\vCloneChange\x12\x19.levee.CloneChangeRequest\x1a\r.levee.Change\x123\n" +
 	"\n" +
 	"PlanChange\x12\x18.levee.PlanChangeRequest\x1a\v.levee.Plan\x12>\n" +
-	"\vApplyChange\x12\x19.levee.ApplyChangeRequest\x1a\x14.levee.ApplyResponse\x121\n" +
+	"\vApplyChange\x12\x19.levee.ApplyChangeRequest\x1a\x14.levee.ApplyResponse\x12D\n" +
+	"\vStartChange\x12\x19.levee.StartChangeRequest\x1a\x1a.levee.StartChangeResponse\x121\n" +
 	"\vPauseChange\x12\x13.levee.PauseRequest\x1a\r.levee.Change\x122\n" +
 	"\fResumeChange\x12\x13.levee.PauseRequest\x1a\r.levee.Change\x12;\n" +
 	"\bPauseAll\x12\x16.levee.PauseAllRequest\x1a\x17.levee.PauseAllResponse\x12<\n" +
@@ -7133,7 +7222,7 @@ func file_levee_proto_rawDescGZIP() []byte {
 	return file_levee_proto_rawDescData
 }
 
-var file_levee_proto_msgTypes = make([]protoimpl.MessageInfo, 92)
+var file_levee_proto_msgTypes = make([]protoimpl.MessageInfo, 94)
 var file_levee_proto_goTypes = []any{
 	(*Change)(nil),                     // 0: levee.Change
 	(*Plan)(nil),                       // 1: levee.Plan
@@ -7151,214 +7240,218 @@ var file_levee_proto_goTypes = []any{
 	(*PlanChangeRequest)(nil),          // 13: levee.PlanChangeRequest
 	(*ApplyChangeRequest)(nil),         // 14: levee.ApplyChangeRequest
 	(*ApplyResponse)(nil),              // 15: levee.ApplyResponse
-	(*PauseRequest)(nil),               // 16: levee.PauseRequest
-	(*PauseAllRequest)(nil),            // 17: levee.PauseAllRequest
-	(*PauseAllResponse)(nil),           // 18: levee.PauseAllResponse
-	(*CancelRequest)(nil),              // 19: levee.CancelRequest
-	(*RetryRequest)(nil),               // 20: levee.RetryRequest
-	(*RetryHostRequest)(nil),           // 21: levee.RetryHostRequest
-	(*RollbackRequest)(nil),            // 22: levee.RollbackRequest
-	(*RollbackResponse)(nil),           // 23: levee.RollbackResponse
-	(*ApproveRequest)(nil),             // 24: levee.ApproveRequest
-	(*RejectRequest)(nil),              // 25: levee.RejectRequest
-	(*GetChangeRequest)(nil),           // 26: levee.GetChangeRequest
-	(*ListChangesRequest)(nil),         // 27: levee.ListChangesRequest
-	(*ListChangesResponse)(nil),        // 28: levee.ListChangesResponse
-	(*ArchiveRequest)(nil),             // 29: levee.ArchiveRequest
-	(*GetLogsRequest)(nil),             // 30: levee.GetLogsRequest
-	(*GetLogsResponse)(nil),            // 31: levee.GetLogsResponse
-	(*GetDiffRequest)(nil),             // 32: levee.GetDiffRequest
-	(*GetDiffResponse)(nil),            // 33: levee.GetDiffResponse
-	(*GetTraceRequest)(nil),            // 34: levee.GetTraceRequest
-	(*GetTraceResponse)(nil),           // 35: levee.GetTraceResponse
-	(*GetApprovalsRequest)(nil),        // 36: levee.GetApprovalsRequest
-	(*ApprovalInfo)(nil),               // 37: levee.ApprovalInfo
-	(*ApprovalDecision)(nil),           // 38: levee.ApprovalDecision
-	(*GetApprovalsResponse)(nil),       // 39: levee.GetApprovalsResponse
-	(*WatchChangeRequest)(nil),         // 40: levee.WatchChangeRequest
-	(*StreamLogsRequest)(nil),          // 41: levee.StreamLogsRequest
-	(*GetDBChangeTicketRequest)(nil),   // 42: levee.GetDBChangeTicketRequest
-	(*DBChangeTicket)(nil),             // 43: levee.DBChangeTicket
-	(*ChangeSection)(nil),              // 44: levee.ChangeSection
-	(*SQLSection)(nil),                 // 45: levee.SQLSection
-	(*SQLStep)(nil),                    // 46: levee.SQLStep
-	(*RollbackSection)(nil),            // 47: levee.RollbackSection
-	(*StepUndo)(nil),                   // 48: levee.StepUndo
-	(*WindowSection)(nil),              // 49: levee.WindowSection
-	(*ApprovalSection)(nil),            // 50: levee.ApprovalSection
-	(*ExecutionSection)(nil),           // 51: levee.ExecutionSection
-	(*AuditSection)(nil),               // 52: levee.AuditSection
-	(*SQLReviewSummary)(nil),           // 53: levee.SQLReviewSummary
-	(*SQLReviewFinding)(nil),           // 54: levee.SQLReviewFinding
-	(*CreateTemplateRequest)(nil),      // 55: levee.CreateTemplateRequest
-	(*GetTemplateRequest)(nil),         // 56: levee.GetTemplateRequest
-	(*ListTemplatesRequest)(nil),       // 57: levee.ListTemplatesRequest
-	(*ListTemplatesResponse)(nil),      // 58: levee.ListTemplatesResponse
-	(*DeleteTemplateRequest)(nil),      // 59: levee.DeleteTemplateRequest
-	(*InstantiateTemplateRequest)(nil), // 60: levee.InstantiateTemplateRequest
-	(*AddTargetRequest)(nil),           // 61: levee.AddTargetRequest
-	(*RemoveTargetRequest)(nil),        // 62: levee.RemoveTargetRequest
-	(*ListTargetsRequest)(nil),         // 63: levee.ListTargetsRequest
-	(*ListTargetsResponse)(nil),        // 64: levee.ListTargetsResponse
-	(*GetTargetRequest)(nil),           // 65: levee.GetTargetRequest
-	(*CheckTargetRequest)(nil),         // 66: levee.CheckTargetRequest
-	(*CheckTargetResponse)(nil),        // 67: levee.CheckTargetResponse
-	(*GetAuditLogRequest)(nil),         // 68: levee.GetAuditLogRequest
-	(*GetAuditLogResponse)(nil),        // 69: levee.GetAuditLogResponse
-	(*ListAuditTracesRequest)(nil),     // 70: levee.ListAuditTracesRequest
-	(*ListAuditTracesResponse)(nil),    // 71: levee.ListAuditTracesResponse
-	(*GetAuditTraceRequest)(nil),       // 72: levee.GetAuditTraceRequest
-	(*VerifyHashChainRequest)(nil),     // 73: levee.VerifyHashChainRequest
-	(*VerifyHashChainResponse)(nil),    // 74: levee.VerifyHashChainResponse
-	(*RunVerification)(nil),            // 75: levee.RunVerification
-	(*AuditChainFailure)(nil),          // 76: levee.AuditChainFailure
-	(*GetRunReportRequest)(nil),        // 77: levee.GetRunReportRequest
-	(*RunReport)(nil),                  // 78: levee.RunReport
-	(*HostResult)(nil),                 // 79: levee.HostResult
-	(*GetConfigRequest)(nil),           // 80: levee.GetConfigRequest
-	(*Config)(nil),                     // 81: levee.Config
-	(*DoctorReport)(nil),               // 82: levee.DoctorReport
-	(*DoctorCheck)(nil),                // 83: levee.DoctorCheck
-	nil,                                // 84: levee.Change.ParamsEntry
-	nil,                                // 85: levee.Target.LabelsEntry
-	nil,                                // 86: levee.Template.TagsEntry
-	nil,                                // 87: levee.CreateChangeRequest.ParamsEntry
-	nil,                                // 88: levee.CloneChangeRequest.ParamsEntry
-	nil,                                // 89: levee.InstantiateTemplateRequest.ParamsEntry
-	nil,                                // 90: levee.AddTargetRequest.LabelsEntry
-	nil,                                // 91: levee.ListTargetsRequest.LabelSelectorEntry
-	(*emptypb.Empty)(nil),              // 92: google.protobuf.Empty
+	(*StartChangeRequest)(nil),         // 16: levee.StartChangeRequest
+	(*StartChangeResponse)(nil),        // 17: levee.StartChangeResponse
+	(*PauseRequest)(nil),               // 18: levee.PauseRequest
+	(*PauseAllRequest)(nil),            // 19: levee.PauseAllRequest
+	(*PauseAllResponse)(nil),           // 20: levee.PauseAllResponse
+	(*CancelRequest)(nil),              // 21: levee.CancelRequest
+	(*RetryRequest)(nil),               // 22: levee.RetryRequest
+	(*RetryHostRequest)(nil),           // 23: levee.RetryHostRequest
+	(*RollbackRequest)(nil),            // 24: levee.RollbackRequest
+	(*RollbackResponse)(nil),           // 25: levee.RollbackResponse
+	(*ApproveRequest)(nil),             // 26: levee.ApproveRequest
+	(*RejectRequest)(nil),              // 27: levee.RejectRequest
+	(*GetChangeRequest)(nil),           // 28: levee.GetChangeRequest
+	(*ListChangesRequest)(nil),         // 29: levee.ListChangesRequest
+	(*ListChangesResponse)(nil),        // 30: levee.ListChangesResponse
+	(*ArchiveRequest)(nil),             // 31: levee.ArchiveRequest
+	(*GetLogsRequest)(nil),             // 32: levee.GetLogsRequest
+	(*GetLogsResponse)(nil),            // 33: levee.GetLogsResponse
+	(*GetDiffRequest)(nil),             // 34: levee.GetDiffRequest
+	(*GetDiffResponse)(nil),            // 35: levee.GetDiffResponse
+	(*GetTraceRequest)(nil),            // 36: levee.GetTraceRequest
+	(*GetTraceResponse)(nil),           // 37: levee.GetTraceResponse
+	(*GetApprovalsRequest)(nil),        // 38: levee.GetApprovalsRequest
+	(*ApprovalInfo)(nil),               // 39: levee.ApprovalInfo
+	(*ApprovalDecision)(nil),           // 40: levee.ApprovalDecision
+	(*GetApprovalsResponse)(nil),       // 41: levee.GetApprovalsResponse
+	(*WatchChangeRequest)(nil),         // 42: levee.WatchChangeRequest
+	(*StreamLogsRequest)(nil),          // 43: levee.StreamLogsRequest
+	(*GetDBChangeTicketRequest)(nil),   // 44: levee.GetDBChangeTicketRequest
+	(*DBChangeTicket)(nil),             // 45: levee.DBChangeTicket
+	(*ChangeSection)(nil),              // 46: levee.ChangeSection
+	(*SQLSection)(nil),                 // 47: levee.SQLSection
+	(*SQLStep)(nil),                    // 48: levee.SQLStep
+	(*RollbackSection)(nil),            // 49: levee.RollbackSection
+	(*StepUndo)(nil),                   // 50: levee.StepUndo
+	(*WindowSection)(nil),              // 51: levee.WindowSection
+	(*ApprovalSection)(nil),            // 52: levee.ApprovalSection
+	(*ExecutionSection)(nil),           // 53: levee.ExecutionSection
+	(*AuditSection)(nil),               // 54: levee.AuditSection
+	(*SQLReviewSummary)(nil),           // 55: levee.SQLReviewSummary
+	(*SQLReviewFinding)(nil),           // 56: levee.SQLReviewFinding
+	(*CreateTemplateRequest)(nil),      // 57: levee.CreateTemplateRequest
+	(*GetTemplateRequest)(nil),         // 58: levee.GetTemplateRequest
+	(*ListTemplatesRequest)(nil),       // 59: levee.ListTemplatesRequest
+	(*ListTemplatesResponse)(nil),      // 60: levee.ListTemplatesResponse
+	(*DeleteTemplateRequest)(nil),      // 61: levee.DeleteTemplateRequest
+	(*InstantiateTemplateRequest)(nil), // 62: levee.InstantiateTemplateRequest
+	(*AddTargetRequest)(nil),           // 63: levee.AddTargetRequest
+	(*RemoveTargetRequest)(nil),        // 64: levee.RemoveTargetRequest
+	(*ListTargetsRequest)(nil),         // 65: levee.ListTargetsRequest
+	(*ListTargetsResponse)(nil),        // 66: levee.ListTargetsResponse
+	(*GetTargetRequest)(nil),           // 67: levee.GetTargetRequest
+	(*CheckTargetRequest)(nil),         // 68: levee.CheckTargetRequest
+	(*CheckTargetResponse)(nil),        // 69: levee.CheckTargetResponse
+	(*GetAuditLogRequest)(nil),         // 70: levee.GetAuditLogRequest
+	(*GetAuditLogResponse)(nil),        // 71: levee.GetAuditLogResponse
+	(*ListAuditTracesRequest)(nil),     // 72: levee.ListAuditTracesRequest
+	(*ListAuditTracesResponse)(nil),    // 73: levee.ListAuditTracesResponse
+	(*GetAuditTraceRequest)(nil),       // 74: levee.GetAuditTraceRequest
+	(*VerifyHashChainRequest)(nil),     // 75: levee.VerifyHashChainRequest
+	(*VerifyHashChainResponse)(nil),    // 76: levee.VerifyHashChainResponse
+	(*RunVerification)(nil),            // 77: levee.RunVerification
+	(*AuditChainFailure)(nil),          // 78: levee.AuditChainFailure
+	(*GetRunReportRequest)(nil),        // 79: levee.GetRunReportRequest
+	(*RunReport)(nil),                  // 80: levee.RunReport
+	(*HostResult)(nil),                 // 81: levee.HostResult
+	(*GetConfigRequest)(nil),           // 82: levee.GetConfigRequest
+	(*Config)(nil),                     // 83: levee.Config
+	(*DoctorReport)(nil),               // 84: levee.DoctorReport
+	(*DoctorCheck)(nil),                // 85: levee.DoctorCheck
+	nil,                                // 86: levee.Change.ParamsEntry
+	nil,                                // 87: levee.Target.LabelsEntry
+	nil,                                // 88: levee.Template.TagsEntry
+	nil,                                // 89: levee.CreateChangeRequest.ParamsEntry
+	nil,                                // 90: levee.CloneChangeRequest.ParamsEntry
+	nil,                                // 91: levee.InstantiateTemplateRequest.ParamsEntry
+	nil,                                // 92: levee.AddTargetRequest.LabelsEntry
+	nil,                                // 93: levee.ListTargetsRequest.LabelSelectorEntry
+	(*emptypb.Empty)(nil),              // 94: google.protobuf.Empty
 }
 var file_levee_proto_depIdxs = []int32{
-	84, // 0: levee.Change.params:type_name -> levee.Change.ParamsEntry
+	86, // 0: levee.Change.params:type_name -> levee.Change.ParamsEntry
 	1,  // 1: levee.Change.plan:type_name -> levee.Plan
 	2,  // 2: levee.Plan.batches:type_name -> levee.Batch
-	85, // 3: levee.Target.labels:type_name -> levee.Target.LabelsEntry
-	86, // 4: levee.Template.tags:type_name -> levee.Template.TagsEntry
+	87, // 3: levee.Target.labels:type_name -> levee.Target.LabelsEntry
+	88, // 4: levee.Template.tags:type_name -> levee.Template.TagsEntry
 	5,  // 5: levee.Template.parameters:type_name -> levee.TemplateParameter
-	87, // 6: levee.CreateChangeRequest.params:type_name -> levee.CreateChangeRequest.ParamsEntry
-	88, // 7: levee.CloneChangeRequest.params:type_name -> levee.CloneChangeRequest.ParamsEntry
+	89, // 6: levee.CreateChangeRequest.params:type_name -> levee.CreateChangeRequest.ParamsEntry
+	90, // 7: levee.CloneChangeRequest.params:type_name -> levee.CloneChangeRequest.ParamsEntry
 	0,  // 8: levee.ApplyResponse.change:type_name -> levee.Change
-	1,  // 9: levee.ApplyResponse.plan:type_name -> levee.Plan
+	0,  // 9: levee.StartChangeResponse.change:type_name -> levee.Change
 	0,  // 10: levee.RollbackResponse.change:type_name -> levee.Change
 	0,  // 11: levee.ListChangesResponse.changes:type_name -> levee.Change
 	7,  // 12: levee.GetLogsResponse.entries:type_name -> levee.LogEntry
 	6,  // 13: levee.GetTraceResponse.entries:type_name -> levee.TraceEntry
-	38, // 14: levee.ApprovalInfo.decisions:type_name -> levee.ApprovalDecision
-	37, // 15: levee.GetApprovalsResponse.approvals:type_name -> levee.ApprovalInfo
-	44, // 16: levee.DBChangeTicket.change:type_name -> levee.ChangeSection
-	45, // 17: levee.DBChangeTicket.sql:type_name -> levee.SQLSection
-	47, // 18: levee.DBChangeTicket.rollback:type_name -> levee.RollbackSection
-	49, // 19: levee.DBChangeTicket.window:type_name -> levee.WindowSection
-	50, // 20: levee.DBChangeTicket.approval:type_name -> levee.ApprovalSection
-	51, // 21: levee.DBChangeTicket.execution:type_name -> levee.ExecutionSection
-	52, // 22: levee.DBChangeTicket.audit:type_name -> levee.AuditSection
-	46, // 23: levee.SQLSection.steps:type_name -> levee.SQLStep
-	53, // 24: levee.SQLSection.review:type_name -> levee.SQLReviewSummary
-	48, // 25: levee.RollbackSection.step_undos:type_name -> levee.StepUndo
-	38, // 26: levee.ApprovalSection.decisions:type_name -> levee.ApprovalDecision
-	54, // 27: levee.SQLReviewSummary.findings:type_name -> levee.SQLReviewFinding
+	40, // 14: levee.ApprovalInfo.decisions:type_name -> levee.ApprovalDecision
+	39, // 15: levee.GetApprovalsResponse.approvals:type_name -> levee.ApprovalInfo
+	46, // 16: levee.DBChangeTicket.change:type_name -> levee.ChangeSection
+	47, // 17: levee.DBChangeTicket.sql:type_name -> levee.SQLSection
+	49, // 18: levee.DBChangeTicket.rollback:type_name -> levee.RollbackSection
+	51, // 19: levee.DBChangeTicket.window:type_name -> levee.WindowSection
+	52, // 20: levee.DBChangeTicket.approval:type_name -> levee.ApprovalSection
+	53, // 21: levee.DBChangeTicket.execution:type_name -> levee.ExecutionSection
+	54, // 22: levee.DBChangeTicket.audit:type_name -> levee.AuditSection
+	48, // 23: levee.SQLSection.steps:type_name -> levee.SQLStep
+	55, // 24: levee.SQLSection.review:type_name -> levee.SQLReviewSummary
+	50, // 25: levee.RollbackSection.step_undos:type_name -> levee.StepUndo
+	40, // 26: levee.ApprovalSection.decisions:type_name -> levee.ApprovalDecision
+	56, // 27: levee.SQLReviewSummary.findings:type_name -> levee.SQLReviewFinding
 	4,  // 28: levee.ListTemplatesResponse.templates:type_name -> levee.Template
-	89, // 29: levee.InstantiateTemplateRequest.params:type_name -> levee.InstantiateTemplateRequest.ParamsEntry
-	90, // 30: levee.AddTargetRequest.labels:type_name -> levee.AddTargetRequest.LabelsEntry
-	91, // 31: levee.ListTargetsRequest.label_selector:type_name -> levee.ListTargetsRequest.LabelSelectorEntry
+	91, // 29: levee.InstantiateTemplateRequest.params:type_name -> levee.InstantiateTemplateRequest.ParamsEntry
+	92, // 30: levee.AddTargetRequest.labels:type_name -> levee.AddTargetRequest.LabelsEntry
+	93, // 31: levee.ListTargetsRequest.label_selector:type_name -> levee.ListTargetsRequest.LabelSelectorEntry
 	3,  // 32: levee.ListTargetsResponse.targets:type_name -> levee.Target
 	3,  // 33: levee.CheckTargetResponse.target:type_name -> levee.Target
 	6,  // 34: levee.GetAuditLogResponse.entries:type_name -> levee.TraceEntry
 	6,  // 35: levee.ListAuditTracesResponse.entries:type_name -> levee.TraceEntry
-	75, // 36: levee.VerifyHashChainResponse.runs:type_name -> levee.RunVerification
-	76, // 37: levee.RunVerification.failures:type_name -> levee.AuditChainFailure
-	79, // 38: levee.RunReport.host_results:type_name -> levee.HostResult
+	77, // 36: levee.VerifyHashChainResponse.runs:type_name -> levee.RunVerification
+	78, // 37: levee.RunVerification.failures:type_name -> levee.AuditChainFailure
+	81, // 38: levee.RunReport.host_results:type_name -> levee.HostResult
 	7,  // 39: levee.RunReport.logs:type_name -> levee.LogEntry
-	83, // 40: levee.DoctorReport.checks:type_name -> levee.DoctorCheck
+	85, // 40: levee.DoctorReport.checks:type_name -> levee.DoctorCheck
 	11, // 41: levee.ChangeService.CreateChange:input_type -> levee.CreateChangeRequest
 	12, // 42: levee.ChangeService.CloneChange:input_type -> levee.CloneChangeRequest
 	13, // 43: levee.ChangeService.PlanChange:input_type -> levee.PlanChangeRequest
 	14, // 44: levee.ChangeService.ApplyChange:input_type -> levee.ApplyChangeRequest
-	16, // 45: levee.ChangeService.PauseChange:input_type -> levee.PauseRequest
-	16, // 46: levee.ChangeService.ResumeChange:input_type -> levee.PauseRequest
-	17, // 47: levee.ChangeService.PauseAll:input_type -> levee.PauseAllRequest
-	17, // 48: levee.ChangeService.ResumeAll:input_type -> levee.PauseAllRequest
-	19, // 49: levee.ChangeService.CancelChange:input_type -> levee.CancelRequest
-	20, // 50: levee.ChangeService.RetryChange:input_type -> levee.RetryRequest
-	21, // 51: levee.ChangeService.RetryHost:input_type -> levee.RetryHostRequest
-	22, // 52: levee.ChangeService.RollbackChange:input_type -> levee.RollbackRequest
-	24, // 53: levee.ChangeService.ApproveChange:input_type -> levee.ApproveRequest
-	25, // 54: levee.ChangeService.RejectChange:input_type -> levee.RejectRequest
-	26, // 55: levee.ChangeService.GetChange:input_type -> levee.GetChangeRequest
-	27, // 56: levee.ChangeService.ListChanges:input_type -> levee.ListChangesRequest
-	29, // 57: levee.ChangeService.ArchiveChange:input_type -> levee.ArchiveRequest
-	30, // 58: levee.ChangeService.GetLogs:input_type -> levee.GetLogsRequest
-	32, // 59: levee.ChangeService.GetDiff:input_type -> levee.GetDiffRequest
-	34, // 60: levee.ChangeService.GetTrace:input_type -> levee.GetTraceRequest
-	36, // 61: levee.ChangeService.GetApprovals:input_type -> levee.GetApprovalsRequest
-	40, // 62: levee.ChangeService.WatchChange:input_type -> levee.WatchChangeRequest
-	41, // 63: levee.ChangeService.StreamLogs:input_type -> levee.StreamLogsRequest
-	42, // 64: levee.ChangeService.GetDBChangeTicket:input_type -> levee.GetDBChangeTicketRequest
-	55, // 65: levee.TemplateService.CreateTemplate:input_type -> levee.CreateTemplateRequest
-	56, // 66: levee.TemplateService.GetTemplate:input_type -> levee.GetTemplateRequest
-	57, // 67: levee.TemplateService.ListTemplates:input_type -> levee.ListTemplatesRequest
-	59, // 68: levee.TemplateService.DeleteTemplate:input_type -> levee.DeleteTemplateRequest
-	60, // 69: levee.TemplateService.InstantiateTemplate:input_type -> levee.InstantiateTemplateRequest
-	61, // 70: levee.TargetService.AddTarget:input_type -> levee.AddTargetRequest
-	62, // 71: levee.TargetService.RemoveTarget:input_type -> levee.RemoveTargetRequest
-	63, // 72: levee.TargetService.ListTargets:input_type -> levee.ListTargetsRequest
-	65, // 73: levee.TargetService.GetTarget:input_type -> levee.GetTargetRequest
-	66, // 74: levee.TargetService.CheckTarget:input_type -> levee.CheckTargetRequest
-	68, // 75: levee.AuditService.GetAuditLog:input_type -> levee.GetAuditLogRequest
-	70, // 76: levee.AuditService.ListAuditTraces:input_type -> levee.ListAuditTracesRequest
-	73, // 77: levee.AuditService.VerifyHashChain:input_type -> levee.VerifyHashChainRequest
-	77, // 78: levee.AuditService.GetRunReport:input_type -> levee.GetRunReportRequest
-	72, // 79: levee.AuditService.GetAuditTrace:input_type -> levee.GetAuditTraceRequest
-	92, // 80: levee.SystemService.GetVersion:input_type -> google.protobuf.Empty
-	92, // 81: levee.SystemService.GetStatus:input_type -> google.protobuf.Empty
-	80, // 82: levee.SystemService.GetConfig:input_type -> levee.GetConfigRequest
-	92, // 83: levee.SystemService.RunDoctor:input_type -> google.protobuf.Empty
-	0,  // 84: levee.ChangeService.CreateChange:output_type -> levee.Change
-	0,  // 85: levee.ChangeService.CloneChange:output_type -> levee.Change
-	1,  // 86: levee.ChangeService.PlanChange:output_type -> levee.Plan
-	15, // 87: levee.ChangeService.ApplyChange:output_type -> levee.ApplyResponse
-	0,  // 88: levee.ChangeService.PauseChange:output_type -> levee.Change
-	0,  // 89: levee.ChangeService.ResumeChange:output_type -> levee.Change
-	18, // 90: levee.ChangeService.PauseAll:output_type -> levee.PauseAllResponse
-	18, // 91: levee.ChangeService.ResumeAll:output_type -> levee.PauseAllResponse
-	0,  // 92: levee.ChangeService.CancelChange:output_type -> levee.Change
-	0,  // 93: levee.ChangeService.RetryChange:output_type -> levee.Change
-	0,  // 94: levee.ChangeService.RetryHost:output_type -> levee.Change
-	23, // 95: levee.ChangeService.RollbackChange:output_type -> levee.RollbackResponse
-	0,  // 96: levee.ChangeService.ApproveChange:output_type -> levee.Change
-	0,  // 97: levee.ChangeService.RejectChange:output_type -> levee.Change
-	0,  // 98: levee.ChangeService.GetChange:output_type -> levee.Change
-	28, // 99: levee.ChangeService.ListChanges:output_type -> levee.ListChangesResponse
-	0,  // 100: levee.ChangeService.ArchiveChange:output_type -> levee.Change
-	31, // 101: levee.ChangeService.GetLogs:output_type -> levee.GetLogsResponse
-	33, // 102: levee.ChangeService.GetDiff:output_type -> levee.GetDiffResponse
-	35, // 103: levee.ChangeService.GetTrace:output_type -> levee.GetTraceResponse
-	39, // 104: levee.ChangeService.GetApprovals:output_type -> levee.GetApprovalsResponse
-	8,  // 105: levee.ChangeService.WatchChange:output_type -> levee.ChangeEvent
-	7,  // 106: levee.ChangeService.StreamLogs:output_type -> levee.LogEntry
-	43, // 107: levee.ChangeService.GetDBChangeTicket:output_type -> levee.DBChangeTicket
-	4,  // 108: levee.TemplateService.CreateTemplate:output_type -> levee.Template
-	4,  // 109: levee.TemplateService.GetTemplate:output_type -> levee.Template
-	58, // 110: levee.TemplateService.ListTemplates:output_type -> levee.ListTemplatesResponse
-	92, // 111: levee.TemplateService.DeleteTemplate:output_type -> google.protobuf.Empty
-	0,  // 112: levee.TemplateService.InstantiateTemplate:output_type -> levee.Change
-	3,  // 113: levee.TargetService.AddTarget:output_type -> levee.Target
-	92, // 114: levee.TargetService.RemoveTarget:output_type -> google.protobuf.Empty
-	64, // 115: levee.TargetService.ListTargets:output_type -> levee.ListTargetsResponse
-	3,  // 116: levee.TargetService.GetTarget:output_type -> levee.Target
-	67, // 117: levee.TargetService.CheckTarget:output_type -> levee.CheckTargetResponse
-	69, // 118: levee.AuditService.GetAuditLog:output_type -> levee.GetAuditLogResponse
-	71, // 119: levee.AuditService.ListAuditTraces:output_type -> levee.ListAuditTracesResponse
-	74, // 120: levee.AuditService.VerifyHashChain:output_type -> levee.VerifyHashChainResponse
-	78, // 121: levee.AuditService.GetRunReport:output_type -> levee.RunReport
-	6,  // 122: levee.AuditService.GetAuditTrace:output_type -> levee.TraceEntry
-	9,  // 123: levee.SystemService.GetVersion:output_type -> levee.VersionInfo
-	10, // 124: levee.SystemService.GetStatus:output_type -> levee.SystemStatus
-	81, // 125: levee.SystemService.GetConfig:output_type -> levee.Config
-	82, // 126: levee.SystemService.RunDoctor:output_type -> levee.DoctorReport
-	84, // [84:127] is the sub-list for method output_type
-	41, // [41:84] is the sub-list for method input_type
+	16, // 45: levee.ChangeService.StartChange:input_type -> levee.StartChangeRequest
+	18, // 46: levee.ChangeService.PauseChange:input_type -> levee.PauseRequest
+	18, // 47: levee.ChangeService.ResumeChange:input_type -> levee.PauseRequest
+	19, // 48: levee.ChangeService.PauseAll:input_type -> levee.PauseAllRequest
+	19, // 49: levee.ChangeService.ResumeAll:input_type -> levee.PauseAllRequest
+	21, // 50: levee.ChangeService.CancelChange:input_type -> levee.CancelRequest
+	22, // 51: levee.ChangeService.RetryChange:input_type -> levee.RetryRequest
+	23, // 52: levee.ChangeService.RetryHost:input_type -> levee.RetryHostRequest
+	24, // 53: levee.ChangeService.RollbackChange:input_type -> levee.RollbackRequest
+	26, // 54: levee.ChangeService.ApproveChange:input_type -> levee.ApproveRequest
+	27, // 55: levee.ChangeService.RejectChange:input_type -> levee.RejectRequest
+	28, // 56: levee.ChangeService.GetChange:input_type -> levee.GetChangeRequest
+	29, // 57: levee.ChangeService.ListChanges:input_type -> levee.ListChangesRequest
+	31, // 58: levee.ChangeService.ArchiveChange:input_type -> levee.ArchiveRequest
+	32, // 59: levee.ChangeService.GetLogs:input_type -> levee.GetLogsRequest
+	34, // 60: levee.ChangeService.GetDiff:input_type -> levee.GetDiffRequest
+	36, // 61: levee.ChangeService.GetTrace:input_type -> levee.GetTraceRequest
+	38, // 62: levee.ChangeService.GetApprovals:input_type -> levee.GetApprovalsRequest
+	42, // 63: levee.ChangeService.WatchChange:input_type -> levee.WatchChangeRequest
+	43, // 64: levee.ChangeService.StreamLogs:input_type -> levee.StreamLogsRequest
+	44, // 65: levee.ChangeService.GetDBChangeTicket:input_type -> levee.GetDBChangeTicketRequest
+	57, // 66: levee.TemplateService.CreateTemplate:input_type -> levee.CreateTemplateRequest
+	58, // 67: levee.TemplateService.GetTemplate:input_type -> levee.GetTemplateRequest
+	59, // 68: levee.TemplateService.ListTemplates:input_type -> levee.ListTemplatesRequest
+	61, // 69: levee.TemplateService.DeleteTemplate:input_type -> levee.DeleteTemplateRequest
+	62, // 70: levee.TemplateService.InstantiateTemplate:input_type -> levee.InstantiateTemplateRequest
+	63, // 71: levee.TargetService.AddTarget:input_type -> levee.AddTargetRequest
+	64, // 72: levee.TargetService.RemoveTarget:input_type -> levee.RemoveTargetRequest
+	65, // 73: levee.TargetService.ListTargets:input_type -> levee.ListTargetsRequest
+	67, // 74: levee.TargetService.GetTarget:input_type -> levee.GetTargetRequest
+	68, // 75: levee.TargetService.CheckTarget:input_type -> levee.CheckTargetRequest
+	70, // 76: levee.AuditService.GetAuditLog:input_type -> levee.GetAuditLogRequest
+	72, // 77: levee.AuditService.ListAuditTraces:input_type -> levee.ListAuditTracesRequest
+	75, // 78: levee.AuditService.VerifyHashChain:input_type -> levee.VerifyHashChainRequest
+	79, // 79: levee.AuditService.GetRunReport:input_type -> levee.GetRunReportRequest
+	74, // 80: levee.AuditService.GetAuditTrace:input_type -> levee.GetAuditTraceRequest
+	94, // 81: levee.SystemService.GetVersion:input_type -> google.protobuf.Empty
+	94, // 82: levee.SystemService.GetStatus:input_type -> google.protobuf.Empty
+	82, // 83: levee.SystemService.GetConfig:input_type -> levee.GetConfigRequest
+	94, // 84: levee.SystemService.RunDoctor:input_type -> google.protobuf.Empty
+	0,  // 85: levee.ChangeService.CreateChange:output_type -> levee.Change
+	0,  // 86: levee.ChangeService.CloneChange:output_type -> levee.Change
+	1,  // 87: levee.ChangeService.PlanChange:output_type -> levee.Plan
+	15, // 88: levee.ChangeService.ApplyChange:output_type -> levee.ApplyResponse
+	17, // 89: levee.ChangeService.StartChange:output_type -> levee.StartChangeResponse
+	0,  // 90: levee.ChangeService.PauseChange:output_type -> levee.Change
+	0,  // 91: levee.ChangeService.ResumeChange:output_type -> levee.Change
+	20, // 92: levee.ChangeService.PauseAll:output_type -> levee.PauseAllResponse
+	20, // 93: levee.ChangeService.ResumeAll:output_type -> levee.PauseAllResponse
+	0,  // 94: levee.ChangeService.CancelChange:output_type -> levee.Change
+	0,  // 95: levee.ChangeService.RetryChange:output_type -> levee.Change
+	0,  // 96: levee.ChangeService.RetryHost:output_type -> levee.Change
+	25, // 97: levee.ChangeService.RollbackChange:output_type -> levee.RollbackResponse
+	0,  // 98: levee.ChangeService.ApproveChange:output_type -> levee.Change
+	0,  // 99: levee.ChangeService.RejectChange:output_type -> levee.Change
+	0,  // 100: levee.ChangeService.GetChange:output_type -> levee.Change
+	30, // 101: levee.ChangeService.ListChanges:output_type -> levee.ListChangesResponse
+	0,  // 102: levee.ChangeService.ArchiveChange:output_type -> levee.Change
+	33, // 103: levee.ChangeService.GetLogs:output_type -> levee.GetLogsResponse
+	35, // 104: levee.ChangeService.GetDiff:output_type -> levee.GetDiffResponse
+	37, // 105: levee.ChangeService.GetTrace:output_type -> levee.GetTraceResponse
+	41, // 106: levee.ChangeService.GetApprovals:output_type -> levee.GetApprovalsResponse
+	8,  // 107: levee.ChangeService.WatchChange:output_type -> levee.ChangeEvent
+	7,  // 108: levee.ChangeService.StreamLogs:output_type -> levee.LogEntry
+	45, // 109: levee.ChangeService.GetDBChangeTicket:output_type -> levee.DBChangeTicket
+	4,  // 110: levee.TemplateService.CreateTemplate:output_type -> levee.Template
+	4,  // 111: levee.TemplateService.GetTemplate:output_type -> levee.Template
+	60, // 112: levee.TemplateService.ListTemplates:output_type -> levee.ListTemplatesResponse
+	94, // 113: levee.TemplateService.DeleteTemplate:output_type -> google.protobuf.Empty
+	0,  // 114: levee.TemplateService.InstantiateTemplate:output_type -> levee.Change
+	3,  // 115: levee.TargetService.AddTarget:output_type -> levee.Target
+	94, // 116: levee.TargetService.RemoveTarget:output_type -> google.protobuf.Empty
+	66, // 117: levee.TargetService.ListTargets:output_type -> levee.ListTargetsResponse
+	3,  // 118: levee.TargetService.GetTarget:output_type -> levee.Target
+	69, // 119: levee.TargetService.CheckTarget:output_type -> levee.CheckTargetResponse
+	71, // 120: levee.AuditService.GetAuditLog:output_type -> levee.GetAuditLogResponse
+	73, // 121: levee.AuditService.ListAuditTraces:output_type -> levee.ListAuditTracesResponse
+	76, // 122: levee.AuditService.VerifyHashChain:output_type -> levee.VerifyHashChainResponse
+	80, // 123: levee.AuditService.GetRunReport:output_type -> levee.RunReport
+	6,  // 124: levee.AuditService.GetAuditTrace:output_type -> levee.TraceEntry
+	9,  // 125: levee.SystemService.GetVersion:output_type -> levee.VersionInfo
+	10, // 126: levee.SystemService.GetStatus:output_type -> levee.SystemStatus
+	83, // 127: levee.SystemService.GetConfig:output_type -> levee.Config
+	84, // 128: levee.SystemService.RunDoctor:output_type -> levee.DoctorReport
+	85, // [85:129] is the sub-list for method output_type
+	41, // [41:85] is the sub-list for method input_type
 	41, // [41:41] is the sub-list for extension type_name
 	41, // [41:41] is the sub-list for extension extendee
 	0,  // [0:41] is the sub-list for field type_name
@@ -7375,7 +7468,7 @@ func file_levee_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_levee_proto_rawDesc), len(file_levee_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   92,
+			NumMessages:   94,
 			NumExtensions: 0,
 			NumServices:   5,
 		},

@@ -15,17 +15,25 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/net/html"
 
 	"github.com/nexus/levee/internal/plan"
 	"github.com/nexus/levee/internal/state"
 )
 
 func seedTicketRun(t *testing.T, store state.Store, runID string) {
+	t.Helper()
+	seedTicketRunWithSQL(t, store, runID, "ALTER TABLE t ADD COLUMN c INT")
+}
+
+func seedTicketRunWithSQL(t *testing.T, store state.Store, runID, sql string) {
 	t.Helper()
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Second)
@@ -38,7 +46,7 @@ func seedTicketRun(t *testing.T, store state.Store, runID string) {
 		ID: runID,
 		Batches: []plan.Batch{{Index: 0, Targets: []string{"db-1"}, Steps: []plan.PlanStep{{
 			Name: "migrate", Module: "mysql", Action: "query",
-			Args: map[string]any{"sql": "ALTER TABLE t ADD COLUMN c INT"},
+			Args: map[string]any{"sql": sql},
 		}}}},
 		TotalTargets: 1,
 		SQLReview: &plan.SQLReviewSummary{
@@ -142,6 +150,44 @@ func TestRESTTicketPrintableHTMLIsASelfContainedSheet(t *testing.T) {
 	assert.NotContains(t, doc, "<link")
 	// Without ?print=1 the document must NOT open a dialog on load.
 	assert.NotContains(t, doc, "window.print()")
+}
+
+func TestRESTTicketPrintableHTMLKeepsSQLMarkupInert(t *testing.T) {
+	payloads := []string{
+		`SELECT '</code><script id=dbchange-xss>alert(1)</script><code>'`,
+		"SELECT `</code><script id=dbchange-xss>alert(1)</script>`",
+	}
+	for i, payload := range payloads {
+		_, srv, store := startTestGatewayFull(t, ServeGatewayConfig{})
+		runID := "run-export-xss-" + strconv.Itoa(i)
+		seedTicketRunWithSQL(t, store, runID, payload)
+
+		resp := doReq(t, http.MethodGet, srv.URL+"/changes/"+runID+"/ticket?format=html", "")
+		body, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+
+		doc, err := html.Parse(strings.NewReader(string(body)))
+		require.NoError(t, err)
+		var scripts int
+		var text strings.Builder
+		var walk func(*html.Node)
+		walk = func(n *html.Node) {
+			if n.Type == html.ElementNode && n.Data == "script" {
+				scripts++
+			}
+			if n.Type == html.TextNode {
+				text.WriteString(n.Data)
+			}
+			for child := n.FirstChild; child != nil; child = child.NextSibling {
+				walk(child)
+			}
+		}
+		walk(doc)
+		assert.Zero(t, scripts, "the REST document must not turn SQL into a script")
+		assert.Contains(t, text.String(), payload, "the operator must still be able to read the exact SQL")
+	}
 }
 
 func TestRESTTicketPrintableHTMLAutoPrintsOnRequest(t *testing.T) {

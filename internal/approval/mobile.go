@@ -222,6 +222,17 @@ func (s *MobileApprovalService) RejectViaDeepLink(ctx context.Context, token str
 	return runID, nil
 }
 
+// DeeplinkBinding resolves an issued token without spending it. Request
+// boundaries use this before tenant admission so a refused tap leaves the
+// credential usable once the tenant is operational again.
+func (s *MobileApprovalService) DeeplinkBinding(_ context.Context, token string) (push.Binding, bool, error) {
+	if s.deeplink == nil {
+		return push.Binding{}, false, ErrMobilePushDisabled
+	}
+	binding, ok := s.deeplink.LookupBinding(token)
+	return binding, ok, nil
+}
+
 // DeeplinkState is the evidence a one-tap link leaves behind once it can no
 // longer be applied. The token is single-use, so after a failed tap the
 // operator's real question is not "was the token well-formed" but "what has

@@ -83,8 +83,6 @@ audit:
 
 lock:
   ttl: 30m
-  retry_interval: 2s
-  max_retry: 5
 
 credential:
   encryption: aes256-gcm
@@ -184,6 +182,35 @@ channel:
 	}
 }
 
+func TestLoad_ChannelSSHPoolSizeSemantics(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		value   string
+		want    int
+		wantErr bool
+	}{
+		{name: "unset", value: "0", want: 0},
+		{name: "override", value: "7", want: 7},
+		{name: "negative rejected", value: "-1", wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := Load(writeYAML(t, `server:
+  data_dir: /tmp/levee/data
+channel:
+  ssh:
+    pool_size: `+tc.value+`
+`))
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, cfg.Channel.SSH.PoolSize)
+			assert.NoError(t, Validate(cfg))
+		})
+	}
+}
+
 func TestLoad_ValidFile(t *testing.T) {
 	p := writeYAML(t, minimalValidYAML())
 	cfg, err := Load(p)
@@ -212,8 +239,6 @@ func TestLoad_ValidFile(t *testing.T) {
 	assert.Equal(t, 30, cfg.Audit.RetentionDays)
 	assert.Equal(t, "json", cfg.Audit.ExportFormat)
 	assert.Equal(t, "sha256", cfg.Audit.DigestMode)
-	assert.True(t, cfg.Audit.HashChain)
-	assert.False(t, cfg.Audit.WormStorage)
 	assert.Equal(t, 30*time.Minute, cfg.Lock.TTL)
 	assert.False(t, cfg.Notify.Webhook.Enabled)
 	assert.Equal(t, "ops", cfg.Permission.DefaultTeam)
@@ -247,7 +272,7 @@ func TestLoad_DefaultsOnly(t *testing.T) {
 	assert.Empty(t, cfg.Channel.SSH.AuthMethod)
 	assert.Zero(t, cfg.Channel.SSH.ConnectTimeout)
 	assert.True(t, cfg.Channel.SSH.StrictHostCheck)
-	assert.Equal(t, 10, cfg.Channel.SSH.PoolSize)
+	assert.Zero(t, cfg.Channel.SSH.PoolSize, "pool_size must ship unset so direct pools keep their historical default")
 	assert.Empty(t, cfg.Channel.SSH.BecomeMethod, "become must be disabled by default")
 	assert.Empty(t, cfg.Channel.SSH.BecomeUser)
 	// D-9: WinRM defaults are "unset" so the channel keeps its historical
@@ -262,11 +287,7 @@ func TestLoad_DefaultsOnly(t *testing.T) {
 	assert.Equal(t, 90, cfg.Audit.RetentionDays)
 	assert.Equal(t, "json", cfg.Audit.ExportFormat)
 	assert.Equal(t, "sha256", cfg.Audit.DigestMode)
-	assert.True(t, cfg.Audit.HashChain)
-	assert.True(t, cfg.Audit.WormStorage)
-	assert.Equal(t, time.Hour, cfg.Lock.TTL)
-	assert.Equal(t, 5*time.Second, cfg.Lock.RetryInterval)
-	assert.Equal(t, 10, cfg.Lock.MaxRetry)
+	assert.Equal(t, 5*time.Minute, cfg.Lock.TTL)
 	assert.Equal(t, "aes256-gcm", cfg.Credential.Encryption)
 	assert.False(t, cfg.Notify.Webhook.Enabled)
 	assert.Equal(t, 3, cfg.Notify.Webhook.Retry)

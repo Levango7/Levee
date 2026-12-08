@@ -58,15 +58,17 @@ type ConversationService struct {
 	mu sync.RWMutex
 
 	// subscribers is the set of active SubscribeConversation goroutines.
-	// Each subscriber owns a buffered channel; SendMessage pushes a copy
-	// of every reply to every subscriber whose session filter matches.
+	// Each subscriber owns a buffered channel and is bound to the verified
+	// subject that opened it; replies are delivered only to sessions owned by
+	// that subject.
 	subscribers map[int64]*convSubscriber
 	nextSubID   int64
 }
 
 // convSubscriber is a single active SubscribeConversation stream.
 type convSubscriber struct {
-	// sessionID is the optional session filter; empty means all sessions.
+	// userID is the verified subject that owns the subscription.
+	userID    string
 	sessionID string
 	ch        chan *pb.ReplyMessage
 }
@@ -121,13 +123,10 @@ func (s *ConversationService) SendMessage(ctx context.Context, req *pb.SendMessa
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "nil request")
 	}
-	// Ownership (P2-2): an authenticated subject (named token / OIDC /
-	// session, injected by the auth interceptor under actorKey) always
-	// wins over the client-asserted user_id. The asserted value is the
-	// fallback for --insecure development mode and legacy static-token
-	// callers, which carry no verified subject.
+	// A verified subject owns the conversation. actorKey is only an audit
+	// label and may be client-asserted, so it must never establish ownership.
 	userID := req.GetUserId()
-	if subj, ok := ctx.Value(actorKey{}).(string); ok && subj != "" {
+	if subj := SubjectFromContext(ctx); subj != "" {
 		userID = subj
 	}
 	if strings.TrimSpace(userID) == "" {
@@ -167,23 +166,37 @@ func (s *ConversationService) SendMessage(ctx context.Context, req *pb.SendMessa
 
 // --- SubscribeConversation -------------------------------------------------
 
-// SubscribeConversation opens a server-stream of replies. The optional
-// Source field of the SubscribeRequest is interpreted as a session id
-// filter; when empty all replies are streamed.
+// SubscribeConversation opens a server-stream of replies for the verified
+// caller. Source optionally restricts the stream to one of the caller's
+// sessions; when empty all of the caller's sessions are streamed.
 func (s *ConversationService) SubscribeConversation(req *pb.SubscribeRequest, stream pb.ConversationService_SubscribeConversationServer) error {
 	if req == nil {
 		req = &pb.SubscribeRequest{}
 	}
 	ctx := stream.Context()
-	// A stream is a read, and an open stream keeps receiving every reply in
-	// the filtered scope — policing it once at open time is what makes
-	// "subscribe" no less a read than "list".
 	if err := s.gateRead(ctx, "SubscribeConversation"); err != nil {
 		return err
+	}
+	userID := SubjectFromContext(ctx)
+	if userID == "" {
+		return status.Error(codes.Unauthenticated, "SubscribeConversation requires a verifiable identity")
+	}
+	if s.engine == nil {
+		return status.Error(codes.Unimplemented, "conversation engine not configured")
+	}
+	if sessionID := req.GetSource(); sessionID != "" {
+		sess, err := s.engine.GetSession(sessionID)
+		if err != nil {
+			return convErrToGRPC(err)
+		}
+		if sess.UserID != userID {
+			return status.Error(codes.PermissionDenied, "session belongs to another user")
+		}
 	}
 
 	ch := make(chan *pb.ReplyMessage, 32)
 	subID := s.addSubscriber(&convSubscriber{
+		userID:    userID,
 		sessionID: req.GetSource(),
 		ch:        ch,
 	})
@@ -206,13 +219,23 @@ func (s *ConversationService) SubscribeConversation(req *pb.SubscribeRequest, st
 
 // --- internal helpers ------------------------------------------------------
 
-// broadcastReply sends msg to every active subscriber whose session
-// filter matches. Slow subscribers (full channel) silently drop the
-// reply to protect the hot path.
+// broadcastReply sends msg to active subscribers owned by the same verified
+// subject as the reply's session. Slow subscribers silently drop the reply to
+// protect the hot path. Unknown or closed sessions fail closed.
 func (s *ConversationService) broadcastReply(msg *pb.ReplyMessage) {
+	if msg == nil || s.engine == nil {
+		return
+	}
+	sess, err := s.engine.GetSession(msg.GetSessionId())
+	if err != nil {
+		return
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, sub := range s.subscribers {
+		if sub.userID != sess.UserID {
+			continue
+		}
 		if sub.sessionID != "" && sub.sessionID != msg.GetSessionId() {
 			continue
 		}

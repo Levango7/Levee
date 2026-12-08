@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/nexus/levee/internal/log"
@@ -210,6 +211,10 @@ func (w *WebhookNotifier) doRequest(ctx context.Context, payload []byte, event s
 
 	resp, err := w.client.Do(req)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
 		return fmt.Errorf("notify: webhook do: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()

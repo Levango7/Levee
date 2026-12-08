@@ -196,6 +196,17 @@ func pluginRegistryPath(cfg *config.Config) string {
 	return filepath.Join(cfg.Server.DataDir, "plugin_registry.db")
 }
 
+func pluginRegistryExists(cfg *config.Config) (bool, error) {
+	path := pluginRegistryPath(cfg)
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("stat plugin registry %q: %w", path, err)
+	}
+	return true, nil
+}
+
 // runPluginList executes the `levee plugin list` command.
 func runPluginList(cmd *cobra.Command, args []string) error {
 	ctx := context.Background()

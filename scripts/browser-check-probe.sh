@@ -57,27 +57,60 @@ export BROWSER_CHECK_BROWSER="$BROWSER"
 # 必须自己也有——它不共享那条腿的环境。
 export VITE_API_TARGET="http://127.0.0.1:${MOCK_PORT}"
 
+MOCK_PID=""
+
+stop_mock() {
+  if [ -n "${MOCK_PID:-}" ]; then
+    kill "$MOCK_PID" 2>/dev/null || true
+    wait "$MOCK_PID" 2>/dev/null || true
+    MOCK_PID=""
+  fi
+}
+
+# start_mock starts a FRESH mock gateway for one round and waits until it answers.
+#
+# Why a fresh process per round: the gateway is stateful. round 1's 7z flow
+# starts run-1004, which flips startDetail.status to running and bumps
+# startAttempts. Reusing that process means run 2 opens an already-running
+# change, so the StartChange button is legitimately absent and the probe fails
+# for a reason that has nothing to do with the flake it is supposed to observe.
+# Restarting the gateway resets that state; it is the isolation boundary.
+start_mock() {
+  local log="$1"
+  node scripts/mock-gateway.mjs > "$log" 2>&1 &
+  MOCK_PID=$!
+  local up=0
+  for _ in $(seq 1 30); do
+    if curl -sf "http://127.0.0.1:${MOCK_PORT}/__mode?mode=ok" > /dev/null 2>&1; then
+      up=1
+      break
+    fi
+    if ! kill -0 "$MOCK_PID" 2>/dev/null; then
+      echo "browser-check probe: fresh mock gateway died (log: $log)" | tee -a "${LOG_DIR}/probe.log"
+      return 1
+    fi
+    sleep 1
+  done
+  if [ "$up" -ne 1 ]; then
+    echo "browser-check probe: fresh mock gateway did not come up in 30s (log: $log)" | tee -a "${LOG_DIR}/probe.log"
+    return 1
+  fi
+}
+
 cleanup() {
-  if [ -n "${MOCK_PID:-}" ]; then kill "$MOCK_PID" 2>/dev/null || true; fi
+  stop_mock
   if [ -n "${DEV_PID:-}" ]; then kill "$DEV_PID" 2>/dev/null || true; fi
 }
 trap cleanup EXIT
 
-node scripts/mock-gateway.mjs > "${LOG_DIR}/mock-gateway.log" 2>&1 &
-MOCK_PID=$!
 npm run dev -- --host 127.0.0.1 --port "$DEV_PORT" > "${LOG_DIR}/vite.log" 2>&1 &
 DEV_PID=$!
 
 ready=0
 for _ in $(seq 1 90); do
-  if curl -sf "http://127.0.0.1:${MOCK_PORT}/__mode?mode=ok" > /dev/null 2>&1 \
-     && curl -sf "http://127.0.0.1:${DEV_PORT}/src/main.ts" > /dev/null 2>&1; then
+  if curl -sf "http://127.0.0.1:${DEV_PORT}/src/main.ts" > /dev/null 2>&1; then
     ready=1
     break
-  fi
-  if ! kill -0 "$MOCK_PID" 2>/dev/null; then
-    echo "browser-check probe: mock gateway died" | tee -a "${LOG_DIR}/probe.log"
-    exit 1
   fi
   if ! kill -0 "$DEV_PID" 2>/dev/null; then
     echo "browser-check probe: dev server died" | tee -a "${LOG_DIR}/probe.log"
@@ -86,7 +119,7 @@ for _ in $(seq 1 90); do
   sleep 1
 done
 if [ "$ready" -ne 1 ]; then
-  echo "browser-check probe: services did not come up in 90s" | tee -a "${LOG_DIR}/probe.log"
+  echo "browser-check probe: dev server did not come up in 90s" | tee -a "${LOG_DIR}/probe.log"
   exit 1
 fi
 
@@ -103,20 +136,28 @@ for i in $(seq 1 "$RUNS"); do
   mkdir -p "$shot_dir"
   log="${LOG_DIR}/run-${i}.log"
   echo "=== round $i/${RUNS} ==="
+  if ! start_mock "${LOG_DIR}/mock-gateway-run-${i}.log"; then
+    stop_mock
+    echo "browser-check probe: round ${i} cannot start a fresh mock gateway; probe invalid" | tee -a "${LOG_DIR}/probe.log"
+    exit 1
+  fi
   BROWSER_CHECK_REQUIRE=1 \
     BASE_URL="http://127.0.0.1:${DEV_PORT}" \
     MOCK_URL="http://127.0.0.1:${MOCK_PORT}" \
     SHOT_DIR="$shot_dir" \
     node scripts/browser-check.mjs --shots > "$log" 2>&1
   rc=$?
+  stop_mock
   echo "round ${i} rc=${rc} (log: ${log})"
   if [ "$rc" -ne 0 ]; then
     failed_runs+=("run-${i}")
     # 两个模式的判据各自有明确措辞：模式 B 是「Chrome 没起来」，模式 A 是
     # 「页面没 settle」。混在一起说「断言失败」会把排查方向带偏。
+    # 这里刻意用完整的 "settle timeout after"，而不是裸 "settle"：
+    # 普通断言失败日志里也可能出现 settle 字样，裸匹配会把新回归误记成模式 A。
     if grep -qs "did not start within\|waiting for the WS endpoint" "$log"; then
       launch_failures=$((launch_failures + 1))
-    elif grep -qs "settle" "$log"; then
+    elif grep -qs "settle timeout after" "$log"; then
       settle_failures=$((settle_failures + 1))
     elif grep -qs "puppeteer-core not found\|no chrome found\|no firefox found" "$log"; then
       # 探针自己的运行环境缺东西（没装 puppeteer-core / 机器上没有浏览器）。

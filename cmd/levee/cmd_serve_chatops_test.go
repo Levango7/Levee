@@ -25,6 +25,7 @@ import (
 	"github.com/nexus/levee/internal/config"
 	"github.com/nexus/levee/internal/grpc"
 	"github.com/nexus/levee/internal/state"
+	"github.com/nexus/levee/internal/tenant"
 )
 
 func strconvFormatNow() string  { return strconv.FormatInt(time.Now().Unix(), 10) }
@@ -217,7 +218,7 @@ func TestWireChatOpsDecisions_ReplacesTheNoOpVerbs(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, before.Reply, "no handler registered")
 
-	wireChatOpsDecisions(mgr, config.ChatOpsConfig{}, nil, nil)
+	wireChatOpsDecisions(mgr, config.ChatOpsConfig{}, nil, nil, nil)
 
 	// After wiring, no verb answers with the stub text any more.
 	for _, verb := range []string{"approve", "reject", "status"} {
@@ -231,7 +232,7 @@ func TestWireChatOpsDecisions_ReplacesTheNoOpVerbs(t *testing.T) {
 }
 
 func TestWireChatOpsDecisions_NilManagerIsNoOp(t *testing.T) {
-	wireChatOpsDecisions(nil, config.ChatOpsConfig{}, nil, nil) // must not panic
+	wireChatOpsDecisions(nil, config.ChatOpsConfig{}, nil, nil, nil) // must not panic
 }
 
 func TestWireChatOpsDecisions_UnknownPlatformIgnored(t *testing.T) {
@@ -242,7 +243,7 @@ func TestWireChatOpsDecisions_UnknownPlatformIgnored(t *testing.T) {
 		Bots: []config.ChatOpsBotConfig{
 			{Platform: "teams", Name: "t", IdentityMap: map[string]string{"x": "y"}},
 		},
-	}, nil, nil)
+	}, nil, nil, nil)
 	res, err := mgr.Router().Dispatch(context.Background(), chatops.IncomingMessage{
 		Platform: chatops.PlatformSlack, Text: "/levee status run-1",
 	})
@@ -321,7 +322,7 @@ func TestChatOpsInbound_SignedSlackCallbackDecidesRun(t *testing.T) {
 			Platform: "slack", Name: "e2e", WebhookURL: "https://hooks.slack.invalid/x",
 			Secret: secret, IdentityMap: map[string]string{"U_ALICE": "alice"},
 		}},
-	}, appr, change)
+	}, appr, change, nil)
 	routes, err := chatOpsCallbackRoutes(mgr, config.ChatOpsConfig{
 		Bots: []config.ChatOpsBotConfig{{
 			Platform: "slack", Name: "e2e", WebhookURL: "https://hooks.slack.invalid/x",
@@ -358,6 +359,83 @@ func TestChatOpsInbound_SignedSlackCallbackDecidesRun(t *testing.T) {
 		"the identity table maps the Slack member id to the LEVEE subject")
 }
 
+func TestChatOpsInbound_TenantLifecycleGatesDecision(t *testing.T) {
+	for _, lifecycle := range []string{"active", "suspended", "deleted", "reload failure"} {
+		t.Run(lifecycle, func(t *testing.T) {
+			ctx := context.Background()
+			base, err := state.NewSQLiteStore(ctx, t.TempDir()+"/tenant-e2e.db")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = base.Close() })
+			tm := tenant.NewTenantManager()
+			record, err := tm.Create(ctx, "chat", "chat", tenant.Quota{})
+			require.NoError(t, err)
+			tenantCtx := tenant.ContextWithTenant(ctx, record.ID)
+			store := tenant.NewTenantStore(base, tenant.NewResolver(true), tm.QuotaManager())
+			require.NoError(t, store.CreateRun(tenantCtx, &state.Run{
+				ID: "run-chat-tenant", WorkflowName: "wf", Status: "draft", Creator: "alice",
+			}))
+			appr := approval.NewService(newApprovalStoreAdapter(store))
+			_, err = appr.Create(tenantCtx, approval.CreateRequest{
+				RunID: "run-chat-tenant", Level: approval.LevelStandard,
+				Approvers: []string{"alice"}, MinApprovers: 1,
+				ExpiresAt: time.Now().UTC().Add(time.Hour),
+			})
+			require.NoError(t, err)
+			change := grpc.NewChangeService(store, nil, appr, nil)
+			var reload func(context.Context) error
+			switch lifecycle {
+			case "suspended":
+				require.NoError(t, tm.Suspend(ctx, record.ID, "test"))
+			case "deleted":
+				require.NoError(t, tm.Delete(ctx, record.ID))
+			case "reload failure":
+				reload = func(context.Context) error { return assert.AnError }
+			}
+
+			mgr := chatops.NewBotManager()
+			bot := &recordingBot{router: mgr.Router()}
+			require.NoError(t, mgr.Register(bot))
+			gw := grpc.NewGateway(grpc.ServeGatewayConfig{TenantGuard: grpc.NewTenantGuard(tm, reload)})
+			gw.SetStore(store)
+			gw.SetServices(change, nil, nil, nil, nil, nil, nil, nil)
+			wireChatOpsDecisions(mgr, config.ChatOpsConfig{Bots: []config.ChatOpsBotConfig{{
+				Platform: "slack", Name: "e2e", IdentityMap: map[string]string{"U_ALICE": "alice"},
+			}}}, appr, change, gw.AdmitPublicRun)
+			const secret = "slack-signing-secret"
+			routes, err := chatOpsCallbackRoutes(mgr, config.ChatOpsConfig{Bots: []config.ChatOpsBotConfig{{
+				Platform: "slack", Name: "e2e", WebhookURL: "https://hooks.slack.invalid/x", Secret: secret,
+			}}})
+			require.NoError(t, err)
+			require.Len(t, routes, 1)
+			body := `{"type":"interactive_message","user":{"id":"U_ALICE"},"channel":{"id":"C1"},` +
+				`"actions":[{"value":"/levee approve run-chat-tenant"}]}`
+			ts := strconvFormatNow()
+			mac := hmac.New(sha256.New, []byte("v0:"+secret))
+			mac.Write([]byte("v0:" + ts + ":" + body))
+			req := httptest.NewRequest(http.MethodPost, routes[0].Path, strings.NewReader(body))
+			req.Header.Set("X-Slack-Request-Timestamp", ts)
+			req.Header.Set("X-Slack-Signature", "v0="+hexEncode(mac.Sum(nil)))
+			rec := httptest.NewRecorder()
+			routes[0].Handler.ServeHTTP(rec, req)
+
+			require.Equal(t, http.StatusOK, rec.Code)
+			chain, err := appr.ApprovalForRun(tenantCtx, "run-chat-tenant")
+			require.NoError(t, err)
+			run, err := base.GetRun(ctx, "run-chat-tenant")
+			require.NoError(t, err)
+			if lifecycle == "active" {
+				assert.Contains(t, bot.lastReply(), "已记录你对 run-chat-tenant 的批准")
+				assert.Len(t, chain.Decisions, 1)
+				assert.Equal(t, "approved", run.Status)
+				return
+			}
+			assert.Contains(t, bot.lastReply(), "本次操作未执行")
+			assert.Empty(t, chain.Decisions)
+			assert.Equal(t, "draft", run.Status)
+		})
+	}
+}
+
 func TestChatOpsInbound_UnsignedCallbackNeverDecides(t *testing.T) {
 	ctx := context.Background()
 	store, err := state.NewSQLiteStore(ctx, t.TempDir()+"/e2e2.db")
@@ -380,7 +458,7 @@ func TestChatOpsInbound_UnsignedCallbackNeverDecides(t *testing.T) {
 	require.NoError(t, mgr.Register(bot))
 	const secret = "slack-signing-secret"
 	wireChatOpsDecisions(mgr, config.ChatOpsConfig{}, appr,
-		grpc.NewChangeService(store, nil, appr, nil))
+		grpc.NewChangeService(store, nil, appr, nil), nil)
 	routes, err := chatOpsCallbackRoutes(mgr, config.ChatOpsConfig{
 		Bots: []config.ChatOpsBotConfig{{
 			Platform: "slack", Name: "e2e", WebhookURL: "https://hooks.slack.invalid/x", Secret: secret,

@@ -1297,6 +1297,32 @@ func (s *SQLiteStore) ListCredentials(ctx context.Context) ([]*Credential, error
 	return out, nil
 }
 
+// ListCredentialsForTenant is the TenantScopedListStore capability:
+// the tenant-scoped counterpart of ListCredentials with the predicate
+// pushed into SQL, so another tenant's rows are never read off disk.
+func (s *SQLiteStore) ListCredentialsForTenant(ctx context.Context, tenantID string) ([]*Credential, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT
+		id, name, type, encrypted_data, created_at, rotated_at, tags, tenant_id
+		FROM credentials WHERE tenant_id = ? ORDER BY name ASC`, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("state: list credentials for tenant: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []*Credential
+	for rows.Next() {
+		c := &Credential{}
+		if err := rows.Scan(&c.ID, &c.Name, &c.Type, &c.EncryptedData, &c.CreatedAt, &c.RotatedAt, &c.Tags, &c.TenantID); err != nil {
+			return nil, fmt.Errorf("state: list credentials for tenant scan: %w", err)
+		}
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("state: list credentials for tenant rows: %w", err)
+	}
+	return out, nil
+}
+
 // DeleteCredential removes a credential by id.
 func (s *SQLiteStore) DeleteCredential(ctx context.Context, id string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM credentials WHERE id = ?`, id)

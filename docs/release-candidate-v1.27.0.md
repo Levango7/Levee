@@ -1,0 +1,91 @@
+# LEVEE v1.27.0-rc 发布候选就绪清单
+
+**状态：v1.27.0-rc.1 已于 2026-12-05 打 tag 并发布为预发布（pre-release，非 GA）。** 下列 §1/§2 的基线、提交数与开放 PR 数是**写清单时（打 tag 前）的快照**，不是当前 master 的读数；发布后回读见 §1a。
+本文件把“代码门禁已绿”和“可以对外交付”分开记账；它不替代 release notes，也不把未验证的外部环境写成已完成。
+
+- 候选代码基线（打 tag 前）：`origin/master` = `899fe2a8`（`fix(plugin): inherit host env in restart test`）
+- 上一发布：`v1.26.1`（2026-11-17）
+- `v1.26.1..899fe2a8`：**117 个提交**
+- 写清单时开放 PR：8 个（快照，不在此维护当前值；其中包含功能、修复与 Dependabot，不全是本候选的阻塞项）
+
+### §1a 2026-12-05 发布后回读
+
+远端 tag `v1.27.0-rc.1` 已存在：tag 对象 `2aacec52c` → 提交 `cbb3c812`（单父）；`release.yml` run `47402415922` 三段 success；GitHub Release `isDraft=false`、`isPrerelease=true`、资产 **7** 个；GHCR `manifests/v1.27.0-rc.1` 返回 **200**（`linux/amd64` + `linux/arm64`）。逐条证据见 `docs/release-notes/v1.27.0-rc.1.md`。
+
+## 1. 已经具备的代码门禁证据
+
+| 门禁 | 结果 | 证据 |
+| --- | --- | --- |
+| 主线聚合计 `check (all jobs passed)` | **success** | main push run `47311027705`（`899fe2a8`） |
+| 测试矩阵 | ubuntu / macos / windows 三腿 success | 同上 |
+| 构建矩阵 | linux/macos/windows × amd64/arm64 六腿 success | 同上 |
+| 集成与真实 PostgreSQL | success | 同上 |
+| 四腿 browser-check | chrome/firefox × ubuntu/windows success | 同上 |
+| gosec / govulncheck / trivy / CodeQL | success | 同上；CodeQL 为同 head 的另一条 workflow |
+| lint / vet / proto / docs / delivery | success | 同上 |
+| 发布版本一致性 | **PASS** | `python scripts/check_release_versions.py`（chart=1.27.0-rc.1、tag=v1.27.0-rc.1、notes_checked=19） |
+| 本地构建 | `go build ./...` RC=0 | 本机 Go `1.26.11` |
+| Repro Probe（5 轮 browser + calendar） | **success**，browser `failed_runs=none` | run `47051109636`，基线 `59015d76`；其后为 AI 提案接收、文档与依赖提交，`scripts/browser-check-probe.sh` / `browser-check.mjs` / `mock-gateway.mjs` 未被改动 |
+| 收口批 PR 门禁 | 三批各自 required checks 全绿后 rebase 合并 | PR #480 / #481 / #482（main 合并提交 `6db29a5c`） |
+| Windows 测试载体假失败 | 修复后 Windows 腿 success、聚合 success | PR #493；`TestSandboxRestartReplacesJobObject` 改用 `AppendHostEnv` + 20s |
+| Kylin V10 WSL2 复跑 | **success**（WSL2 用户态，非裸机） | 二进制 sha256 `a21bacb796b31a7c6f50f8d7167019fdb27361e13c116aae168707586c6aaec3`；`run-996874e2f558e0ea` `approved→completed→rolled_back`；`audit valid=true entriesVerified=3` |
+| 发布资产验收（v1.27.0-rc.1） | **success**（WSL2 用户态，非裸机） | `checksums.txt` 校验 OK；发布 tarball 在 Kylin WSL2 跑通 `run-64495cacf972aed6`（`v1→v2→v1`、`audit valid`）；发布二进制 sha256 `5f221399b41bed2388ed5c6a0bf40721b65e8bfb1e986465d1c699df5df742a6` |
+| 升级验证 v1.26.1→rc.1（SQLite） | **success**（WSL2 用户态，非裸机） | v1.26.1 库 v10→v13，旧 runs/audit 计数不变且 `audit valid`；RC 同库继续跑通 `run-fca060e0fd2b30dd`（`v1→v2→v1`，entriesVerified=6）；**仅 SQLite；PG 见下一行** |
+| 跳版升级 v1.23.0/v1.25.0→rc.1（SQLite） | **success**（WSL2 用户态，非裸机） | v1.23 库 **v9**→v13、v1.25 库 v10→v13，旧数据/审计不变；两库 RC 分别续写 `run-d3d3d1268f6937a0` / `run-e2ee9baf979a35cd`，entriesVerified=6 valid；**仅 SQLite** |
+| PG 升级 v1.26.1→rc.1 | **success**（postgres:16.16 单容器，非 HA） | PG v10→v13（14→17 表，含 `calendar_windows`/`change_idempotency`/`ai_proposal_acceptances`）；旧 runs/audit 不变、审计 `valid`；RC 续写 `run-c4d9c9b8d8880ed3`，entriesVerified=6 |
+
+注：Repro Probe 的基线早于上述收口批，但三批与 #493 均未改动 `scripts/browser-check-probe.sh` / `browser-check.mjs` / `mock-gateway.mjs`；Kylin 复跑是 WSL2 用户态证据，不是 A-4 裸机安装。
+
+## 2. 本候选可宣称的范围
+
+只按 `CHANGELOG.md` 的 `[Unreleased]` 与已合并 PR 宣称；release notes 在打 tag 后按实际 tag 对象、提交、Release run、镜像 manifest 补齐，**不提前写死 SHA**。
+
+- AI 变更治理：`ai-change/v1` ChangeProposal 契约与接收链、Resolution 回传、跨产品边界。
+- 数据库变更恢复：MySQL schema restore、PostgreSQL schema/full-row 恢复切片及其诚实边界（分区、混合 DDL+DML、生产 HA 不宣称）。
+- MySQL GTID 副本改指向安全链。
+- Repro Probe 自身状态泄漏修复（每轮隔离 mock gateway，分类收窄）。
+- 安全与并发收口（#480/#481/#482）：Windows 插件沙箱 Job Object 硬限额（内存/进程数/CPU 速率、kill-on-close）；gRPC 原生端口与 REST 网关共享同一令牌桶（认证失败不消耗令牌，健康检查仍受限流保护）；租户列表查询 SQL 下推（capability + 内存回退）。
+- 文档/版本门禁、依赖升级与前端/契约同步。
+
+具体逐条以 `CHANGELOG.md` 和后续 release notes 为准；本文件不复制一份会漂移的条目表。
+
+## 3. 仍未闭合的交付阻塞
+
+以下不是“代码写不出来”，而是“还没有外部证据”。在它们完成前，只能做**受控试点/POC**，不能宣称通用商业交付。
+
+| 项 | 缺什么 | 对候选的影响 |
+| --- | --- | --- |
+| A-1 ChatOps 真机 | Slack/钉钉/飞书 secret | 不影响核心变更链；影响审批通知的现场验收 |
+| A-2 SSO/OIDC 真机 | 真实 IdP / GitHub OAuth App | 影响企业身份接入的现场验收 |
+| A-3 移动端推送 | APNs/FCM 凭据 + 原生 App 取 token | 代码已就绪；无真机证据 |
+| A-4 四环境安装演练 | 云账号或信创硬件 | **发布前至少补一个真实环境**；现有信创证据是 VM/WSL，不是裸机 |
+| A-5 租约锁生产浸泡 | 真实多节点部署 4–6 周 | C-1（Raft/租约方案）的输入；不能由单机替代 |
+| D-2 运营层资产 | 真人录制/设计 | 签单最大缺口；脚本已交付，录像/品牌资产仍缺 |
+
+## 4. 打 tag 前必须完成的动作（历史清单）
+
+**2026-12-05 回读**：1/2/6 已完成；3 的 tag/SHA/资产/镜像回读见 §1a 与 release notes；4 已落（`Chart.yaml` 的 `appVersion` 与 `values.yaml` 的 `image.tag` 均为 `v1.27.0-rc.1`）；5 仍只有 Kylin WSL2 用户态与发布 tarball 证据，A-4 的云/信创裸机干净安装未做。
+
+1. 冻结 master，确认目标提交单父、`check (all jobs passed)` success。
+2. 打 `v1.27.0-rc.1`（或 owner 裁定的版本），由 `release.yml` 跑 CI gate → goreleaser → image。
+3. Release 发布后回读并写进 release notes：
+   - tag 对象 SHA 与 peel 到的提交 SHA；
+   - Release run ID、资产数（应为 7）；
+   - GHCR `manifests/v1.27.0-rc.1` 的 HTTP 状态与平台列表；
+   - 不存在的相邻 tag（如 `v1.27.99`）应为 404，证明探针有分辨力。
+4. **tag 之后**再升 Helm `appVersion` / `values.image.tag`，否则 `check_release_versions.py` 规则②会失败。
+5. 跑一次干净安装（至少一个云/信创环境）与一条审批→执行→回滚→审计链；记录 doctor/healthz/审计 `valid=true`。
+6. 更新 `CHANGELOG.md`：把 `[Unreleased]` 折成 `[v1.27.0-rc.1]` 或在发布说明中明确标注“预发布”，保留空 `[Unreleased]`。
+
+## 5. 当前不建议做的事
+
+- 不把 `v1.26.1` 的 Helm 默认值提前升到未存在的 tag。
+- 不在没有 A-4/A-5 证据时把候选写成“生产就绪”。
+- 不把 `v1.27.0-rc` 的宣传材料写成 GA；试点验收指标（MTTR、采纳率、回滚成功率、证据完整性）通过后再评估 GA。
+- 不为候选新增功能；当前边际收益低于补 A-4/A-5/D-2。
+
+## 6. 结论
+
+**可以做的下一步：**用当前 master 做受控试点/POC，并在一个可用环境完成 A-4 的最小安装演练；代码侧不需要为了“能发版”再扩大功能面。
+
+**还不能做的：**直接宣布 v1.27.0 GA、把 Helm 默认值指向未存在的 tag、或用 CI 绿替代真实环境验收。

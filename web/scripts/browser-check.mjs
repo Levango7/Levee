@@ -617,6 +617,8 @@ console.log('\n[1d] the system page renders the wire values, not blank cells')
   check('运行时长 is rendered, not blank', (kv['运行时长'] || '').length > 0 && kv['运行时长'] !== '未知', `运行时长="${kv['运行时长']}"`)
   check('提交 shows the git commit', (kv['提交'] || '').length > 0, `提交="${kv['提交']}"`)
   check('工具链 shows the go version', (kv['工具链'] || '').length > 0, `工具链="${kv['工具链']}"`)
+  check('known empty active runs renders zero', kv['活跃执行'] === '0', `活跃执行="${kv['活跃执行']}"`)
+  check('known empty paused runs renders zero', kv['暂停执行'] === '0', `暂停执行="${kv['暂停执行']}"`)
   await page.close()
 }
 
@@ -1150,25 +1152,32 @@ console.log('\n[6] the day boundary follows the operator, not the server')
   // whose two branches were both undefined; checking only the API wrapper could
   // never catch that missing UI path.
   await page.click('[data-testid="trend-environment"] .el-select__wrapper')
-  // Drive the filter with real key events. A synthetic MouseEvent dispatched
-  // from page.evaluate selected the option in Chrome and Firefox/Windows but
-  // not Firefox/Linux; keyboard input follows the same accessible path in all
-  // four CI legs and still exercises the actual select, not its internals.
+  // Focus the filter input itself. Clicking the wrapper is not sufficient on
+  // Firefox/Linux: the dropdown may open without the input receiving keyboard
+  // focus, so typing never filters and Enter never chooses an option.
+  const input = await page.waitForSelector('[data-testid="trend-environment"] .el-select__input', {
+    timeout: SETTLE_DEADLINE_MS, visible: true,
+  })
+  if (!input) throw new Error('the trend filter input is not visible')
+  await input.click()
+  await page.keyboard.down('Control')
+  await page.keyboard.press('A')
+  await page.keyboard.up('Control')
   await page.keyboard.type('dev', { delay: 20 })
   await page.waitForFunction(() =>
     [...document.querySelectorAll('.el-select-dropdown__item')].some((el) =>
-      el.textContent?.trim() === 'dev' && el.offsetParent !== null),
+      el.textContent?.trim() === 'dev' && el.getClientRects().length > 0),
     { timeout: SETTLE_DEADLINE_MS, polling: 60 },
-  ).catch(() => null)
+  )
   await page.keyboard.press('Enter')
   await page.waitForFunction(() =>
     (window.__trendUrls || []).some((u) => /[?&]env=dev(?:&|$)/.test(u)),
     { timeout: SETTLE_DEADLINE_MS, polling: 60 },
-  ).catch(() => null)
+  )
   await page.waitForFunction(() =>
     document.querySelector('[data-testid="trend-scope"]')?.textContent?.includes('dev'),
     { timeout: SETTLE_DEADLINE_MS, polling: 60 },
-  ).catch(() => null)
+  )
   const selected = await page.evaluate(() => ({
     urls: window.__trendUrls || [],
     scope: document.querySelector('[data-testid="trend-scope"]')?.textContent || '',
@@ -1264,6 +1273,101 @@ console.log('\n[7] the cluster page explains the deployment it is on')
   check('and shows no node cards', noMatchCards === 0, 'cards=' + noMatchCards)
 
   await page.evaluate((u) => fetch(u, { mode: 'cors' }), MOCK + '/__mode?mode=ok')
+  await page.close()
+}
+
+// ---------------------------------------------------------------------------
+console.log('\n[7z] StartChange retries a lost acceptance with the same durable key')
+{
+  const page = await newPage(browser)
+  await page.evaluateOnNewDocument(() => {
+    window.__startCalls = JSON.parse(sessionStorage.getItem('browserStartCalls') || '[]')
+    const nativeOpen = XMLHttpRequest.prototype.open
+    const nativeSend = XMLHttpRequest.prototype.send
+    XMLHttpRequest.prototype.open = function () {
+      this.__startURL = String(arguments[1] || '')
+      return nativeOpen.apply(this, arguments)
+    }
+    XMLHttpRequest.prototype.send = function () {
+      if (this.__startURL.endsWith('/start')) {
+        window.__startCalls.push(String(arguments[0] || '{}'))
+        sessionStorage.setItem('browserStartCalls', JSON.stringify(window.__startCalls))
+      }
+      return nativeSend.apply(this, arguments)
+    }
+  })
+  const clickButton = async (label) => {
+    await page.waitForFunction((t) =>
+      [...document.querySelectorAll('.detail__actions button')].some((b) =>
+        (b.textContent || '').trim() === t && !b.disabled && b.getClientRects().length > 0),
+    { timeout: SETTLE_DEADLINE_MS, polling: 60 }, label)
+    await page.evaluate((t) => {
+      const btn = [...document.querySelectorAll('.detail__actions button')].find((b) =>
+        (b.textContent || '').trim() === t && !b.disabled && b.getClientRects().length > 0)
+      if (!btn) throw new Error('the ' + t + ' button is not actionable')
+      btn.click()
+    }, label)
+  }
+  const confirmStart = async () => {
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('.el-message-box button')].some((b) =>
+        (b.textContent || '').trim() === '开始执行' && !b.disabled && b.getClientRects().length > 0),
+    { timeout: SETTLE_DEADLINE_MS, polling: 60 })
+    await page.evaluate(() => {
+      // Message boxes stay mounted and the old one can remain visible during
+      // its closing transition. The newest confirmation is appended last.
+      const btn = [...document.querySelectorAll('.el-message-box button')].reverse().find((b) =>
+        (b.textContent || '').trim() === '开始执行' && !b.disabled && b.getClientRects().length > 0)
+      if (!btn) throw new Error('the visible StartChange confirmation is missing')
+      btn.click()
+    })
+  }
+  const calls = async () => page.evaluate(() => window.__startCalls.map((raw) => JSON.parse(raw)))
+  const hasStartButton = async () => page.evaluate(() =>
+    [...document.querySelectorAll('.detail__actions button')].some((b) =>
+      (b.textContent || '').trim() === '开始执行' && !b.disabled && b.getClientRects().length > 0))
+  const actionState = async () => page.evaluate(() => ({
+    startVisible: [...document.querySelectorAll('.detail__actions button')].some((b) =>
+      (b.textContent || '').trim() === '开始执行' && !b.disabled && b.getClientRects().length > 0),
+    text: (document.querySelector('.detail__actions')?.textContent || '').replace(/\s+/g, ' ').trim(),
+    statusText: (document.querySelector('.detail .el-descriptions')?.textContent || '').replace(/\s+/g, ' ').trim(),
+    detailText: (document.querySelector('.detail')?.textContent || '').replace(/\s+/g, ' ').trim(),
+  }))
+
+  await open(page, '/changes/run-1004')
+  check('an approved run with a stored plan offers StartChange', await hasStartButton(), 'no 开始执行 button')
+  await clickButton('开始执行')
+  await confirmStart()
+  await page.waitForFunction(() => window.__startCalls.length === 1,
+    { timeout: SETTLE_DEADLINE_MS, polling: 60 })
+  await waitForSettled(page, 'StartChange lost first response')
+  const afterLoss = await calls()
+  check('the lost acceptance was attempted once', afterLoss.length === 1, JSON.stringify(afterLoss))
+  check('a lost acceptance remains retryable, not a fabricated failure', await hasStartButton(), 'start button disappeared')
+  const warning = await text(page, 'body')
+  check('the lost response is reported as unknown', warning.includes('开始执行结果未知'), warning.slice(-300))
+
+  await clickButton('开始执行')
+  await confirmStart()
+  await page.waitForFunction(() => window.__startCalls.length === 2,
+    { timeout: SETTLE_DEADLINE_MS, polling: 60 })
+  await waitForSettled(page, 'StartChange same-key retry')
+  const afterRetry = await calls()
+  check('the retry uses exactly one more request', afterRetry.length === 2, JSON.stringify(afterRetry))
+  check('both attempts carry the same idempotency key',
+    afterRetry.length === 2 && afterRetry[0].idempotencyKey === afterRetry[1].idempotencyKey,
+    JSON.stringify(afterRetry))
+  check('both attempts preserve the approval gate',
+    afterRetry.every((call) => call.autoApprove === false), JSON.stringify(afterRetry))
+  const acceptedState = await actionState()
+  check('acceptance moves the detail to running, not a terminal verdict',
+    !acceptedState.startVisible && acceptedState.statusText.includes('执行中'), JSON.stringify(acceptedState))
+
+  await open(page, '/changes/run-1004')
+  check('a running reload cannot submit another execution',
+    !(await hasStartButton()) && (await calls()).length === 2, JSON.stringify(await calls()))
+  const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('levee.start.v1.run-1004') || '{}'))
+  check('the running reconnect keeps its durable key', stored.key === afterRetry[0].idempotencyKey, JSON.stringify(stored))
   await page.close()
 }
 

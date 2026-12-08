@@ -16,7 +16,7 @@
 | `--api` | | | 后端 API 地址，用于 CLI 直连集群形态 server |
 | `--token` | | | API token，CLI 认证用 |
 | `--local` | | `false` | 本地模式，直连本地 store。与 `--remote` 二选一；**两者都不给时即为本地**（默认形态） |
-| `--remote` | | `false` | 远程模式：通过 gRPC 连到 `--server`。**当前由 `agent list / show / remove`（读 daemon 注册表）、`version` / `system version`（报服务端构建）、`system status`（报服务端运行健康；config/db 字段仍是本地事实）、`template list` / `template show`（读服务端模板库）、`target list`（读服务端库存）、`target history`（读服务端近期变更；`--json` 少 10 个键并由 `meta.local_only` 点名）、`group list`（读服务端分组）、`audit verify`（在服务端 store 上验链）、`audit list / export / show`（读服务端 trace 行；show 按 id 取单条）消费**；其余命令带 `--remote` 会以 `[exit=2]` 直接拒绝，而不是悄悄按本地语义执行——后者会让操作者以为在跟 server 说话，实际把数据写进 server 永远不读的本地库 |
+| `--remote` | | `false` | 远程模式：通过 gRPC 连到 `--server`。**当前由 `agent list / show / remove`（读 daemon 注册表）、`version` / `system version`（报服务端构建）、`system status`（报服务端运行健康；config/db 字段仍是本地事实）、`start`（服务端异步接受执行；本地 CLI 不提供）、`template list` / `template show`（读服务端模板库）、`target list`（读服务端库存）、`target history`（读服务端近期变更；`--json` 少 10 个键并由 `meta.local_only` 点名）、`group list`（读服务端分组）、`audit verify`（在服务端 store 上验链）、`audit list / export / show`（读服务端 trace 行；show 按 id 取单条）消费**；其余命令带 `--remote` 会以 `[exit=2]` 直接拒绝，而不是悄悄按本地语义执行——后者会让操作者以为在跟 server 说话，实际把数据写进 server 永远不读的本地库 |
 | `--server` | | `localhost:9090` | gRPC server 地址，仅 `--remote` 时生效 |
 
 ## 退出码
@@ -344,6 +344,21 @@ levee plan run-abc123 --targets web-01,web-02
 levee approve run-abc123
 levee apply run-abc123 --engine-enabled
 ```
+
+### 3.2a start（远程异步执行）
+
+通过运行中的 server 接受执行，不等待引擎终态。
+
+```text
+levee --remote --server <host:9090> start <run-id> --idempotency-key <key> [--force] [--max-concurrency N]
+```
+
+**说明**
+
+- `--idempotency-key` 必填、最长 128 字节；断线或重试时必须复用原键。相同键与相同执行参数返回 `duplicate=true`，不会再次执行；相同键配不同参数会被拒绝。
+- 返回的 `execution_id` 就是 change id；`status=running` 只是已接受，不是成功终态。使用 `GetChange` 或 `WatchChange` 重连读取实际终态。
+- 本命令只支持 `--remote`。本地 CLI 返回后会关闭 store 并退出，无法承载仍在运行的后台引擎；本地同步真实执行使用 `levee apply <run-id> --engine-enabled`。
+- `--force` 与 `--max-concurrency` 的治理语义与引擎模式 `apply` 相同；高危/紧急变更不能借 `--force` 绕过审批。
 
 ### 3.3 pause
 
@@ -2359,7 +2374,7 @@ levee serve [--addr <a>] [--http-addr <a>] [--tls-cert <c>] [--tls-key <k>] [--t
 | `--auth-token` | | 命名 Bearer token，格式 `name=secret`，可重复传入；`name` 成为认证后的操作主体（见下方多令牌身份） |
 | `--metrics-public` | `false` | 允许未鉴权访问 `/metrics`（默认：启用任一 token 后 `/metrics` 也要求 Bearer 鉴权） |
 | `--cors-origin` | 空（拒绝跨域） | REST 网关允许的 CORS 来源，可重复传入多个；传 `*` 表示允许所有来源 |
-| `--rate-limit` | `200` | REST 网关全局限流（req/s，令牌桶）；传负数关闭限流 |
+| `--rate-limit` | `200` | REST 网关与 gRPC 原生端口全局限流（req/s，令牌桶）；传负数关闭限流 |
 | `--rate-burst` | `400` | 令牌桶突发容量 |
 | `--cluster` | `false` | 启用集群模式（PostgreSQL 存储 + 集群协同，见下方说明） |
 | `--pg-dsn` | | PostgreSQL DSN（`--cluster` 时必填；只给本旗标而不给 `--cluster` 会拒绝启动，见下方"单节点 PostgreSQL"） |
@@ -2384,7 +2399,7 @@ levee serve [--addr <a>] [--http-addr <a>] [--tls-cert <c>] [--tls-key <k>] [--t
 - CORS 默认拒绝所有跨域请求；同源请求不受影响；需要跨域时用 `--cors-origin` 白名单
 - 限流触发时返回 HTTP 429 并附带 `Retry-After`
 - 每个 REST 响应携带 `X-Request-Id`（可由客户端传入复用）；gRPC 日志含 `request_id` 字段，支持链路关联
-- Linux 上插件沙箱经 cgroup v2 强制内存/CPU 限额（需 /sys/fs/cgroup 可写）；不可用时降级为仅墙钟超时并输出 WARN
+- Linux 上插件沙箱经 cgroup v2 强制内存/CPU 限额（需 /sys/fs/cgroup 可写）；Windows 上经 Job Object 强制作业内存、活动进程数与 CPU 速率（速率上限 100%，kill-on-close 清理进程树）；不可用或设置失败时降级为仅墙钟超时并输出 WARN
 
 **示例**
 
@@ -2564,6 +2579,8 @@ levee agent remove agent-web-01 --remote --force
 ## 第21章 tenant — 租户管理
 
 管理多租户隔离与资源配额，支持租户创建、暂停/恢复、配额管理、使用量查询，以及删除后回收其可删数据（`tenant purge`）。
+
+启用多租户后，`serve` 会在鉴权与租户身份解析之后检查租户状态：`suspended` / `deleted` 或未知租户拒绝业务请求；标准 gRPC health 检查保持公开。CLI 对 `tenants.yaml` 的更新会在后续请求中原子重载，注册表损坏时保留最后有效状态并返回服务不可用。暂停只阻止新请求，已启动的后台执行与接管仍可写入终态和审计证据。
 
 ### 21.1 tenant create
 
@@ -2749,7 +2766,7 @@ levee tenant purge t-001 --yes
 查看或设置租户资源配额。
 
 ```text
-levee tenant quota <tenant-id> [--max-targets <n>] [--max-changes <n>] [--max-storage <bytes>]
+levee tenant quota <tenant-id> [--max-targets <n>] [--max-changes <n>] [--max-storage <bytes>] [--max-api-rate <n>]
 ```
 
 **参数**
@@ -2765,11 +2782,13 @@ levee tenant quota <tenant-id> [--max-targets <n>] [--max-changes <n>] [--max-st
 | `--max-targets` | | 最大目标机数（不设置则不修改） |
 | `--max-changes` | | 最大并发变更数 |
 | `--max-storage` | | 最大存储空间（字节） |
+| `--max-api-rate` | | 每分钟最大 API 请求数（不设置则不修改） |
 
 **说明**
 
 - 不带任何选项时仅显示当前配额
 - 带选项时更新对应配额项，未设置的项保留原值
+- `--max-changes` 以数据库中该租户持久化的 `running` 行为准，进入 running 时原子准入；草稿、待审批、已批准与 paused 不占并发槽，终态转换立即释放槽，进程重启后仍按数据库计算。
 
 **示例**
 
@@ -2796,7 +2815,7 @@ levee tenant usage <tenant-id>
 
 **输出**
 
-包含已用目标机数、当前并发变更数、已用存储空间与对应配额上限的对比。
+包含已用目标机数、当前并发变更数、已用存储空间与对应配额上限的对比。当前并发变更数直接读取配置数据库中的 `running` 行，与并发准入使用同一判据；其他资源计数仍为 CLI 进程内的即时统计。
 
 **示例**
 
@@ -3692,7 +3711,7 @@ levee restore --input /backup/levee-2026.sql --pg-dsn "postgres://user:pass@host
 ### 29.1 sqlreview
 
 对一批 SQL 语句按 LEVEE 变更治理规则集逐条打分，输出 pass / warn / fail 判定。
-这是数据库变更发布楔子的演示面：规则层 20 条全部自撰，解析器为嵌入的 Apache-2.0
+这是 LEVEE 内置 SQL 审核能力的演示面：规则层 20 条全部自撰，解析器为嵌入的 Apache-2.0
 组件（归属见根目录 NOTICE）。
 
 **用法**

@@ -50,7 +50,10 @@ const DefaultHealthCheckInterval = 30 * time.Second
 func (cfg PoolConfig) withDefaults() PoolConfig {
 	out := cfg
 	if out.MaxPerTarget == 0 {
-		out.MaxPerTarget = DefaultMaxPerTarget
+		out.MaxPerTarget = DefaultPoolSize()
+		if out.MaxPerTarget == 0 {
+			out.MaxPerTarget = DefaultMaxPerTarget
+		}
 	}
 	if out.IdleTimeout == 0 {
 		out.IdleTimeout = DefaultIdleTimeout

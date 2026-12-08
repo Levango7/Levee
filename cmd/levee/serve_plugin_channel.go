@@ -12,7 +12,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"os"
 
 	"github.com/nexus/levee/internal/channel"
 	"github.com/nexus/levee/internal/config"
@@ -36,12 +35,15 @@ import (
 // replacing "ssh" would route every workflow written against it through an
 // operator's plugin; a half-applied alias set would be worse still.
 func installPluginChannels(ctx context.Context, cfg *config.Config) error {
-	regPath := pluginRegistryPath(cfg)
-	if _, err := os.Stat(regPath); err != nil {
+	exists, err := pluginRegistryExists(cfg)
+	if err != nil {
+		return fmt.Errorf("serve: channel plugin registry: %w", err)
+	}
+	if !exists {
 		return nil
 	}
 
-	registry, err := plugin.NewRegistry(ctx, regPath)
+	registry, err := plugin.NewRegistry(ctx, pluginRegistryPath(cfg))
 	if err != nil {
 		return fmt.Errorf("serve: open plugin registry: %w", err)
 	}

@@ -26,10 +26,12 @@ package tenant
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/nexus/levee/internal/log"
+	"github.com/nexus/levee/internal/runstatus"
 	"github.com/nexus/levee/internal/state"
 )
 
@@ -46,6 +48,8 @@ type TenantStore struct {
 }
 
 var _ state.Store = (*TenantStore)(nil)
+var _ state.ChangeIdempotencyStore = (*TenantStore)(nil)
+var _ state.ProposalAcceptanceStore = (*TenantStore)(nil)
 
 // NewTenantStore wraps base with tenant enforcement. A nil resolver is treated
 // as disabled (single-tenant), which keeps a partially constructed server from
@@ -152,8 +156,8 @@ func (s *TenantStore) ownRunByIDRequires(ctx context.Context, tenantID, id strin
 
 // --- Run CRUD ---------------------------------------------------------------
 
-// CreateRun stamps the resolved tenant onto the run. The quota reservation is
-// taken BEFORE the insert so a rejected request leaves no half-created record.
+// CreateRun stamps the resolved tenant onto the run. Concurrent-change
+// capacity is reserved only when the run actually enters running.
 func (s *TenantStore) CreateRun(ctx context.Context, run *state.Run) error {
 	if err := s.notReady(); err != nil {
 		return err
@@ -165,19 +169,8 @@ func (s *TenantStore) CreateRun(ctx context.Context, run *state.Run) error {
 	if err != nil {
 		return err
 	}
-	if s.qm != nil {
-		if err := s.qm.CheckAndReserve(tid, ResourceConcurrentChanges, 1); err != nil {
-			return fmt.Errorf("tenant: reserve concurrent change: %w", err)
-		}
-	}
 	run.TenantID = tid
-	if err := s.base.CreateRun(ctx, run); err != nil {
-		if s.qm != nil {
-			_ = s.qm.Release(tid, ResourceConcurrentChanges, 1)
-		}
-		return err
-	}
-	return nil
+	return s.base.CreateRun(ctx, run)
 }
 
 // GetRun returns (nil, nil) for a run owned by another tenant, so a caller
@@ -207,12 +200,27 @@ func (s *TenantStore) UpdateRun(ctx context.Context, run *state.Run) error {
 	if run == nil {
 		return fmt.Errorf("tenant: nil run")
 	}
-	if err := s.ownRunByIDRequires(ctx, tid, run.ID); err != nil {
+	current, err := s.ownRunByID(ctx, tid, run.ID)
+	if err != nil {
 		return err
+	}
+	if current == nil {
+		return fmt.Errorf("%w: run %q not found", ErrIsolationViolation, run.ID)
 	}
 	// Force the tenant back to the resolved one: a caller must not be able to
 	// move a run into another tenant by setting the field on the struct.
 	run.TenantID = tid
+	limit, err := s.concurrentChangeLimit(tid)
+	if err != nil {
+		return err
+	}
+	if limit > 0 && current.Status != runstatus.StatusRunning && run.Status == runstatus.StatusRunning {
+		quotaStore, ok := s.base.(state.RunQuotaStore)
+		if !ok {
+			return fmt.Errorf("tenant: base store cannot enforce concurrent change quota")
+		}
+		return s.quotaTransitionError(quotaStore.UpdateRunIfQuota(ctx, run, current.Status, tid, limit))
+	}
 	return s.base.UpdateRun(ctx, run)
 }
 
@@ -220,6 +228,24 @@ func (s *TenantStore) UpdateRun(ctx context.Context, run *state.Run) error {
 // status/plan writes on a run the caller must already hold. Each verifies
 // ownership and then passes through; none of them touches tenant_id, so none
 // of them can move a row between tenants.
+func (s *TenantStore) concurrentChangeLimit(tenantID string) (int, error) {
+	if s.qm == nil {
+		return 0, nil
+	}
+	q, err := s.qm.GetQuota(tenantID)
+	if err != nil {
+		return 0, err
+	}
+	return q.MaxConcurrentChanges, nil
+}
+
+func (s *TenantStore) quotaTransitionError(err error) error {
+	if errors.Is(err, state.ErrConcurrentChangeQuota) {
+		return fmt.Errorf("%w: %v", ErrQuotaExceeded, err)
+	}
+	return err
+}
+
 func (s *TenantStore) UpdateRunStatusIf(ctx context.Context, id, from, to string, updatedAt time.Time) (bool, error) {
 	ctx, tid, err := s.scope(ctx)
 	if err != nil {
@@ -227,6 +253,18 @@ func (s *TenantStore) UpdateRunStatusIf(ctx context.Context, id, from, to string
 	}
 	if _, err := s.ownRunByID(ctx, tid, id); err != nil {
 		return false, err
+	}
+	limit, err := s.concurrentChangeLimit(tid)
+	if err != nil {
+		return false, err
+	}
+	if limit > 0 && from != runstatus.StatusRunning && to == runstatus.StatusRunning {
+		quotaStore, ok := s.base.(state.RunQuotaStore)
+		if !ok {
+			return false, fmt.Errorf("tenant: base store cannot enforce concurrent change quota")
+		}
+		ok, err := quotaStore.UpdateRunStatusIfQuota(ctx, id, from, to, updatedAt, tid, limit)
+		return ok, s.quotaTransitionError(err)
 	}
 	return s.base.UpdateRunStatusIf(ctx, id, from, to, updatedAt)
 }
@@ -238,6 +276,18 @@ func (s *TenantStore) UpdateRunApprovalStatusIf(ctx context.Context, id, from, t
 	}
 	if _, err := s.ownRunByID(ctx, tid, id); err != nil {
 		return false, err
+	}
+	limit, err := s.concurrentChangeLimit(tid)
+	if err != nil {
+		return false, err
+	}
+	if limit > 0 && from != runstatus.StatusRunning && to == runstatus.StatusRunning {
+		quotaStore, ok := s.base.(state.RunQuotaStore)
+		if !ok {
+			return false, fmt.Errorf("tenant: base store cannot enforce concurrent change quota")
+		}
+		ok, err := quotaStore.UpdateRunApprovalStatusIfQuota(ctx, id, from, to, approvalStatus, updatedAt, tid, limit)
+		return ok, s.quotaTransitionError(err)
 	}
 	return s.base.UpdateRunApprovalStatusIf(ctx, id, from, to, approvalStatus, updatedAt)
 }
@@ -289,6 +339,142 @@ func (s *TenantStore) RunTrend(ctx context.Context, filter state.RunTrendFilter)
 	return s.base.RunTrend(ctx, filter)
 }
 
+// GetChangeIdempotency preserves the optional durable StartChange capability
+// through the decorator. Like GetRun, a foreign run is an absent result rather
+// than an enumeration oracle.
+func (s *TenantStore) GetChangeIdempotency(ctx context.Context, changeID, key string) (*state.ChangeIdempotency, error) {
+	ctx, tid, err := s.scope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	run, err := s.base.GetRun(ctx, changeID)
+	if err != nil {
+		return nil, err
+	}
+	if run == nil || run.TenantID != tid {
+		return nil, nil
+	}
+	idem, ok := s.base.(state.ChangeIdempotencyStore)
+	if !ok {
+		return nil, fmt.Errorf("tenant: base store does not support durable StartChange idempotency")
+	}
+	return idem.GetChangeIdempotency(ctx, changeID, key)
+}
+
+// ClaimChangeExecution checks run ownership before delegating the atomic key +
+// status claim. The underlying CAS remains the final guard against a delete or
+// status race after this ownership check.
+func (s *TenantStore) ClaimChangeExecution(ctx context.Context, record *state.ChangeIdempotency, fromStatus, toStatus string, updatedAt time.Time) (bool, bool, error) {
+	if record == nil {
+		return false, false, fmt.Errorf("tenant: nil change idempotency record")
+	}
+	ctx, tid, err := s.scope(ctx)
+	if err != nil {
+		return false, false, err
+	}
+	if err := s.ownRunByIDRequires(ctx, tid, record.ChangeID); err != nil {
+		return false, false, err
+	}
+	idem, ok := s.base.(state.ChangeIdempotencyStore)
+	if !ok {
+		return false, false, fmt.Errorf("tenant: base store does not support durable StartChange idempotency")
+	}
+	limit, err := s.concurrentChangeLimit(tid)
+	if err != nil {
+		return false, false, err
+	}
+	if limit > 0 && fromStatus != runstatus.StatusRunning && toStatus == runstatus.StatusRunning {
+		quotaStore, ok := s.base.(state.RunQuotaStore)
+		if !ok {
+			return false, false, fmt.Errorf("tenant: base store cannot enforce concurrent change quota")
+		}
+		already, transitioned, err := quotaStore.ClaimChangeExecutionQuota(ctx, record, fromStatus, toStatus, updatedAt, tid, limit)
+		return already, transitioned, s.quotaTransitionError(err)
+	}
+	return idem.ClaimChangeExecution(ctx, record, fromStatus, toStatus, updatedAt)
+}
+
+// proposalAcceptanceStore resolves the base capability and pins every call to
+// the tenant in the request context. The explicit tenant argument lets a raw
+// store caller name its scope; the decorator refuses any value other than the
+// context's, so a service cannot select another tenant through a parameter.
+func (s *TenantStore) proposalAcceptanceStore(ctx context.Context) (state.ProposalAcceptanceStore, string, error) {
+	// The scoped context is not needed: the base calls below receive the
+	// resolved tenant explicitly and enforce it as the first predicate.
+	_, tid, err := s.scope(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	base, ok := s.base.(state.ProposalAcceptanceStore)
+	if !ok {
+		return nil, "", fmt.Errorf("tenant: base store does not support AI proposal acceptance")
+	}
+	return base, tid, nil
+}
+
+func (s *TenantStore) GetProposalAcceptance(ctx context.Context, tenantID, proposalID string, revision int) (*state.ProposalAcceptanceRecord, error) {
+	base, tid, err := s.proposalAcceptanceStore(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if tenantID != "" && tenantID != tid {
+		return nil, ErrCrossTenantAccess
+	}
+	return base.GetProposalAcceptance(ctx, tid, proposalID, revision)
+}
+
+func (s *TenantStore) GetProposalAcceptanceByKey(ctx context.Context, tenantID, idempotencyKey string) (*state.ProposalAcceptanceRecord, error) {
+	base, tid, err := s.proposalAcceptanceStore(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if tenantID != "" && tenantID != tid {
+		return nil, ErrCrossTenantAccess
+	}
+	return base.GetProposalAcceptanceByKey(ctx, tid, idempotencyKey)
+}
+
+func (s *TenantStore) ReserveProposalAcceptance(ctx context.Context, record *state.ProposalAcceptanceRecord) (*state.ProposalAcceptanceRecord, bool, error) {
+	if record == nil {
+		return nil, false, fmt.Errorf("tenant: nil proposal acceptance")
+	}
+	base, tid, err := s.proposalAcceptanceStore(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	if record.TenantID != "" && record.TenantID != tid {
+		return nil, false, ErrCrossTenantAccess
+	}
+	record.TenantID = tid
+	return base.ReserveProposalAcceptance(ctx, record)
+}
+
+func (s *TenantStore) ClaimProposalCompilation(ctx context.Context, tenantID, proposalID string, revision int, owner string, now, leaseUntil time.Time) (bool, error) {
+	base, tid, err := s.proposalAcceptanceStore(ctx)
+	if err != nil {
+		return false, err
+	}
+	if tenantID != "" && tenantID != tid {
+		return false, ErrCrossTenantAccess
+	}
+	return base.ClaimProposalCompilation(ctx, tid, proposalID, revision, owner, now, leaseUntil)
+}
+
+func (s *TenantStore) UpdateProposalAcceptance(ctx context.Context, record *state.ProposalAcceptanceRecord, owner string) (bool, error) {
+	if record == nil {
+		return false, fmt.Errorf("tenant: nil proposal acceptance")
+	}
+	base, tid, err := s.proposalAcceptanceStore(ctx)
+	if err != nil {
+		return false, err
+	}
+	if record.TenantID != "" && record.TenantID != tid {
+		return false, ErrCrossTenantAccess
+	}
+	record.TenantID = tid
+	return base.UpdateProposalAcceptance(ctx, record, owner)
+}
+
 func (s *TenantStore) DeleteRun(ctx context.Context, id string) error {
 	ctx, tid, err := s.scope(ctx)
 	if err != nil {
@@ -297,13 +483,7 @@ func (s *TenantStore) DeleteRun(ctx context.Context, id string) error {
 	if err := s.ownRunByIDRequires(ctx, tid, id); err != nil {
 		return err
 	}
-	if err := s.base.DeleteRun(ctx, id); err != nil {
-		return err
-	}
-	if s.qm != nil {
-		_ = s.qm.Release(tid, ResourceConcurrentChanges, 1)
-	}
-	return nil
+	return s.base.DeleteRun(ctx, id)
 }
 
 // --- Batch ------------------------------------------------------------------
@@ -788,15 +968,22 @@ func (s *TenantStore) UpdateCredential(ctx context.Context, c *state.Credential)
 	return s.base.UpdateCredential(ctx, c)
 }
 
-// ListCredentials filters in memory. The base method takes no filter struct,
-// so there is nowhere to put a SQL predicate without changing the Store
-// interface and every implementation and caller of it. The rows are AES-GCM
-// ciphertext, so nothing sensitive leaves the process during the scan; the
-// filter is applied before any caller sees a pointer.
+// ListCredentials scopes the read to the calling tenant. The base
+// method takes no filter struct, so a SQL predicate has no home there;
+// when the underlying store volunteers the TenantScopedListStore
+// capability (SQLite and PostgreSQL do) the list is pushed down into
+// SQL and another tenant's rows never leave the database. When it does
+// not, the read-everything-then-filter-in-memory fallback below keeps
+// the old behaviour. The rows are AES-GCM ciphertext either way, so
+// nothing sensitive leaves the process during the scan; the filter is
+// applied before any caller sees a pointer.
 func (s *TenantStore) ListCredentials(ctx context.Context) ([]*state.Credential, error) {
 	_, tid, err := s.scope(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if scoped, ok := state.Underlying(s.base).(state.TenantScopedListStore); ok {
+		return scoped.ListCredentialsForTenant(ctx, tid)
 	}
 	all, err := s.base.ListCredentials(ctx)
 	if err != nil {
@@ -1124,12 +1311,18 @@ func (s *TenantStore) GetInventoryGroupByName(ctx context.Context, name string) 
 	return g, nil
 }
 
-// ListInventoryGroups filters in memory for the same reason as
-// ListCredentials: the base method takes no filter struct.
+// ListInventoryGroups scopes the read to the calling tenant. Like
+// ListCredentials, the base method takes no filter struct, so the
+// predicate is pushed into SQL via the TenantScopedListStore
+// capability when the underlying store supports it and otherwise
+// falls back to the previous in-memory filter.
 func (s *TenantStore) ListInventoryGroups(ctx context.Context) ([]*state.InventoryGroup, error) {
 	_, tid, err := s.scope(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if scoped, ok := state.Underlying(s.base).(state.TenantScopedListStore); ok {
+		return scoped.ListInventoryGroupsForTenant(ctx, tid)
 	}
 	all, err := s.base.ListInventoryGroups(ctx)
 	if err != nil {

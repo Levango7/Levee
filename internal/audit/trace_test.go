@@ -204,6 +204,39 @@ func TestRecord_ErrorField(t *testing.T) {
 	assert.Equal(t, "connection refused", d.Error)
 }
 
+func TestRecord_ErrorFieldRedactsEmbeddedSecrets(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  string
+		want string
+	}{
+		{name: "assignment", err: "auth failed for secret=hunter2", want: "auth failed for secret=[REDACTED]"},
+		{name: "escaped quote", err: `login password="hun\"ter2" denied`, want: `login password="[REDACTED]" denied`},
+		{name: "query", err: "request failed: https://db/?token=abc&host=db", want: "request failed: https://db/?token=[REDACTED]&host=db"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := newRecorder(t)
+			ctx := context.Background()
+			createRun(t, rec.store, "run-err-redact")
+
+			trace, err := rec.Record(ctx, TraceRecord{
+				RunID: "run-err-redact",
+				Event: EventStepExecute,
+				Error: errors.New(tc.err),
+			})
+			require.NoError(t, err)
+
+			got, err := rec.store.GetTrace(ctx, trace.ID)
+			require.NoError(t, err)
+			d := parseDetail(t, got.Detail)
+			assert.Equal(t, tc.want, d.Error)
+			assert.NotContains(t, got.Detail, "hunter2")
+			assert.NotContains(t, got.Detail, `hun\"ter2`)
+			assert.NotContains(t, got.Detail, "token=abc")
+		})
+	}
+}
+
 func TestRecord_EmptyInputOutput(t *testing.T) {
 	rec := newRecorder(t)
 	ctx := context.Background()

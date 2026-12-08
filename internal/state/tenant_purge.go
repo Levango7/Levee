@@ -60,6 +60,10 @@ type TenantPurgeReport struct {
 	ApprovalsRemoved int
 	// AssignmentsRemoved counts run_assignment rows deleted (no FK edge).
 	AssignmentsRemoved int
+	// AcceptancesRemoved counts AI proposal acceptance rows deleted because the
+	// Change they point at was purged (or never existed). Acceptances for held
+	// runs stay: they are the idempotency record for that still-present Change.
+	AcceptancesRemoved int
 	// RunsHeldTrace counts terminal runs left because they carry trace rows:
 	// purging them would delete evidence.
 	RunsHeldTrace int
@@ -72,7 +76,7 @@ type TenantPurgeReport struct {
 // say "this tenant's data is entirely evidence-backed" rather than suggesting a
 // cleanup happened.
 func (r TenantPurgeReport) NothingRemoved() bool {
-	return r.RunsRemoved == 0 && r.ApprovalsRemoved == 0 && r.AssignmentsRemoved == 0
+	return r.RunsRemoved == 0 && r.ApprovalsRemoved == 0 && r.AssignmentsRemoved == 0 && r.AcceptancesRemoved == 0
 }
 
 // PurgeTenantData deletes the removable rows of a deleted tenant. `store` may be
@@ -149,7 +153,28 @@ func PurgeTenantData(ctx context.Context, store Store, tenantID string) (TenantP
 		return rep, fmt.Errorf("state: tenant purge close: %w", err)
 	}
 
+	// Acceptance rows have no FK to runs (the reservation is written before
+	// the Change), so they must be cleared explicitly. Keep the row for a held
+	// run: deleting it would let a deleted tenant's proposal be re-accepted as
+	// a second Change while the original is still evidence-backed.
+	accArgs := append([]any{tenantID}, args...)
+	accRes, err := tx.ExecContext(ctx, bind(postgres,
+		"DELETE FROM ai_proposal_acceptances WHERE tenant_id = ? AND ("+
+			"change_id IN (SELECT id FROM runs WHERE "+pred+") OR "+
+			"NOT EXISTS (SELECT 1 FROM runs WHERE runs.id = ai_proposal_acceptances.change_id))"), accArgs...)
+	if err != nil {
+		return rep, fmt.Errorf("state: tenant purge acceptances: %w", err)
+	}
+	acceptances, err := accRes.RowsAffected()
+	if err != nil {
+		return rep, fmt.Errorf("state: tenant purge acceptance count: %w", err)
+	}
+	rep.AcceptancesRemoved = int(acceptances)
+
 	if purgeable == 0 {
+		if err := tx.Commit(); err != nil {
+			return rep, fmt.Errorf("state: tenant purge commit: %w", err)
+		}
 		return rep, nil
 	}
 

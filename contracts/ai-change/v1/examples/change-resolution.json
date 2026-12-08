@@ -1,0 +1,66 @@
+{
+  "schema_version": "ai-change/v1",
+  "resolution_id": "resolution-20261130-orders-01",
+  "tenant_id": "tenant-acme",
+  "change_id": "run-20261130-orders-01",
+  "proposal_id": "proposal-20261130-mysql-lag-01",
+  "alert_id": "alert-20261130-mysql-lag-01",
+  "source_system": "levee",
+  "sequence": 1,
+  "final_state": "succeeded",
+  "alert_resolution": "resolved",
+  "execution": {
+    "steps_total": 1,
+    "steps_succeeded": 1,
+    "steps_failed": 0,
+    "targets_total": 1,
+    "targets_succeeded": 1,
+    "targets_failed": 0,
+    "duration_seconds": 92
+  },
+  "verification": {
+    "status": "passed",
+    "checks": [
+      {
+        "name": "replication-health",
+        "status": "passed",
+        "observed": "IO=Yes SQL=Yes lag=0s",
+        "expected": "IO=Yes SQL=Yes lag<=10s"
+      }
+    ]
+  },
+  "rollback": {
+    "status": "not_needed",
+    "summary": "No rollback was requested; the change completed within the approved plan."
+  },
+  "evidence_refs": [
+    {
+      "evidence_id": "ev-post-switch-replication-20261130",
+      "source_system": "levee",
+      "kind": "metric",
+      "resource": "metric://change/run-20261130-orders-01/post-switch-replication",
+      "observed_at": "2026-11-30T08:03:00Z",
+      "expires_at": "2026-11-30T09:03:00Z",
+      "digest": {
+        "alg": "sha256",
+        "value": "7878787878787878787878787878787878787878787878787878787878787878"
+      },
+      "trust": "machine_observed",
+      "classification": "internal"
+    }
+  ],
+  "audit": {
+    "chain_id": "audit-chain-orders-db",
+    "record_hash": "9090909090909090909090909090909090909090909090909090909090909090",
+    "verified": true
+  },
+  "summary": "The approved replica repoint completed and deterministic replication checks passed.",
+  "started_at": "2026-11-30T08:01:30Z",
+  "completed_at": "2026-11-30T08:03:02Z",
+  "learning_eligible": true,
+  "content_digest": {
+    "alg": "sha256",
+    "value": "3ff1e8e1a83a66a79baeef49c5161e8015b34c9ee67f83a08c42dbcc619f24bf"
+  },
+  "idempotency_key": "resolution-20261130-orders-01"
+}

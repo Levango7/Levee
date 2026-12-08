@@ -220,8 +220,8 @@ func TestGatewayRouterTablesCoverTheDocumentedServices(t *testing.T) {
 	// tree lost a resource; one arriving means the frontend contract grew —
 	// both need eyes here.
 	assert.Equal(t, []string{
-		"agents", "alerts", "audit", "auth", "changes", "conversation", "gates",
-		"groups", "system", "targets", "templates",
+		"agents", "ai-change", "alerts", "audit", "auth", "changes", "conversation", "gates",
+		"groups", "knowledge", "system", "targets", "templates",
 	}, resources, "RESTful resource families")
 }
 

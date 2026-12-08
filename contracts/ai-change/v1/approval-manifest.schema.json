@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Levango7/Levee/contracts/ai-change/v1/approval-manifest.schema.json",
+  "title": "AI Change Approval Manifest v1",
+  "description": "The deterministic artifact an approver authorizes. Any change to a bound execution input invalidates the approval.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "manifest_id",
+    "tenant_id",
+    "change_id",
+    "proposal_id",
+    "proposal_revision",
+    "proposal_digest",
+    "plan_hash",
+    "workflow_digest",
+    "rollback_digest",
+    "targets",
+    "target_snapshot_digest",
+    "policy",
+    "credential_refs",
+    "window",
+    "batch_policy",
+    "evidence_digest",
+    "created_at",
+    "expires_at",
+    "manifest_digest"
+  ],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "manifest_id": { "$ref": "common.schema.json#/$defs/resource_id" },
+    "tenant_id": { "$ref": "common.schema.json#/$defs/tenant_id" },
+    "change_id": { "$ref": "common.schema.json#/$defs/resource_id" },
+    "proposal_id": { "$ref": "common.schema.json#/$defs/resource_id" },
+    "proposal_revision": { "type": "integer", "minimum": 1 },
+    "proposal_digest": { "$ref": "common.schema.json#/$defs/digest" },
+    "plan_hash": { "$ref": "common.schema.json#/$defs/sha256_hex" },
+    "workflow_digest": { "$ref": "common.schema.json#/$defs/digest" },
+    "rollback_digest": { "$ref": "common.schema.json#/$defs/digest" },
+    "targets": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1000,
+      "items": { "$ref": "common.schema.json#/$defs/target" }
+    },
+    "target_snapshot_digest": { "$ref": "common.schema.json#/$defs/digest" },
+    "policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "policy_version",
+        "policy_digest",
+        "risk_level",
+        "risk_reasons",
+        "approval_tier",
+        "min_approvers",
+        "exclude_initiator"
+      ],
+      "properties": {
+        "policy_version": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "policy_digest": { "$ref": "common.schema.json#/$defs/digest" },
+        "risk_level": { "type": "string", "enum": ["low", "medium", "high"] },
+        "risk_reasons": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 }
+        },
+        "approval_tier": { "type": "string", "enum": ["standard", "high", "emergency"] },
+        "min_approvers": { "type": "integer", "minimum": 1, "maximum": 32 },
+        "exclude_initiator": { "type": "boolean" }
+      }
+    },
+    "credential_refs": {
+      "type": "array",
+      "maxItems": 64,
+      "items": { "$ref": "common.schema.json#/$defs/resource_id" },
+      "description": "Opaque credential references only. Secrets must never appear in a manifest."
+    },
+    "window": {
+      "anyOf": [
+        { "$ref": "common.schema.json#/$defs/operation_window" },
+        { "type": "null" }
+      ]
+    },
+    "batch_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["strategy", "batch_count", "max_concurrency", "failure_policy"],
+      "properties": {
+        "strategy": {
+          "type": "string",
+          "enum": ["serial", "parallel", "one-per-target", "canary", "rolling", "other"]
+        },
+        "batch_count": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "max_concurrency": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "failure_policy": {
+          "type": "string",
+          "enum": ["stop", "continue", "rollback", "manual"]
+        }
+      }
+    },
+    "evidence_digest": { "$ref": "common.schema.json#/$defs/digest" },
+    "created_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "expires_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "manifest_digest": { "$ref": "common.schema.json#/$defs/digest" }
+  }
+}

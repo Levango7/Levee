@@ -11,15 +11,15 @@ package audit
 // ("sort_key", "monkey") and broad suffix matching would over-redact
 // legitimate fields into useless audit records.
 //
-// Known limitation (documented, deliberately not fixed this round, in the
-// spirit of SA-011): secrets EMBEDDED IN VALUES — e.g. the error string
-// "auth failed for secret=hunter2" recorded by buildDetail — carry no key
-// context and can never be caught by key-name matching.
+// String values are also scanned for key/value assignments using the same
+// vocabulary, so error text such as "auth failed for secret=hunter2" cannot
+// bypass redaction merely because the secret was embedded in a value.
 
 import (
 	"encoding"
 	"encoding/json"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -55,6 +55,80 @@ var bareExactOnlyWords = map[string]struct{}{
 
 // redactedValue is the placeholder substituted for sensitive field values.
 const redactedValue = "[REDACTED]"
+
+var embeddedSecretAssignmentRE = regexp.MustCompile(`(?i)(["']?)([a-z_][a-z0-9_-]*)(["']?)(\s*(?::=|==|[:=])\s*)`)
+
+func redactEmbeddedSecrets(s string) (string, bool) {
+	heads := embeddedSecretAssignmentRE.FindAllStringSubmatchIndex(s, -1)
+	var out strings.Builder
+	last := 0
+	changed := false
+	for _, h := range heads {
+		start := h[0]
+		if start > 0 {
+			prev := s[start-1]
+			if prev >= 'a' && prev <= 'z' || prev >= 'A' && prev <= 'Z' || prev >= '0' && prev <= '9' || prev == '_' || prev == '-' {
+				continue
+			}
+		}
+		if !isSensitive(s[h[4]:h[5]]) {
+			continue
+		}
+		valueStart := h[1]
+		if valueStart >= len(s) {
+			continue
+		}
+		valueEnd := valueStart
+		closed := false
+		if s[valueStart] == '"' || s[valueStart] == '\'' {
+			quote := s[valueStart]
+			valueEnd++
+			for valueEnd < len(s) {
+				if s[valueEnd] == '\\' && valueEnd+1 < len(s) {
+					valueEnd += 2
+					continue
+				}
+				if s[valueEnd] == quote {
+					if valueEnd+1 < len(s) && s[valueEnd+1] == quote {
+						valueEnd += 2
+						continue
+					}
+					valueEnd++
+					closed = true
+					break
+				}
+				valueEnd++
+			}
+			if !closed {
+				valueEnd = len(s)
+			}
+		} else {
+			for valueEnd < len(s) && !strings.ContainsRune(" \t\r\n,;&}])", rune(s[valueEnd])) {
+				valueEnd++
+			}
+		}
+		if valueEnd == valueStart || valueStart < last {
+			continue
+		}
+		out.WriteString(s[last:valueStart])
+		if s[valueStart] == '"' || s[valueStart] == '\'' {
+			out.WriteByte(s[valueStart])
+			out.WriteString(redactedValue)
+			if closed {
+				out.WriteByte(s[valueStart])
+			}
+		} else {
+			out.WriteString(redactedValue)
+		}
+		last = valueEnd
+		changed = true
+	}
+	if !changed {
+		return s, false
+	}
+	out.WriteString(s[last:])
+	return out.String(), true
+}
 
 // maxRedactDepth bounds recursion through composites. Depth is the PRIMARY
 // cycle guard: the visited set only works for maps and pointers (value
@@ -174,9 +248,14 @@ func RedactStringMap(m map[string]string) map[string]string {
 			out[k] = redactedValue
 			continue
 		}
-		out[k] = v
+		out[k] = redactEmbeddedString(v)
 	}
 	return out
+}
+
+func redactEmbeddedString(s string) string {
+	red, _ := redactEmbeddedSecrets(s)
+	return red
 }
 
 // redactValueForKey redacts a single value given its key. If the key is
@@ -266,6 +345,9 @@ func redactReflect(v reflect.Value, depth int, visited map[uintptr]struct{}) (an
 		return nil, false
 	}
 	switch t.Kind() {
+	case reflect.String:
+		red, changed := redactEmbeddedSecrets(v.String())
+		return red, changed
 	case reflect.Interface:
 		if v.IsNil() {
 			return nil, false

@@ -4,6 +4,258 @@
 
 ## [Unreleased]
 
+### 修复（配置 knob 裁决：接 lock.ttl + 删 audit.hash_chain/worm_storage）
+
+- `lock.ttl` **接线**：`buildEngineServeOptions` 传 `wiring.WithLockTTL(cfg.Lock.TTL)`（选项早已存在，serve 未传）；配置默认 `lock.ttl` 由 1h 改为 **5m 对齐引擎原硬编码 `DefaultLockTTL`**——TTL 是崩溃安全界（per-run runner 按 TTL/3 续期），默认行为零变化，显式设值自此生效。lock 守卫登记随之清空（保留以约束未来字段）。
+- `audit.hash_chain` / `audit.worm_storage` **删除**：哈希链与 WORM 保证本就无条件启用（`internal/audit.HashChainBuilder` / `internal/state/migrate.go worm_prevent_*`），两 knob 是 no-op 且误导（读者以为可关防篡改）；删除后保证不可关闭，对招标 M-02 防篡改有利。tender 证据包引"WORM＋哈希链"保证、未点名 knob。`audit.retention_days` **保留登记**——它是招标 M-02 留存声明的配置面，但留存清理特性未实现（证据包标"留存期声明未核查"），删除会隐藏该缺口。
+- `executor.*` 七 knob 保留登记：其消费面（`batch.PoolTuningConfig`、`channel.Limiter` 三级限流）本身未在 serve 构造，接 knob 须先做子系统集成，非机械接线，留 owner 立项。
+
+### 修复（配置 knob 裁决：删 Lock.RetryInterval / Lock.MaxRetry）
+
+- `lock.retry_interval` 与 `lock.max_retry` 两个配置 knob **零消费方**，且**无可附着的重试循环**——`lock.Acquire` 得 `ErrLockHeld` 即返回，无重试路径（`internal/engine/closure.go:614` 直接传播错误）。knob 承诺一个不存在的特性，误导操作者以为可调配锁重试。删除（config 结构/校验/默认/env 绑定、lock 守卫登记与地板、config_test、config.example.yaml、configs/config.yaml 同步）。
+- `lock.ttl` **保留登记不接线**：配置默认 1h 而引擎硬编码 5m（`internal/wiring/wiring.go:86`）且 per-run runner 续期，接线会把崩溃后锁滞留窗口从 5m 放到 1h，属行为变更，留 owner 裁决。`audit.hash_chain`/`worm_storage`/`retention_days` 触及招标 M-02，`executor.*` 与计划驱动并发语义重叠或需深层接线——均留 owner。
+
+### 修复（死契约面删除：proto 两死字段）
+
+- 承接死面审计，删除 `proto/levee.proto` 两个零消费字段：`ApplyResponse.plan`（四个 `&pb.ApplyResponse{` 构造器均不设 `Plan`，全仓零 `GetPlan()` 读取方，`cmd_apply.go` 只读 `RunId`/`Success`/`Message`/`Change`）与 `GetLogsRequest.until`（`GetLogs` 服务从不读 `Until`，REST 日志处理器只复制 `change_id`/`run_id`/`levels`/`since`/`limit`）。`internal/grpc/pb/levee.pb.go` 以钉版 protoc 27.0 重生成（字节一致）。被删字段本就零写入方，protojson 从不发送，线上字节不变。字段号留空隙不复用。
+- 审计同时澄清：前端 `ListChangesParams`/`StartChangeResponseDTO`/`ListTargetsParams`/`DiagnosticFindingDTO`/`StepRowDTO` 五导出**非死**——它们被 `index.ts` 内导出的 `changesApi`/`targetsApi`/`diagnosisApi`/`batchApi` 消费（视图真实调用），朴素「零外部 importer」判据是假阳性，不予删除。
+
+### 修复（死契约面删除：proto 六死字段 + 前端三死导出）
+
+- 承接上批「死契约面诚实化」守卫，本批把已钉死的死面**删除**（wire 契约收缩，线上字节不变——被删字段本就零写入方，protojson 从不发送）。`proto/levee.proto` 移除六个字段：`ListChangesRequest.sort_by` / `sort_order`（网关刻意不解析 sortBy/sortOrder）、`RetryHostRequest.clear_state`（`cmd_retry.go` 不带它）、`Plan.estimated_duration` / `potential_conflicts`、`Batch.wait_after`。`internal/grpc/pb/levee.pb.go` 以钉版 protoc 27.0 + protoc-gen-go v1.36.12 + protoc-gen-go-grpc 1.6.2 重生成（字节一致，proto regenerate 检查通过）。
+- `web/src/api/index.ts` 移除三个零调用方的导出：`agentsApi` / `alertsApi` / `RemoveAgentReply`。`AgentRecord` 与 `AlertStatusReply` **保留**——它们是 `wireContract.spec.ts` 钉住的 DTO 契约（agents.rootDto / alert-status.dto），非死导出。
+- 守卫由「钉住死面仍在」改写为「钉住死面已删、不得复现」：`internal/grpc/proto_dead_fields_guard_test.go` 与 `web/src/api/dead_api_cluster_guard.spec.ts` 均改缺席断言 + 已用锚点证非空。`docs/levee-api.md` 与 `web/src/types/levee.ts` 的 Plan/Batch 注记同步为「字段已删」口径。
+
+### 测试（tenant 隔离服务层 e2e）
+
+- 新增 `internal/grpc/tenant_isolation_e2e_test.go`：两个租户各经 `TenantStore`（resolver 启用）seed 一条 run，断言 `ChangeService.ListChanges` 在各自上下文下只见本租户 run（交叉不可见），且 `GetChange` 跨租户读被拒绝。store 层隔离此前已由 `internal/tenant/store_test.go` 十族全覆盖，但服务层跨租户读隔离无测试钉住——服务方法若读 base store 或把 tenant 从上下文丢掉，会在 store 层全绿时返回另一租户的行。本测钉住服务→store 的 scoping 缝（全 wire 路径 tenant 绑定 token → gRPC metadata → resolver 由 auth 层覆盖，不重复）。
+
+### 修复（CI 稳定性：插件重启测试的句柄复用假失败）
+
+- `TestSandboxRestartReplacesJobObject` 在 windows-latest 上把 `oldJob != newJob` 当作「旧 job 已替换」的证据，但 Windows 会复用已关闭的句柄数值——实测 `old == new == 0x314`，测试假红（PR #515 的纯文档改动被它挡住）。改为用 `DuplicateHandle` 钉住旧 job 对象，重启后用 `IsProcessInJob` 断言替换进程不在旧 job、在新 job；仅在句柄值未被复用时再断言旧句柄已关闭。产品重启逻辑未改，本批只修测试断言。
+
+### 测试（approval-expiry 生命周期 e2e）
+
+- 新增 `internal/grpc/approval_expiry_e2e_test.go`，补上此前只有单测覆盖的跨服务链：一条 `ExpiresAt` 已过的 pending high 审批 → `ExpirySweeper.SweepOnce` 持久化为 `StatusExpired` → 对过期记录 `Approve` 必报错（过期审批不可再被决定）→ `ChangeService.ApplyChange` 拒绝（运行永不达 `StatusApproved`）。生产已接 `ExpirySweeper`（`cmd_serve.go`），此前无 e2e 钉住「过期即不可授权」。
+- 必要的共享夹具修复：`kickoffStoreAdapter.ListPending` 此前手工映射丢 `ExpiresAt`，使 `CheckExpiry` 对零值跳过、每个 pending 记录看起来永不过期；改走 `approval.ApprovalFromState`（与 `Get` 同口径）让过期时间往返。变异验证：回退该映射 → e2e 转红。
+
+### 修复（死契约面诚实化：proto 死字段 + 前端死 API 簇）
+
+- 六个 proto 字段声明了但**零 Go 读写方**：`ListChangesRequest.sort_by` / `sort_order`（网关刻意不解析 sortBy/sortOrder 查询参数）、`RetryHostRequest.clear_state`（`cmd_retry.go` 构建请求不带它）、`Plan.estimated_duration` / `Plan.potential_conflicts`、`Batch.wait_after`。新增 `internal/grpc/proto_dead_fields_guard_test.go` 扫描 cmd/+internal/（排除生成 pb 与测试）断言六字段名零出现，带已用字段锚点证非空。**不删字段**（wire 契约变更属 owner 决策，须同批重生成 wire.json 与前端守卫）；proto 源文件不加注记——CI 的 proto regenerate 检查强制 pb 与 proto 字节一致，本机 protoc 缺官方 well-known include 无法重生成，故注记面由 Go 守卫承担。
+- `web/src/api/index.ts` 五个导出零 importer：`AgentRecord` / `RemoveAgentReply` / `agentsApi` / `AlertStatusReply` / `alertsApi`（AlertsView 走 `composables/useAlertStream.ts` 的 SSE，非 alertsApi）。新增 `web/src/api/dead_api_cluster_guard.spec.ts` 扫描 web/src（排除定义文件与测试文件）断言五符号零 importer，带已用 API 锚点证非空。**不删导出**（REST `/agents` 端点仍存在，删除属 owner 决策，须同批重生成 wire.json 快照）。
+
+### 修复（verify.prometheus_url 死键接线）
+
+- `verify.prometheus_url` 此前是被解析、文档化但**零生产读取方**的死键（#507 登记为已知未接线，#508 把错误串改指 `--engine-gate-prometheus` 旗标）。本笔把它接成生效配置来源：`cmd/levee/cmd_serve.go` 新增 `resolveGatePrometheusURL`——`--engine-gate-prometheus` 旗标显式优先，`verify.prometheus_url` 配置文件回退，均空则 slo 门禁继续失败关闭；解析结果同时喂给引擎侧 `wiring.WithGatePrometheusURL` 与 REST 网关侧 `grpc.NewGateService`（此前两处都只消费裸旗标）。`cmd/levee/verify_config_wiring_test.go` 移除 `Verify.PrometheusURL` 的「已知未接线」登记（字段已接线），并新增 `TestResolveGatePrometheusURL` 钉住优先级（旗标赢 / 配置回退 / 均空→空）。
+- 三处 slo 错误串与 `internal/engine/step_gates.go` 两处注释同步改指双来源（`--engine-gate-prometheus` 或 `verify.prometheus_url`），五处测试断言同步更新；`docs/gates.md` 的配置指针与错误串引用同步订正（`verify.prometheus_url` 不再是「无消费者」，:179 对旧错误串的引用同时消 stale）。
+
+### 修复（死导出 API 诚实守卫：五族零生产调用方）
+
+- 五族导出的生产 API 编译并自带测试，但**零生产调用方**——读者会误以为已接线/已注册。新增五个守卫各钉一族（均不改生产代码）：`internal/permission` 的 8 个 Check* 便捷包装 + `AllowAny`/`AllowAll`（真实授权路径是 `Check`/`Allow`）；`internal/alert` 的 Nagios/Zabbix 适配器（生产只注册 prometheus/custom）；`internal/notify` 的 `RollbackNotifier.NotifyTriggered`/`NotifySucceeded`（回滚通知只覆盖失败/部分失败）；`internal/verify` 的 18 个选项构造器（门禁恒跑默认值，已用的 `WithSLOSource`/`WithSLOTimeout` 等除外）；`internal/conversation` 的 `IMAdapter.BroadcastToChannel`/`SendCardToChannel`（平台不主动推送）。接线/注册任一者均是产品决策，本批只登记死状态防静默复辟。
+
+### 修复（verify/tracing 死字段登记与文档订正）
+
+- `verify.prometheus_url` 是死字段：`VerifyConfig.PrometheusURL` 被解析并文档化（`config.example.yaml`），但**零生产读取方**——SLO 门禁运行时的 Prometheus 地址来自 `--engine-gate-prometheus` 旗标（`cmd_serve.go` → `wiring.WithGatePrometheusURL`），不是这个配置键。新增 `cmd/levee/verify_config_wiring_test.go` 反射登记该字段为「已知未接线」防静默复辟；`docs/gates.md` 两处把 `verify.prometheus_url` 写成生效配置键的假声明订正为指向旗标。**未做**：运行时错误串（`internal/engine/step_gates.go`、`internal/grpc/rest_gate.go`、`internal/wiring/plan.go`）仍指向该死键——它们被 `gate_executability_test` / `gate_position_wiring_test` / `plan_gate_refusal_test` 钉住，改动须 owner 拍板（接线该键或改串指向旗标），本笔只在板面登记此 follow-up。
+- `tracing.endpoint` 是「plumbed but ignored」字段：`cmd_serve.go` 把 `cfg.Tracing.Endpoint` 传入 `tracing.Config`，但 `internal/tracing` 包内零读取方（`tracing.go` 注释自承「reserved for the future OTLP exporter and ignored」）。新增 `internal/tracing/endpoint_unwired_guard_test.go` 钉住包内零读取；`docs/deployment.md` 把 `endpoint` 列为生效旋钮的表述订正为「为未来 OTLP 预留、当前被忽略」。不实现 OTLP（产品决策）。
+### 修复（slo 门禁错误串指向死配置键）
+
+- 三处 slo 门禁错误串此前指向 `verify.prometheus_url`——一个被解析、文档化但**零生产读取方**的配置键（上一笔已登记为已知未接线）。真实来源是 `--engine-gate-prometheus` 旗标（`cmd_serve.go` → `wiring.WithGatePrometheusURL` 供引擎，`grpc.NewGateService` 供 REST 网关）。本笔把错误串与注释改指旗标：`internal/engine/step_gates.go`（错误串 + 两处注释）、`internal/grpc/rest_gate.go`、`internal/wiring/plan.go`（去掉死键、保留旗标）。同步更新五处测试断言（`gate_executability_test`、`gate_position_wiring_test`、`step_gates_test`、`plan_gate_refusal_test`）。零行为变更——只改措辞，判定逻辑与失败关闭语义不变。
+
+### 修复（配置面与文档的「假旋钮 / 陈旧调用」诚实化）
+
+- `lock.*`（`ttl` / `retry_interval` / `max_retry`）与 `executor.*`（`default_concurrency` / `max_concurrency` / `connect_timeout` / `exec_timeout` / `rate_limit.{per_target,per_channel,global}`）共 11 个旋钮在加载时被校验、默认化与 `LEVEE_*` 环境绑定，但**零生产消费者**——锁管理器硬编码 `DefaultTTL = 1h`，执行器用自有默认值。新增 `cmd/levee/lock_config_wiring_test.go` 与 `executor_config_wiring_test.go` 反射枚举各自配置面并登记「已知未接线」及理由，防静默复辟；不接线、不删字段（接线是产品决策）。
+- `docs/opsmesh-integration-design.md` 的 `levee alert …` CLI 块五处旗标与真实注册不符（`--port`→`--addr`、`--status`→仅 `--server`、`silence` 叶子→`silence add` 子命令、`--days`→`--server/--limit`）；订正并把该文件加入 `cli_reference_flags_test.go` 的扫描列表（此前无任何 CI 打开过它）。
+- 新增诚实守卫钉住「无生产调用方」现状：`internal/approval/setconfig_unwired_guard_test.go`（`LevelManager.SetConfig` 仅测试调用，docgen 生成的审批级表据此声称默认值即真实行为）与 `internal/lock/production_callers_guard_test.go`（`CheckAndAcquire` / `CleanExpired` 仅测试调用，包文档宣传的预检与过期清扫生产从不运行）。守卫变红即要求同步重生成文档，不擅自接线。
+
+### 修复（StartChange 并发用例的异步窗口）
+
+- `TestStartChangeConcurrentSameKeyExecutesOnce` 不再在 12 个 `StartChange` 返回后立刻断言 engine 调用次数：`StartChange` 先返回 202、执行在 goroutine 里，macOS 负载下 goroutine 可能尚未到达 engine（实测一次 expected 1 / actual 0，rerun 转绿）。改为 `require.Eventually` 等 engine 到达，并在执行结束后再钉 exactly-once（1）；本机 50 次连跑通过。
+
+### 修复（alert CLI 远端调用无超时 + 非法 server URL 可 panic）
+
+- `levee alert list` / `silence add` / `silence remove` / `history` 使用 `http.Get` / `http.Post` / `http.DefaultClient`：默认客户端没有超时，网关半开时命令会无限挂起。现统一走包内 `alertHTTPClient`（30s，与 knowledge CLI 对齐）。
+- `silence remove` 的 `http.NewRequest` 错误原先被丢弃；`--server` 非法（如 `http://[::1`）会得到 nil request，随后客户端调用 panic。现在显式返回 `build request` 错误。新增超时与非法 URL 回归测试。
+
+### 修复（alert silence add 的远端响应错误被吞）
+
+- `levee alert silence add --server` 在 201 响应体无法解码时原先打印 `{"data": null}` 并以 0 退出——规则可能已在网关上创建，却没有任何失败信号；非 201 错误路径的 body 读取错误也被吞成空消息。现在 `io.ReadAll`、`json.Unmarshal` 与错误体读取失败均返回显式错误。新增远端 add happy-path 与不可解码 201 的回归测试。
+
+### 修复（audit export CSV 的写错误被吞）
+
+- `levee audit export --format csv` 原先 `defer csv.Writer.Flush()` 不检查 `Error()`：底层 writer 在 Flush 时失败（磁盘满、管道断开）仍返回成功并留下截断文件。现在 Flush 后显式检查并返回错误；新增失败 writer 回归测试与 detail 含逗号/引号/换行的转义回归测试。仅错误路径与测试，不改 CSV 列与输出内容。
+
+### 修复（发布镜像 latest 只跟稳定 tag）
+
+- `release.yml` 的 image job 原先把 `:latest` 无条件推到每个 tag，切 `v1.27.0-rc.1` 时 GHCR `latest` 被 RC 覆盖。现由 `scripts/release_image_tags.py` 计算 tag 列表：`latest` 只在 ref 不含 `-`（稳定版）时追加；脚本带 5 条单测。已发布的 RC 不追溯重打 latest，下一个稳定 tag 纠正。
+
+### 修复（编译期类型表补全：10 个动作退出豁免）
+
+- `internal/dsl` 的动作签名表此前对 10 个可执行动作（`file.template`、`pkg.remove`、`user.add` / `user.remove` / `user.modify`、`svc.start` / `svc.enable` / `svc.disable` / `svc.reload`、`shell.script`）只登记豁免、不做编译期参数类型检查，错误参数类型推迟到运行期才暴露。本笔按各模块运行时校验器补齐签名并清空豁免注册表（保留机制供未来动作使用）。签名推导：`file.template` 收 src/dest/mode/owner/group（`vars` 为异构 `map[string]any`，类型系统无 any 值 map 且空 map 字面量会被 `TypeMap` 误拒，留运行时）；`user.*` 的 `groups` 为 `string | []string` 联合，类型系统无联合类型，留运行时；`uid` 按规范为 int（弱兼容收数值字符串）。**未做**「拒绝未知参数」（行为变更，另立项）。
+- 新增守卫测试：`TestCheckCompletedActionsRejectWrongUidType` / `TestCheckCompletedActionsAcceptCorrectTypes` 证明补全的签名非空键（能拒错的 `uid` 类型、能收正确类型，含弱兼容数值字符串）；ratchet 的豁免注册表现为空。
+
+### 修复（配置守卫：审计旋钮「已知未接线」入账）
+
+- `cmd/levee/d11_config_wiring_test.go` 新增审计配置面守卫：反射枚举 `AuditConfig` 全部字段，每个字段要么被生产代码消费、要么登记进 `knownUnwiredAuditConfig` 并写明理由。实测 `hash_chain` / `worm_storage` / `retention_days` 三个旋钮均被加载时校验、默认化与 `LEVEE_*` 环境绑定，但**零生产消费者**——审计哈希链由 `internal/audit.HashChainBuilder` 无条件构建、WORM 由存储层触发器（`internal/state/migrate.go` `worm_prevent_*`）无条件强制、留存无老化/清理消费者。接线或删除是产品决策（改变防篡改保证、触及招标 M-02 审计留存要求），本笔只登记「已知未接线」防静默复辟，不接线、不删字段。
+
+### 文档（卫生订正）
+
+- `internal/errors/errors.go` 与 `internal/plan/targetcaps.go` 三处注释指向的「blocked-items E-3」已过期（E-3 现指插件动作三态分类）；订正为自足陈述：LE107 于 2026-10-31 撤回、无待办行承接。
+- `docs/mvp-tasks.md` 附录B 周次表由 12 周基线改为方案 B 的 16 周（W1-W4 缓冲 + W5-W16 各阶段后延 4 周），第 5 章里程碑周次同步（M1→W8、M2→W11、M3→W14、M4→W16），并注明第 3 章任务表周次列保留基线编号；`docs/review-report.md` P1-05 残留销账。
+- `scripts/check_blocked_items.py` 的行数注释由过期的「14 行」订正为实测 23 行。
+
+## [v1.27.0-rc.1] - 2026-12-05
+
+> **发布状态：预发布（release candidate）。** 用于受控试点/POC，不是 GA；A-4 裸机安装、A-5 多节点浸泡与 D-2 运营资产仍未闭合。
+
+### 修复（CI 稳定性：插件沙箱重启用例）
+
+- `TestSandboxRestartReplacesJobObject` 改为 `AppendHostEnv` 注入 marker 变量，不再用只含 marker 的 stripped env 启动 `cmd.exe`；等待窗口从 10s 放宽到 20s。现象是 windows-latest 上 `Condition never satisfied`（本机 50 次连跑通过，旧 runner 曾通过）；产品重启逻辑未改，本批只修测试载体。
+
+### 修复（Repro Probe 自身状态泄漏，非产品缺陷）
+
+- `browser-check-probe.sh` 现在每轮启动全新 mock gateway。gateway 是有状态的：7z 用例在 round 1 把 `run-1004` 从 `approved` 改成 `running`；复用进程时 round 2 起打开的是已开始的变更，`开始执行` 按钮自然不存在。2026-11-28..12-03 连续 5 天的 `run-1 全过 / run-2..5 同一行失败` 是这个状态泄漏，不是 disabled 按钮竞态；master 上 `7123318` 的 enabled 等待修不了它。
+- 失败分类从裸 `grep "settle"` 收窄为 `settle timeout after`，避免普通断言失败被误记成模式 A。结构守卫新增“每轮隔离 gateway”与精确 settle 判据两条断言。
+
+### 新增（P0-4：学习候选人工策展）
+
+- 反馈学习不再把单次成功直接写成正式知识：成功只生成 `pending` 候选及适用条件、来源证据；只有人工发布后才进入推荐 KnowledgeBase。旧版快照中的自动学习模式升级时隔离为待审候选，不再自动恢复为正式知识。
+- 候选状态机覆盖 `pending/published/rejected/rolled_back`：发布版本递增，回退立即从推荐目录移除，完整保留操作人、理由、时间与历史；写决策必须携带 `expected_version`，过期请求返回 409；快照写盘失败不得报告成功，内存/KB 补偿后重启不得复活已撤销知识。失败/回滚作为负样本独立保留，不生成正样本。
+- 新增 `GET /api/v1/knowledge/candidates`、`GET .../negative-samples` 与 `publish/reject/rollback` 路径；`levee knowledge list/show/publish/reject/rollback/negative` 走同一在线学习者，不在运行中的服务背后改写 `feedback.json`。
+- 新增 `knowledge:curate` 权限，读候选需 `view`，写决策需策展权限；`service:` 身份不得代替人类做最终发布。候选决策目前持久化于学习快照，**未接入防篡改审计哈希链**，不把该快照当作审计权威。
+
+### 新增（P0-3：AI ChangeProposal 接收与真实 Change/Plan）
+
+- `POST /api/v1/ai-change/proposals`：持久 `ai_proposal_acceptances`（tenant+proposal_id+revision 唯一、idempotency key 唯一、编译租约+fencing），同键同内容重放返回同一 Change，同键异内容 409；`GET .../{proposal_id}?revision=` 返回当前 Acceptance。
+- 接收后走真实 `CreateChange → PlanChange`：创建 draft Change 并持久计划/审批链，不自动批准、不自动执行；无执行引擎或计划失败时返回 `state=needs_repair`，不伪造 `plan_hash`、审批或 `manifest_digest`。
+- 仅接受绑定到 `service:opsmesh` 的**静态命名令牌**（OIDC/session/dev-mode 同名字符串一律拒绝），且该凭据只能访问 `/ai-change/proposals` 的 REST 读写，其他 REST 与全部 gRPC RPC 均 403。租户以凭据绑定值为准，`X-Tenant-ID` 与 payload tenant 必须一致。普通用户 JWT 被拒绝；生产 mTLS 证书 claim 映射仍未实现。
+- **审批下限不可降级**：`route=levee` 一律要求 `approval.level=high` 且审批人必须是人类身份；`emergency` 快速单人通道不能替代 high 双人审批。该下限写入 Run 参数，后续直接 `PlanChange` 也必须服从；审批链缺失时重放保持 `needs_repair`，不会“洗成” draft_created。
+- **重放与审计**：已接受提案即使之后过期，同 digest 重放仍返回原回执；`ai_proposal_acceptances.proposal_payload` 保存精确原文快照（查询接口不回吐）。租户 purge 会清理随 Change 一起删除的 acceptance，保留仍受证据保护的 Change 记录。
+- **状态与存储**：Acceptance 补齐 `rolled_back`/`rolled_back_partial`/`rollback_incomplete`/`interrupted`/`archived`，不再把终态误报为 draft_created；新增真实 PostgreSQL accept/lease 测试，schema/truncate/tenant 清单纳入新表。
+- **凭据材料过滤**：在 URL userinfo 之外新增 CLI `-p`/`--password`/`--token`/`--api-key`、`password=`/`token=`、`Authorization:`、AWS AKIA 与 JWT 形态检测，覆盖 YAML 内嵌命令。
+- 修复 `wiring.RunEventStore` 隐藏可选持久能力的问题：服务层此前对经事件漏斗包装的 SQLite store 误报“不支持持久提案”，现已显式转发并加回归测试。
+- `plan_hash` 在 Acceptance 中为持久计划工件的裸 SHA-256（64 位 hex），与 LEVEE 内部执行绑定的 `v2:<sha256>` 分离，避免跨产品契约被内部前缀破坏。
+- Schema：SQLite/PG 均升到 v13（`ai_proposal_acceptances`，含原始提案快照）；新增 `ProposalAcceptance` Go 类型、schema 校验与官方路径文档。
+
+### 新增（ai-change/v1 ChangeProposal 正本实现）
+
+- `contracts/ai-change/v1` 新增 Proposal Go 类型、JCS `proposal_digest`、封闭 schema 与语义校验：revision、目标环境/唯一性、过期证据、路由和凭据材料均可机器判定；官方样例摘要固定为 `a8c4f6db5dd3fc42b75ac8919553945d28e3397e1b8bae6e2b306432e03ce22e`。
+- `ParseChangeProposalForLEVEE` 只接受 `route=levee`，OpsMesh 本地提案仍可保留 `opsmesh_local`；缺证据、过期、连接串凭据/私钥、未知字段与重复键均有明确错误，不能进入后续治理。
+- 与 OpsMesh builder 联调验证真实生成的 `workflow_draft` 可由 LEVEE DSL 解析器读取；P0-3 的提案接收端点、持久 outbox 和高危提交链不在本切片范围内。
+
+### 文档（对外第一身份复核 D-01：改为「跨资产高危变更治理」）
+
+- **复核对象**：`docs/product-positioning.md` v1.2 的 D-01 裁决（2026-11-10 市场扫描，master `a148c4c`，PR #339）——当时把对外第一身份定为「数据库变更发布与治理核」。
+- **依据一（招标条款结构）**：仓外招投标要求登记册的 M 区（2026-11-10 公开资料调研）共 13 条市场惯例，其中 **12 条与 SQL 审核无关**（信创适配 / 等保审计 / MFA 三权 / 密评国密 / 4A 操作录像 / 集成对接 / 高可用容灾 / 性能容量 / 离线部署 / 服务条款 / 资质案例 / 浏览器兼容），**只有 M-13 一条是 SQL 审核平台类**；且 M-13 原文把 CloudDM、Archery、Yearning、Bytebase、SQLE 写作「**生态参照**」，不是竞争目标。⇒ 第一身份被定在了 13 条里的第 13 条。
+- **依据二（本仓 CHANGELOG 的四次独立复核）**：v1.2 定档之后，四个不同批次各自记下了同一类结构性缺口——`:632`「**而执行面只有 `mysql.query`**」、`:705`「**一个数据库变更的事实散在四处**」、`:770`「**云原生侧真正空着的是「高危动作级变更的审批·回滚·举证」**——声明式交付归 ArgoCD/Flux，观测归 Prometheus/Zabbix/ELK，**没人管谁批谁回滚**」、`:777`「"信创 / ARM / 云原生"三类落地条件**一直没有成文清单**」。⇒ `:770` 那句就是本次复核结论的原始表述，由项目自己写下。
+- **依据三（原观察成立、推论不成立）**：D-01 的原观察「standalone 的「变更治理」品类没有采购词汇」是对的；但由此推出的「所以第一身份是数据库变更」不成立——采购词汇确实存在，只是不以一个品类名出现，而是分散在 M-01…M-12 这 12 条条款里，而这 12 条共同定义的产品形态**就是**高危动作管控。品类名不需要自己造，条款会替你定义它。
+- **依据四（仓内已自认）**：`docs/project-status-2026-11.md` §4.2「**定位与"签单"之间的那一步还没走完。** 定位讲的是产品是什么，**没有讲它替代谁、成本差在哪、谁先买**」；而「数据库变更发布与治理核」的替代对象有五个名字，「跨资产高危变更治理」的替代对象是清楚的（堡垒机 ＋ 运维审计 ＋ 配置管理 ＋ 数据库审核各做一半，LEVEE 合在一条审批链上）。
+- **改什么**：`README.md` 定位段、`docs/product-positioning.md`（§1 对外身份、§2「是」表新增「跨资产高危变更治理」行并把「审核楔子」降为「内置 SQL 审核能力」、§5.1 新增 M 区 13 条对照、§7 加复核指引、版本 v1.3→v1.4）、`docs/levee-api.md` 4 处、`docs/cli-reference.md` 1 处、`docs/quickstart.md` 2 处、`docs/tender-evidence-pack-2026-11.md` 的 M-13 行（投标话术，不改则与定位不一致）、`docs/demo-sql-review-chain.md` 1 处、`docs/product-roadmap.md` / `docs/project-status-2026-11.md` / `docs/blocked-items.md` 各追加一条复核记录（**不改历史记录**）。
+- **不改什么**：**代码零改动**——`internal/sqlreview/**` 一行不动（20 条规则、PG 方言审核、plan 期审核门禁行为全部保持）；`levee sqlreview` / `levee dbchange` 的 CLI 契约与 API 不变；`dbchange` 这个交付物仍叫「数据库变更发布单」（**功能名 ≠ 产品身份**）；GitHub topics 不动（`sql-review` / `change-management` 都仍准确）；CHANGELOG 历史各段一律不改。
+- **诚实边界**：① 仓外登记册的 R 区（真实标书原文/评分表）**至今为空**，本次复核建立在**市场惯例层**，不是某份具体标书；② **D-01 的裁决与 M 区调研同为 2026-11-10**——本次复核**不是「市场变了」**，而是「同一批资料被结构化登记后，权重结构才浮出水面」，若原裁决当时掌握了本次未见的信息则结论要重估；③ 若某份标书明确要求「SQL 审核平台」并给出规则库条数等分值，**结论要重算**；④ 定位文档版本号机制本身即退路：v1.4 随时可改回 v1.3，改动只在文档与仓库元信息，回退成本约一个 PR。
+- **仓库元信息同步**：GitHub 描述去掉「对外首面是数据库变更发布与治理核（SQL 审核）」半句，改为直接陈述高危变更治理定位；**topics 不变**。
+
+### 文档（代码规模与版本口径改为实测生成，杜绝再漂移）
+
+- **代码规模占比改为自动生成**：README 与 `docs/product-positioning.md` 里"编排相关包占多大比例"原先是手写数字，已漂移过两次且两份文档互相矛盾——README 写 `16%`（实测 8 个包 15,256 行 / `internal/` 96,358 行 = 15.8%），定位文档写"约三成"，而同一棵树上相差近一倍。现由 `internal/docgen` 新增的 `code-scale` 块实测生成，两份文档嵌入**同一个渲染器**的同一段正文，从结构上不可能不一致。
+- **口径与历史数字可比**（实测反推确认，非推测）：历史数字测于 `378f186`（2026-10-02），当时递归物理行 96,125 ≈ 声称的 96,358，编排 8 包 15,211 ≈ 声称的 15,256，占比同为 15.8% ⇒ 历史口径是**递归、含空行的物理行**。生成块沿用该口径，并**递归进子包**（`channel/ssh`、`channel/winrm`、`channel/local`、`diagnosis/llm_diag`、`diagnosis/topology`、`executor/sqlguard`、`grpc/pb`、`itsm/jira`、`notify/chatopsbridge`、`recommend/feedback` 都是独立子包，只数包直属文件会漏掉约五分之一）。
+- **README 当前版本修正为 v1.26.1**（原先写 v1.25.0，而已发布的最新 tag 是 v1.26.1）。
+- **新增版本门禁规则 5**：`scripts/check_release_versions.py` 现在校验 README 的"当前版本"行必须等于**远端最新已发布 tag**，版本漂移即 CI 红。原先 README 的版本号是全仓唯一无人校验的版本声称——它漂移了两次都没人发现。
+- **仓库元信息同步当前定位**：GitHub 仓库描述由 2026-08 的旧口径"服务器自动运维工作流"改为高危变更治理定位（当时并保留"对外首面是数据库变更发布与治理核"，该半句在同日的后续复核中已按「对外第一身份复核 D-01」条目调整）；补 12 个 topics（`change-management` / `sql-review` / `database` / `mysql` / `postgresql` / `sre` / `devops` / `audit` / `rollback` / `approval` / `compliance` / `infrastructure`），此前 topics 为空、描述与 README 首屏的定位不一致。
+- **配套改动**：`internal/docgen` 的块渲染器改为接收仓库根（新增的 code-scale 块需要读盘统计），既有渲染器签名同步调整；新增 `internal/docgen/codescale_test.go`。
+- **守卫的性质**：code-scale 块**不断言「提交态 == 当前树」**。它测量的是 `internal/` 的规模，因此任何触及 `internal/` 的 PR 都会让它与当前树不一致；若按此断言，master 一旦并入他人提交，PR 就会红，而作者无法预知 merge commit 的树内容——这是一个作者修不了的假警报（本次实测踩到：master 并入 4 个提交后该断言转红）。守卫改为断言真正要保证的两件事：**两份文档携带的 code-scale 文本完全相同**（同一渲染器，同源，不可能矛盾）与**块内容自洽**（占比由两个来源数算出、编排包名单在正文里）。数字本身是测量快照：CI 的 docs-regenerate 作业每次运行都会重写它，块内也写明了刷新命令。
+
+### 修复（旧库升级：2026-08-25 前的部署升不到 schema v6）
+
+- **根因**：`inventory_groups` 与 `targets` 两张表由 `d2aa3c5`（2026-08-25）引入 `schema.sql`，但前向迁移链从未 CREATE 过它们——它们只存在于"由 schema.sql 全新建库"的部署里。而 v6 迁移无条件 `ALTER TABLE inventory_groups/targets ADD COLUMN tenant_id`，不检查表是否存在。⇒ 任何 2026-08-25 之前建立的库升到 v6 必失败：`apply migration v6 (...): SQL logic error: no such table: inventory_groups (1)`，服务无法启动。
+- **修法**：在**被 ALTER 的那一步最前面**插入幂等 `CREATE TABLE IF NOT EXISTS`，用 `d2aa3c5` 引入时的原始形状（**不含 `tenant_id`**），让该步自己的 ALTER 去加那一列——CREATE 与 ALTER 组合出的形状与 `schema.sql` 完全一致，且不触发 `duplicate column name`。表级约束（`UNIQUE (hostname, port)` 与 `FOREIGN KEY`）随 CREATE 一并建立：前者是 `ErrDuplicateTarget` 检测的依据，后者是组删除置空引用的依据，二者都不在列形状检查的覆盖范围内。
+- **为什么改已发布的步骤是安全的**：任何 recorded version ≥ 6（SQLite）/ ≥ 5（PG）的库必然已经拥有这些表——能通过这一步就意味着它的 ALTER 成功执行过，而 ALTER 的前提就是表存在。且迁移按 version 跳过已应用步骤，这些库不会重放它。
+- **PostgreSQL 同型修复**：PG 迁移链里 `inventory_groups`/`targets`/`run_assignment` **三张表都没有 CREATE**（`run_assignment` 由 `e18dc0d` 于 2026-09-10 引入 `pgschema.sql`，同样只对新库存在），而 PG v5 会 ALTER 这三张表。一并补齐，DDL 用 PostgreSQL 方言（`JSONB`/`BOOLEAN`/`TIMESTAMPTZ`，`inventory_pg.go` 依赖 `$6::jsonb`）。`run_assignment` 的 CREATE 不带 result 域 CHECK——该约束归 v10 步骤所有。
+- **补建缺失索引**：`idx_targets_group` / `idx_targets_status`（SQLite）与另两个 assignment 索引（PG）此前只存在于 schema 文件、迁移链从未创建，修复后老库升级不会缺失（否则按 group/status 过滤目标机会退化为全表扫）。
+- **修正 v1 fixture**：`internal/state/legacy_v1_test.go` 的 v1 fixture 此前**手写包含**那两张表，而真正的 v1 库（初始提交 `fd6bf45` 的 `schema.sql`）只有 9 张表——这份"不忠实的 v1 fixture"正是掩盖该缺陷的原因。已删除两表并改写文件头注释。
+- **新增用例**：9 个（SQLite 7 + PostgreSQL 2）。含 pre-inventory 旧库升级成功、升级不丢历史行、升级后形状与 fresh 库逐列一致、升级后的库能真正写入并正确拒绝重复目标机、以及 v6 步骤文本级守卫。变异实测三条全中：删 CREATE / 去掉 UNIQUE / CREATE 带上 `tenant_id`，用例均转红。
+- **修复 `cmd/levee` 测试隔离**：该包的 4 个 CLI 测试（`TestCLI_ListNoArgs` 等）调用命令时不带 `-c`，会落到默认 `~/.levee/data`——开发者的真实数据库。此前打开该库会在 v6 迁移失败即中止（库未被写），修复后迁移成功，**测试会把开发者真实安装的库真的升级**。已在 `TestMain` 中把 `USERPROFILE`/`HOME` 指向临时目录，使整个测试二进制的默认 `~/.levee` 落在一个可丢弃位置。
+
+### 新增（ai-change/v1 Resolution 生产回传）
+
+- `contracts/ai-change/v1` 现在提供 Go 类型、封闭 JSON Schema、RFC 8785/JCS 摘要及语义校验；修正官方成功样例的占位 `content_digest`，由双仓测试重算并固定真实摘要。
+- `internal/opsmesh` 新增 `ReportResolution` 与可选 receipt 回执：旧 `ReportResult` 任意 2xx 行为不变；v1 的 200/204、摘要核验、404 与 stale/duplicate 语义分别处理。
+- 带真实 `proposal_id` 的 ChangeService Run 使用完整 Run/Step/审计事实生成 v1；执行完成不再直接等于业务验证或学习成功。无独立验证时明确 `unknown`，审计链未验证时 `verified=false`，证据不携带 Params、stdout、stderr 或凭据。旧 Run 继续走兼容入口，投递失败不改变本地已落定结果。
+- OpsMesh 真实进程联合验收通过：旧格式、v1 接收、低 sequence 拒绝覆盖和幂等重放均获预期回执；真实 MySQL/PG 迁移与并发测试覆盖持久化侧。
+
+### 文档（AI 变更跨产品契约与权力边界）
+
+- 新增 ADR-010：AI 进入证据到提案的价值链，不进入审批/执行/审计信任链；明确 LEVEE 与 OpsMesh 的事实所有权、权力矩阵、风险单调升级、审批制品绑定和失败语义。
+- 新增 `contracts/ai-change/v1` 机器契约：`ChangeProposal`、`ProposalAcceptance`、`ApprovalManifest`、`ChangeResolution`、`RecommendationAssessment` 与错误响应均带封闭 schema、样例和摘要规则。
+- 新增 P0/P1 实施计划：P0 先收口 AI 直接执行旁路、契约接线、Resolution 回传和候选知识策展；P1 只做 MySQL 复制延迟 L2 闭环。旧 integration 设计标记为历史材料。
+- 补齐实施默认值：复用 ChangeService REST、生产 mTLS、主 SQL `ai_change_outbox` + fencing epoch、人工 `recommendation:assess` / `knowledge:curate`、分级证据脱敏与出网规则；实现阶段不再保留待拍板分支。
+
+### 修复（MySQL GTID 副本改指向安全链）
+
+- `mysql.replica_switch` 现在解析真实复制状态，只支持默认 GTID auto-position 通道；候选新主必须可写、UUID 不同且覆盖目标完整 `gtid_executed`，目标保持 `super_read_only`，分歧在任何 mutation 前拒绝。
+- 停 IO 后按需启动 SQL 线程，并以 performance_schema 的 received/executed 集合限时确认 relay 真正排空；排空后复核候选，再改指向、启动并核对 IO/SQL 健康。已健康指向时只读返回 `Changed=false`。
+- `CHANGE MASTER TO` 不再硬编码 `rpl_user`，保留原复制用户、密码、端口和 TLS 选项；密码参数及非字符串凭据输入在拨号前拒绝。垂直 SHOW 查询保留字段名并兼容 Source/Replica 别名。
+- 新增 `scripts/replay_mysql_replica.py`：MySQL 8.0.46 三节点真实完成只读候选拒绝、relay backlog 排空、新主写入到达、凭据/TLS 继承、健康切换、只读幂等和分歧旧主拒绝，日志 `MYSQL_REPLICA_REPLAY PASS`。不声称自动选主、旧主隔离、双主防护或生产多机 HA。
+
+### 修复（趋势环境选择的浏览器驱动）
+
+- 趋势环境断言直接聚焦 `.el-select__input` 后筛选，等待真实可见选项再 Enter；移除对 teleported 下拉不可靠的 `offsetParent` 判断，请求和 scope 等待不再吞错后继续。修复 Firefox/Linux 因 wrapper 未传递键盘焦点而连续未选中 dev 的驱动问题，产品行为不变。
+
+### 新增（PG 行数据与纯 DML 恢复）
+
+- 新增 `pg.schema_snapshot_full` 与 `levee.pg.full/v1`：同一 manifest 保存 schema、常量 INSERT 行和拥有序列的 setval；函数、表达式、子查询及未知语句在触达目标前拒绝，DDL/Rows/序列状态均要求重读一致。
+- 缺表恢复按基础 DDL→INSERT→setval→补全部 FK（含自引用）执行；现存表仅在 `allow_existing` 显式开启且当前 DDL 与基线完全一致时，先校验 schema，再按名称 drop/delete/insert/re-add 约束并回滚行数据，失败全事务回滚。
+- snapshotter 对纯 INSERT/UPDATE/DELETE 自动捕获 full payload 并开启 allow_existing；混合 DDL+DML、schema 不匹配、组外引用、用户触发器和入向 CASCADE/SET NULL/SET DEFAULT 副作用继续拒绝，避免父表恢复遗漏子表/触发表数据。真实 PostgreSQL 16.15 通过 NULL/JSONB/bytea/数组、序列、循环/自引用 FK、缺表、现存表 DML 回滚与真实级联拒绝，仍不含分区或生产 HA 证明。
+
+### 修复（StartChange 浏览器验收等待竞态）
+
+- 浏览器断线重试场景在第二次点击前等待「可见且 enabled」的动作按钮，不再把过渡中的 disabled 按钮当成可点击；修复 master Ubuntu Chrome 只发出一次 `/start` 请求的假失败，完整 Chrome ALL PASS。产品行为未改变。
+- 同一确认框选择最后一个可见实例，排除已隐藏或仍在关闭过渡中的上一实例，并分别等待第 1、2 个 `/start` 调用登记；running 断言改读状态描述而非静态执行日志，避免通用 settle 提前返回造成假阳性/假失败。
+
+### 新增（PG 表组恢复：IDENTITY 与循环跨表依赖）
+
+- `pg.schema_snapshot_ddl` 现可捕获 plain `GENERATED ALWAYS/BY DEFAULT AS IDENTITY`（含 pg_dump 的 ADD/SET GENERATED 语句）；自定义 IDENTITY 序列选项仍 fail-closed，SERIAL 兼容不变。
+- `pg.schema_restore` 新增可选 `snapshots` 表组输入：组内所有关系先检查不存在，基础表创建后统一补跨表 FOREIGN KEY，单个 `BEGIN/COMMIT + ON_ERROR_STOP` 事务处理循环依赖；内联跨表 FK、组外引用、重复表和复合 ALTER 继续拒绝，单表输入路径不变。
+- snapshotter 在多份 PG 负载时改用表组恢复，单表不变；`COALESCE(to_regclass(...),'')` 修复 NULL 拼接导致的全缺失误判。真实 PostgreSQL 16.15 通过 IDENTITY + 循环 FK 的捕获→同时 DROP→单事务恢复→目录/身份核验，现存关系和有效组外篡改拒绝；延迟 FK 类型不兼容时两张基础表均回滚为零。仍不含行数据、分区或生产 HA 证明。
+
+### 修复（租户请求边界与持久化并发配额）
+
+- 多租户 `serve` 在鉴权后、业务处理前统一执行租户生命周期检查：暂停、删除、未知租户或注册表重载失败分别拒绝新请求，标准 gRPC health 保持公开；CLI 原子更新 `tenants.yaml` 后由运行中的服务按文件内容重载同一状态，同大小且时间戳不变的重写也不会漏载，解析失败保留最后有效状态。
+- 暂停不冻结后台执行与接管：已启动任务仍可写入终态和审计。移动端深链在消费一次性令牌前检查租户，签名 ChatOps 审批/拒绝/状态回调在读写审批前检查租户，拒绝时不消耗令牌、不记录决定。
+- SQLite 与 PostgreSQL 的并发变更准入改为事务内统计该租户持久化 `running` 行；进入 running、通用 `UpdateRun` 旁路与 `StartChange` 幂等认领共用原子判据，配额拒绝或状态 CAS 失败均回滚新幂等键。所有配额 CAS 同时匹配持久化 `tenant_id`，避免变更 ID 删除复用后的在途写入误改其他租户新行。生产事件装饰器完整转发配额与幂等能力，后端不具备原子准入能力时拒绝进入 running，不再静默旁路。公开 `ApplyChange` / `StartChange` / `RetryChange` 返回 `ResourceExhausted`，拒绝时不启动执行。
+- `tenant usage` 的并发变更数改读配置数据库，与准入判据一致；补充 SQLite/真实 PostgreSQL 16 的租户隔离、12 路并发准入、终态释放与幂等回滚回归。
+
+### 修复（插件、SSH 配置与审计输入边界收口）
+
+- 插件子进程在创建管道和启动前拒绝已取消的 context，并只在 `Start` 成功发布 `Process` 后启动 deadline watcher，消除取消信号与进程启动之间的竞态；确定性覆盖启动前已取消、`Start` 期间取消两种窗口，后一用例在恢复旧 watcher 顺序时确实失败。
+- SSH `key_path` 与 `pool_size` 已接入生产配置桥接：显式凭据密钥优先，全局密钥仅在凭据无密钥且认证方式允许时回退；显式池上限优先，未设置时读取全局值，全局 `0` 保留池历史默认 `5`。配置接线守卫从 13 个字段全部核对，不再有过期豁免。
+- 审计脱敏从字段名扩展到字符串值中的赋值，覆盖 `password=...`、JSON 片段、query string 与自定义敏感字段，保留 JSON/字符串引号并避免把 `passwordless`、`sort_key`、`monkey` 等普通词误删；`TraceRecord.Error` 在写入哈希链前也经过同一脱敏，真实持久化回归覆盖赋值、转义引号与 query string。
+- `GetAuditLog`、`ListAuditTraces`、`VerifyHashChain`、`GetRunReport` 的 change/run ID 统一校验可移植 ID 信封；畸形输入在 gRPC 返回 `InvalidArgument`、REST 返回 400，格式合法但不存在的 ID 仍按各端点既有语义处理（列表为空，单 run 报告为 `NotFound`）。
+### 新增（租户列表 SQL 下推）
+
+- `internal/state` 新增可选 capability `TenantScopedListStore`（`ListCredentialsForTenant` / `ListInventoryGroupsForTenant`），SQLite 与 PG 后端以 `WHERE tenant_id = ?/$1 ORDER BY name` 实现；`Store` 基础接口签名不变。
+- `internal/tenant.TenantStore` 经 `state.Underlying(s.base)` 识别 capability：支持时 SQL 下推，另一租户的行不再被读入进程；不支持时保留既有内存过滤回退，旧 store 与测试双不受影响。
+- 测试：`internal/state` 新增 SQLite 与 PG 双后端等价/隔离/顺序回归（PG 腿沿用 `LEVEE_PG_TEST_DSN` 跳过模式，本机未设 DSN 时跳过）；`internal/tenant` 新增真实 SQLite 下推路径与不实现 capability 的 opaque store 回退路径红绿覆盖。
+- 同步 `docs/security-audit.md` 与 `CHANGELOG`：移除「基础方法签名不带 filter、内存过滤」的旧口径，改述为 capability 下推 + 回退。
+### 新增（gRPC 原生端口限流）
+
+- `internal/grpc` Server 新增 `WithRateLimit`/`WithRateLimiter` Option 与 REST 网关同口径的令牌桶语义：直连 `:9090` 的客户端此前可绕过 REST 网关限流，现在 `levee serve` 由 composition root 构造**同一个** `*rate.Limiter` 同时交给 REST 网关与 gRPC Server，`--rate-limit` 是一个进程级预算而不是两个入口各算各的。
+- unary/stream 限流拦截器挂在 tenant guard（认证）之后，认证失败的请求不消耗令牌；桶耗尽返回 `codes.ResourceExhausted "rate limit exceeded"`。健康检查仍走 skipAuth，但同样受限流保护。
+- 生产接线：`levee serve` 用 `grpc.NewRateLimiter(serveOptRateLimit, serveOptRateBurst)` 构造共享桶，传入 `buildServeServerOpts`（`grpc.WithRateLimiter`）与 REST 网关 `ServeGatewayConfig.RateLimiter`；`--rate-limit` 帮助文本从「仅 REST」改为覆盖两个入口。
+- 测试：`internal/grpc/server_rate_limit_test.go`（同包，覆盖 unary/stream 突发耗尽、恢复、负数禁用、显式 limiter 安装、网关与 gRPC 共享同一桶）与 `cmd/levee/serve_rate_limit_wiring_test.go`（生产接线守卫：把 `buildServeServerOpts` 的产物应用到真实 loopback server 并断言突发耗尽）。
+- 文档口径同步：`docs/cli-reference.md`、`docs/deployment.md`、`docs/security-audit.md`、`deploy/README.md` 中「gRPC 原生端口无内置限流」改为内置限流已覆盖（直连仍绕过网关认证面与可观测层，生产不应直接暴露）。
+
+### 新增（Windows 插件沙箱 Job Object 资源限额）
+
+- Windows 插件沙箱此前为资源限额 no-op，插件可耗尽宿主 CPU/内存。现用 Job Object 硬限制作业内存、活动进程数与 CPU 速率，并置 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`：关闭沙箱即清理整个插件进程树。新增 `SandboxConfig.MaxProcesses`（0=不限，默认不限）；`CPUQuota` 在 Windows 上映射为作业 CPU 速率并封顶 100%（单核），超过单核的配额如实截断而非静默放大。
+- 任一 Job Object 设置失败均关闭作业并降级为既有墙钟超时，同时输出 WARN；不静默假装限额生效。生命周期随每次重启释放并重建作业句柄，`Stop`/进程退出后释放，避免句柄泄漏。
+- 真实 Windows 行为红绿：查询 Job Object 断言内存/进程数/kill-on-close 与 CPU 速率标志，停止与崩溃重启分别断言旧作业句柄关闭、新句柄替换；Linux/Unix 既有语义与 cgroup 测试不变。
+
+### 新增（Web 详情页 StartChange 与断线同键重试）
+
+- 已批准且存在存量计划的变更详情页新增「开始执行」，调用 `StartChange` 且固定 `autoApprove=false`，不为草稿或待审批提供绕过入口。接受后刷新为 running 并引导实时监控，不把 202 当成执行成功。
+- 浏览器按 change 持久化操作幂等键：同一 approved `updatedAt` 的断线/重载复用，running 保留，终态或离开可启动状态清理，approved 时间或计划内容变化（含同秒重计划）换键；localStorage 不可用或 Web Crypto 不可用时在发请求前 fail-closed。
+- 新增真实 Chrome 场景：首次 `/start` 断连后同键重试、两次均 `autoApprove=false`、接受后 running、刷新不能重复提交。补齐代理 502/504 的未知结果语义，不再把上游断连误写成确定失败。
+
 ### 修复（REST 网关全局安全头与 mock wire 契约）
 
 - 生产 HTTP server 最外层统一注入 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 与最小 CSP，覆盖健康检查、API 成功/拒绝/错误、CORS 预检和运维路由；HTML 发布单保留更严文档 CSP。HSTS 仍由 TLS 终结点负责。
@@ -14,6 +266,13 @@
 - `runs.workflow_name` 存的是渲染后的整份工作流文档，`InventoryService.TargetHistory` 此前把它原样放上 wire：每个 `target history --remote` 调用方都收到整份 YAML，与 `pb.Change.plan` 对 ListChanges 的边界是同一条理由。线上 `workflow_name` 现归一为 `dsl.DisplayName` 的声明名；单行路径/纯名原样通过。
 - 本地 `target history --json` 的 `workflow_name` 同步归一，保持远程子集契约「同键同值」成立，键集合仍是 `state.Run` 的 15 键全量；人类表格两种模式本就走 `workflowDisplay`，显示不变。
 - 两个公开边界红绿：gRPC `TargetHistory` 对真实 SQLite store 断言 wire 只带声明名且不含 YAML 原文；CLI 两侧 `--json` 断言 `workflow_name` 为声明名且不含 `action: shell.exec`。把声明名改回原文的定向变异均被抓住。
+
+### 新增（StartChange 持久化幂等异步执行）
+
+- 新增 `StartChange` RPC、`POST /changes/:id/start` 与 `/api/v1/ChangeService/StartChange`：复用 Apply 的审批、计划哈希、风险与 running CAS 治理，接受后立即返回；同步 `ApplyChange` 契约保持不变。新执行 REST 返回 202，同键重放返回 200 + `duplicate=true`，同键不同执行参数返回 409。
+- schema v12 新增 `change_idempotency`，SQLite/PostgreSQL 在同一事务内完成幂等键写入与 running CAS；键持久化保存执行参数指纹，同键并发只执行一次，CAS 失败回滚新键，进程重启后仍可识别重放。键随 run 删除级联清理，多租户装饰器保留归属隔离与后台上下文。`execution_id` 即 change id，接受不是终态，客户端用 `GetChange` / `WatchChange` 重连。
+- 新增远程 CLI `levee --remote start <run-id> --idempotency-key <key>`；本地 CLI 明确拒绝假异步并指引 `apply --engine-enabled`，避免进程退出时关闭 store、杀掉后台执行。客户端断线不会取消已被 server 接受的执行。
+- 覆盖立即接受、成功/失败后台落终态、12 路同键并发、参数冲突、断线、SQLite 重建、非法键、存储失败回滚、REST、真实远程 CLI、多租户后台执行与真实 loopback 引擎断线集成；同步 Apply 回归与专项 race 均通过。生产多机 HA 恢复、跨表/行数据恢复不在本切片内。
 
 ### 新增（目标兼容自诊断与 apk 实证）
 

@@ -4,12 +4,14 @@ package dsl_test
 // (internal/dsl/typechecker.go, actionSignatures) and the runtime module
 // registry describing the same set of actions.
 //
-// Why a ratchet and not a one-off: the table is deliberately partial, and an
+// Why a ratchet and not a one-off: the table was deliberately partial, and an
 // action that is NOT in it is SKIPPED by the type checker rather than refused.
 // That makes every omission silent — pg.query was absent for as long as the pg
 // module has existed, so PostgreSQL steps (the ones whose SQL the review gate
 // scores) were the only SQL steps whose arguments went unchecked at compile
-// time. Nothing failed; nothing was checked.
+// time. Nothing failed; nothing was checked. As of 2026-12-05 the table covers
+// every action of the registered modules; the ratchet stays so a future
+// omission cannot become silent again.
 //
 // The two directions mean different things:
 //
@@ -52,18 +54,17 @@ import (
 // place where a wrong argument type is caught at RUNTIME instead of at
 // compile time — a debt, not a design. Removing an entry (by typing the
 // action) is the improvement; adding one needs a reason written down here.
-var untypedActions = map[string]string{
-	"file.template": "args are path/content/mode; typing them is a follow-up (the module validates its own inputs)",
-	"pkg.remove":    "the MVP table covered install/upgrade only; remove was added later",
-	"user.add":      "the user module validates name/shell/keys itself",
-	"user.remove":   "the user module validates its own inputs",
-	"user.modify":   "the user module validates its own inputs",
-	"svc.start":     "the service actions take {name} and are validated by the module",
-	"svc.enable":    "the service actions take {name} and are validated by the module",
-	"svc.disable":   "the service actions take {name} and are validated by the module",
-	"svc.reload":    "the service actions take {name} and are validated by the module",
-	"shell.script":  "script takes {path} / {content}; exec is the typed one",
-}
+//
+// As of 2026-12-05 the table covers every action of the registered
+// modules (file, pkg, shell, svc, user, mysql, pg), so this registry is
+// empty. It stays: a future module action that cannot be typed must be
+// added here WITH a reason, or TestExecutableActionsAreTypedOrExempt
+// goes red. Two arg shapes remain runtime-only BY DESIGN and are noted
+// in typechecker.go next to their action: file.template's `vars`
+// (heterogeneous map[string]any) and user.*'s `groups` (string | []string
+// union), which the type system cannot express without refusing
+// workflows the module would have run.
+var untypedActions = map[string]string{}
 
 // executableActions is every (module.action) a registered module can run.
 func executableActions(t *testing.T) []string {
@@ -121,7 +122,7 @@ func TestDatabaseModuleActionsAreTyped(t *testing.T) {
 	signatures := dsl.ActionSignatures()
 	for _, key := range []string{
 		"mysql.query", "mysql.pt_osc", "mysql.replica_switch", "mysql.schema_snapshot", "mysql.preflight",
-		"pg.query", "pg.schema_snapshot", "pg.schema_snapshot_ddl", "pg.schema_restore", "pg.preflight",
+		"pg.query", "pg.schema_snapshot", "pg.schema_snapshot_ddl", "pg.schema_snapshot_full", "pg.schema_restore", "pg.preflight",
 	} {
 		_, typed := signatures[key]
 		assert.True(t, typed,

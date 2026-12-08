@@ -63,6 +63,7 @@ import (
 	"github.com/nexus/levee/internal/runstatus"
 	"github.com/nexus/levee/internal/sqlreview"
 	"github.com/nexus/levee/internal/state"
+	"github.com/nexus/levee/internal/tenant"
 
 	grpcpkg "google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -502,6 +503,18 @@ type actorKey struct{}
 // the gRPC analogue of `levee new`. The workflow file or template name
 // is recorded but not yet parsed; that happens in PlanChange.
 func (s *ChangeService) CreateChange(ctx context.Context, req *pb.CreateChangeRequest) (*pb.Change, error) {
+	run, err := s.createChange(ctx, req, newID("run-"))
+	if err != nil {
+		return nil, err
+	}
+	return runToPB(run), nil
+}
+
+// createChange is the shared draft-creation path. The caller supplies the run
+// ID so AI proposal intake can reserve it durably BEFORE creating the row; a
+// retry after a crash then reuses the reservation instead of creating a second
+// Change. CreateChange passes a fresh ID unchanged.
+func (s *ChangeService) createChange(ctx context.Context, req *pb.CreateChangeRequest, runID string) (*state.Run, error) {
 	if s.store == nil {
 		return nil, status.Error(codes.Internal, "store not configured")
 	}
@@ -521,7 +534,6 @@ func (s *ChangeService) CreateChange(ctx context.Context, req *pb.CreateChangeRe
 	}
 
 	now := time.Now().UTC()
-	runID := newID("run-")
 
 	// Priority defaults to "normal" when unspecified, and anything else must be
 	// one of the declared values (state.Priority*). The field used to be stored
@@ -598,7 +610,7 @@ func (s *ChangeService) CreateChange(ctx context.Context, req *pb.CreateChangeRe
 	})
 
 	log.Info("change created", "run_id", runID, "template", req.GetTemplateName(), "actor", run.Creator)
-	return runToPB(run), nil
+	return run, nil
 }
 
 // --- CloneChange -----------------------------------------------------------
@@ -951,6 +963,10 @@ func (s *ChangeService) kickoffApproval(ctx context.Context, run *state.Run) err
 	if spec != nil {
 		declared = spec.Level
 	}
+	if aiRiskFloorFromRun(run) == "high" && declared != "" && declared != approval.LevelHigh {
+		return fmt.Errorf("%w: AI proposal change requires approval.level=high; the workflow declares %q",
+			ErrApprovalUnderprovisioned, declared)
+	}
 
 	// One definition of the routing rule, shared with PlanChange's tier
 	// recording (see derivedApprovalTier).
@@ -1141,6 +1157,12 @@ func derivedApprovalTier(run *state.Run) string {
 	if tier == "" {
 		tier = approval.LevelStandard
 	}
+	// AI-generated proposals carry their intake floor on the run. A later
+	// PlanChange (including a human re-plan) must not lower it, and the
+	// emergency fast lane must not replace the two-person high chain.
+	if aiRiskFloorFromRun(run) == "high" && tier != approval.LevelHigh {
+		tier = approval.LevelHigh
+	}
 	return tier
 }
 
@@ -1168,6 +1190,30 @@ func verifyStoredPlanHash(run *state.Run) error {
 // warning. Callers that script both entry points must not read exit 0 as
 // "batches executed".
 func (s *ChangeService) ApplyChange(ctx context.Context, req *pb.ApplyChangeRequest) (*pb.ApplyResponse, error) {
+	prepared, err := s.prepareApply(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return s.executeApply(ctx, prepared)
+}
+
+// preparedApply is the already-authorised, already-CASed execution. StartChange
+// runs the same prepare path before returning, while ApplyChange waits inline.
+type preparedApply struct {
+	run       *state.Run
+	request   *pb.ApplyChangeRequest
+	oldStatus string
+}
+
+var errApplyAlreadyClaimed = errors.New("apply execution already claimed")
+
+type applyStatusTransition func(ctx context.Context, id, from, to string, updatedAt time.Time) (bool, error)
+
+func (s *ChangeService) prepareApply(ctx context.Context, req *pb.ApplyChangeRequest) (*preparedApply, error) {
+	return s.prepareApplyWithTransition(ctx, req, nil)
+}
+
+func (s *ChangeService) prepareApplyWithTransition(ctx context.Context, req *pb.ApplyChangeRequest, transition applyStatusTransition) (*preparedApply, error) {
 	// Preflight (store configured + disconnect policy), ahead of everything
 	// else: a partitioned serve must not admit work it cannot fence, and it
 	// must say so before it spends a database round trip that would fail
@@ -1200,6 +1246,23 @@ func (s *ChangeService) ApplyChange(ctx context.Context, req *pb.ApplyChangeRequ
 	// may touch this change at all is a different question from whether the
 	// change is in a state that permits the action.
 	if err := s.authorize(ctx, run, permission.ActionApply, "apply"); err != nil {
+		return nil, err
+	}
+
+	// Governance gate for AI proposals (contracts/ai-change/v1 §6.2 final clause;
+	// ADR-009 §2.3(4)). Runs ahead of the state guard and every CAS, so a refusal
+	// leaves the run untouched.
+	//
+	// Scope, decided with the product owner: only Changes that arrived through AI
+	// intake are governed, identified by a row in ai_proposal_manifests. A Change
+	// with no manifest is not gated at all — manual Changes and pre-upgrade
+	// deployments keep their current behaviour.
+	//
+	// fail-closed on purpose: a store that cannot serve the manifest means the
+	// governance chain cannot be proven, which is refused rather than waved
+	// through, matching ErrAIProposalUnavailable. Accepting here would let an
+	// AI-proposed Change execute with no verifiable binding to its approval.
+	if err := s.verifyAIProposalGovernance(ctx, run); err != nil {
 		return nil, err
 	}
 
@@ -1300,7 +1363,16 @@ func (s *ChangeService) ApplyChange(ctx context.Context, req *pb.ApplyChangeRequ
 	// double-execute the run (or clobber each other's terminal state).
 	now := time.Now().UTC()
 	oldStatus := run.Status
-	ok, err := s.store.UpdateRunStatusIf(ctx, run.ID, oldStatus, runstatus.StatusRunning, now)
+	if transition == nil {
+		transition = s.store.UpdateRunStatusIf
+	}
+	ok, err := transition(ctx, run.ID, oldStatus, runstatus.StatusRunning, now)
+	if errors.Is(err, errApplyAlreadyClaimed) {
+		return nil, err
+	}
+	if errors.Is(err, tenant.ErrQuotaExceeded) {
+		return nil, status.Errorf(codes.ResourceExhausted, "concurrent change quota exceeded: %v", err)
+	}
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "update run to running: %v", err)
 	}
@@ -1337,6 +1409,11 @@ func (s *ChangeService) ApplyChange(ctx context.Context, req *pb.ApplyChangeRequ
 		Timestamp: now.Unix(),
 	})
 
+	return &preparedApply{run: run, request: req, oldStatus: oldStatus}, nil
+}
+
+func (s *ChangeService) executeApply(ctx context.Context, prepared *preparedApply) (*pb.ApplyResponse, error) {
+	run, req := prepared.run, prepared.request
 	// Delegate to the engine when available.
 	execRunID, success, phase, err := s.engine.Run(ctx, req.GetChangeId(), req.GetAutoApprove(), req.GetMaxConcurrency())
 	if err != nil {
@@ -1514,12 +1591,11 @@ func (s *ChangeService) recordFixOutcome(run *state.Run, status string) {
 	}
 }
 
-// reportOpsMeshResult reports an ALERT-DRIVEN fix's outcome back to the
-// OpsMesh platform (docs/opsmesh-integration-design.md §6.2) so it can close
-// its alert and train its recommendation engine. Runs without an alert_id
-// are skipped — there is no platform alert to resolve, and inventing one
-// would corrupt the platform's records. Best-effort: a report failure is
-// logged, never propagated — the run's verdict is already durably settled.
+// reportOpsMeshResult reports an ALERT-DRIVEN fix's outcome back to OpsMesh
+// as an independent Resolution; it never substitutes for ack/silence and does
+// not itself publish learning data. Runs without an alert_id are skipped.
+// Best-effort: a report failure is logged, never propagated — the run's verdict
+// and local audit conclusion are already durably settled.
 func (s *ChangeService) reportOpsMeshResult(ctx context.Context, run *state.Run, status string) {
 	if s.opsMesh == nil || run == nil {
 		return
@@ -1538,6 +1614,17 @@ func (s *ChangeService) reportOpsMeshResult(ctx context.Context, run *state.Run,
 		if st.Status == runstatus.StatusFailed {
 			failed++
 		}
+	}
+	resolution, buildErr := s.buildOpsMeshResolution(ctx, run, status, steps)
+	if buildErr != nil {
+		log.Warn("opsmesh: build v1 resolution failed; result remains local", "run_id", run.ID, "alert_id", alertID, "error", buildErr)
+		return
+	}
+	if resolution != nil {
+		if rerr := s.opsMesh.ReportResolution(ctx, alertID, resolution); rerr != nil {
+			log.Warn("opsmesh: report v1 resolution failed", "run_id", run.ID, "alert_id", alertID, "resolution_id", resolution.ResolutionID, "error", rerr)
+		}
+		return
 	}
 	result := &opsmesh.FixResult{
 		AlertID:      alertID,
@@ -2346,6 +2433,9 @@ func (s *ChangeService) RetryChange(ctx context.Context, req *pb.RetryRequest) (
 			// executing anything. Report it as FailedPrecondition so the
 			// operator is told to approve the new plan (REST: 412) instead
 			// of seeing an opaque 500.
+			if errors.Is(err, tenant.ErrQuotaExceeded) {
+				return nil, status.Errorf(codes.ResourceExhausted, "concurrent change quota exceeded: %v", err)
+			}
 			if errors.Is(err, ErrReplanNeedsApproval) {
 				return nil, status.Errorf(codes.FailedPrecondition, "%v", err)
 			}

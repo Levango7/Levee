@@ -78,6 +78,24 @@ func TestDocumentedFlagsAreRegistered(t *testing.T) {
 		// same shape as levee-api.md: bare `levee …` invocations a reader runs
 		// verbatim, with nothing in CI ever opening the file.
 		filepath.Join("..", "..", "docs", "identity-deployment.md"),
+		// opsmesh-integration-design.md carries a copy-paste `levee alert …`
+		// CLI block that had drifted from the registered flags (--port /
+		// --status / --days, and `silence` used as a leaf instead of the
+		// `silence add` subcommand). It was outside this scan, so nothing
+		// in CI ever opened the file.
+		filepath.Join("..", "..", "docs", "opsmesh-integration-design.md"),
+		// compatibility-matrix.md is the prose half of a machine-checked
+		// contract, and its §2 is the only place a reader learns that
+		// `levee capabilities` exists at all. The two invocations there are
+		// copy-paste shaped; the matrix test validates the JSON actions, not
+		// the command line.
+		filepath.Join("..", "..", "docs", "compatibility-matrix.md"),
+		// xinchuang-baremetal-drill.md is the drill an operator runs inside a
+		// fresh guest, and its steps are literal commands (`levee secret add`,
+		// `levee target import`, `levee serve --engine-enabled`). A flag that
+		// drifted here fails mid-drill on a machine the operator may not be
+		// able to debug.
+		filepath.Join("..", "..", "docs", "xinchuang-baremetal-drill.md"),
 	} {
 		src, err := os.ReadFile(doc)
 		require.NoError(t, err, "the docs the gate reads must exist: %s", doc)

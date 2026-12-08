@@ -26,7 +26,7 @@ const baseSchemaVersion = 1
 // to migrations. It must always equal the version of the highest step (or
 // baseSchemaVersion when the list is empty), and schema.sql must be kept in
 // sync so that a fresh database built from it lands on this version.
-const currentSchemaVersion = 11
+const currentSchemaVersion = 14
 
 // migrationStep is one forward schema upgrade, identified by the version it
 // brings the database TO. stmts are plain single DDL/DML statements executed
@@ -118,8 +118,62 @@ var migrations = []migrationStep{
 		// the immutable column set: without that, an UPDATE could move a
 		// trace row into another tenant's scope. Dropping first is required
 		// because SQLite has no CREATE OR REPLACE TRIGGER.
+		//
+		// The two inventory tables are CREATED here, before the ALTERs below
+		// touch them. They arrived in schema.sql on 2026-08-25 (d2aa3c5), but
+		// no forward step ever created them — they only exist in a database
+		// built from schema.sql. A database created before that commit and
+		// upgraded forward therefore reaches this step WITHOUT them, and the
+		// ALTERs below would fail with "no such table: inventory_groups",
+		// which is a hard startup failure. Creating them here turns that
+		// into the same shape a fresh database has.
+		//
+		// The column set is d2aa3c5's, WITHOUT tenant_id: this step's own
+		// ALTER adds that column, so copying schema.sql's current shape
+		// (which already carries tenant_id) would make the ALTER fail with
+		// "duplicate column name". The result is identical to schema.sql's
+		// shape, which TestMigrate_FreshAndUpgraded_SchemaShapesMatch
+		// asserts column by column.
+		//
+		// Why editing a RELEASED step is safe here: a database can only have
+		// recorded version >= 6 if it got past this step, and getting past
+		// it required these two tables to exist (the ALTERs below are what
+		// touch them). So every already-migrated database has them, and
+		// CREATE TABLE IF NOT EXISTS is a no-op for those. The only
+		// databases this statement affects are the ones that could not
+		// otherwise upgrade at all.
+		//
+		// The table-level constraints are part of the contract, not decoration:
+		// the UNIQUE (hostname, port) is what makes the duplicate-target
+		// detection in inventory_sqlite.go fire, and the FOREIGN KEY is what
+		// makes group deletion set targets.group_id to NULL.
 		version: 6,
 		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS inventory_groups (` +
+				`id TEXT PRIMARY KEY, ` +
+				`name TEXT NOT NULL UNIQUE, ` +
+				`parent_id TEXT, ` +
+				`created_at TIMESTAMP NOT NULL)`,
+			`CREATE TABLE IF NOT EXISTS targets (` +
+				`id TEXT PRIMARY KEY, ` +
+				`hostname TEXT NOT NULL, ` +
+				`port INTEGER NOT NULL DEFAULT 22, ` +
+				`channel_type TEXT NOT NULL DEFAULT 'ssh', ` +
+				`credential_ref TEXT NOT NULL DEFAULT '', ` +
+				`labels TEXT NOT NULL DEFAULT '{}', ` +
+				`group_id TEXT, ` +
+				`status TEXT NOT NULL DEFAULT 'active', ` +
+				`reachable INTEGER NOT NULL DEFAULT 0, ` +
+				`last_checked_at TIMESTAMP, ` +
+				`created_at TIMESTAMP NOT NULL, ` +
+				`UNIQUE (hostname, port), ` +
+				`FOREIGN KEY (group_id) REFERENCES inventory_groups (id) ON DELETE SET NULL)`,
+			// The two business indexes on targets exist in schema.sql but
+			// were never created by a step, so an upgraded database would
+			// otherwise filter targets by group or status with a full scan.
+			`CREATE INDEX IF NOT EXISTS idx_targets_group ON targets (group_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_targets_status ON targets (status)`,
+
 			`ALTER TABLE runs ADD COLUMN tenant_id TEXT NOT NULL DEFAULT ''`,
 			`ALTER TABLE batches ADD COLUMN tenant_id TEXT NOT NULL DEFAULT ''`,
 			`ALTER TABLE steps ADD COLUMN tenant_id TEXT NOT NULL DEFAULT ''`,
@@ -339,6 +393,82 @@ END`,
 		stmts: []string{
 			`ALTER TABLE runs ADD COLUMN label TEXT NOT NULL DEFAULT ''`,
 			`ALTER TABLE runs ADD COLUMN team TEXT NOT NULL DEFAULT ''`,
+		},
+	},
+	{
+		// StartChange: durable idempotency keys for asynchronous execution.
+		// Keys survive process restarts and are unique per change, so replaying
+		// the same request returns the current run instead of re-executing it.
+		version: 12,
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS change_idempotency (` +
+				`change_id TEXT NOT NULL, ` +
+				`idempotency_key TEXT NOT NULL, ` +
+				`request_fingerprint TEXT NOT NULL, ` +
+				`created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, ` +
+				`PRIMARY KEY (change_id, idempotency_key), ` +
+				`FOREIGN KEY (change_id) REFERENCES runs(id) ON DELETE CASCADE)`,
+		},
+	},
+	{
+		// AI proposal intake: one durable acceptance per proposal revision.
+		// The reservation is inserted before its Change, so there is no FK to
+		// runs; see schema.sql for the crash-recovery argument.
+		version: 13,
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS ai_proposal_acceptances (` +
+				`tenant_id TEXT NOT NULL, ` +
+				`proposal_id TEXT NOT NULL, ` +
+				`revision INTEGER NOT NULL, ` +
+				`idempotency_key TEXT NOT NULL, ` +
+				`proposal_digest TEXT NOT NULL, ` +
+				`proposal_payload TEXT NOT NULL, ` +
+				`change_id TEXT NOT NULL, ` +
+				`state TEXT NOT NULL, ` +
+				`approval_state TEXT NOT NULL, ` +
+				`plan_hash TEXT NOT NULL DEFAULT '', ` +
+				`errors_json TEXT NOT NULL DEFAULT '[]', ` +
+				`lease_owner TEXT NOT NULL DEFAULT '', ` +
+				`lease_until DATETIME, ` +
+				`received_at DATETIME NOT NULL, ` +
+				`updated_at DATETIME NOT NULL, ` +
+				`PRIMARY KEY (tenant_id, proposal_id, revision), ` +
+				`UNIQUE (tenant_id, idempotency_key))`,
+		},
+	},
+	{
+		// ADR-009 2.3(4) + contracts/ai-change/v1 section 6.2: the governance
+		// snapshot one AI proposal revision entered execution with. A new table
+		// rather than columns on ai_proposal_acceptances, because a manifest is
+		// immutable once accepted and has its own digest-verification lifecycle;
+		// folding it into the acceptance row would make "already accepted" and
+		// "snapshot changed" indistinguishable. Fresh databases get the table from
+		// schema.sql directly; this step only runs on databases built before
+		// schema.sql gained it.
+		version: 14,
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS ai_proposal_manifests (` +
+				`tenant_id TEXT NOT NULL, ` +
+				`proposal_id TEXT NOT NULL, ` +
+				`revision INTEGER NOT NULL, ` +
+				`change_id TEXT NOT NULL, ` +
+				`plan_hash TEXT NOT NULL, ` +
+				`manifest_digest TEXT NOT NULL, ` +
+				`target_digest TEXT NOT NULL DEFAULT '', ` +
+				`workflow_digest TEXT NOT NULL DEFAULT '', ` +
+				`rollback_digest TEXT NOT NULL DEFAULT '', ` +
+				`evidence_digest TEXT NOT NULL DEFAULT '', ` +
+				`policy_risk_level TEXT NOT NULL, ` +
+				`approval_tier TEXT NOT NULL, ` +
+				`min_approvers INTEGER NOT NULL, ` +
+				`approvers_json TEXT NOT NULL DEFAULT '[]', ` +
+				`target_hosts_json TEXT NOT NULL DEFAULT '[]', ` +
+				`exclude_initiator INTEGER NOT NULL DEFAULT 0, ` +
+				`manifest_expires_at DATETIME NOT NULL, ` +
+				`credential_refs_json TEXT NOT NULL DEFAULT '[]', ` +
+				`updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, ` +
+				`PRIMARY KEY (tenant_id, proposal_id, revision))`,
+			`CREATE INDEX IF NOT EXISTS idx_ai_manifests_change ON ai_proposal_manifests (tenant_id, change_id)`,
 		},
 	},
 }

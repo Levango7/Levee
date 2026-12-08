@@ -358,10 +358,10 @@ levee link run-20260815-001 --incident CHG-2026-0815
 | `--jira <issue>` | string | 否 | Jira issue key |
 | `--incident <id>` | string | 否 | 事件 id，用于变更-告警关联 |
 
-### 2.11 SQL 审核（数据库变更发布楔子）
+### 2.11 SQL 审核（内置能力）
 
 `levee sqlreview` 按 LEVEE 的变更治理规则集审一批 SQL，逐条给 pass / warn / fail 判定。
-它是**数据库变更发布楔子**的第一接触面（`product-positioning.md` §1）：解析器为嵌入的
+它是 LEVEE 内置的 SQL 审核能力（`product-positioning.md` §1）：解析器为嵌入的
 Apache-2.0 组件（归属见根目录 `NOTICE`），20 条规则（SR-01..SR-20）的文案全部自撰。
 两条诚实边界：整条读不了＝fail（带别方言标记语法时点名方言，说明是方言缺口而非语法错误）；
 DDL 只读到一半（`PARTITION BY`、`CREATE TABLE … AS SELECT`、`FOREIGN KEY` 等）＝warn，
@@ -385,7 +385,7 @@ levee sqlreview --file change.sql --json
 便于 CI / 流水线卡点；warn 与 pass 退出码 0。`--json` 走第12章的标准信封（`data` 为完整结果，
 含 `fail_count` / `warn_count`）。逐条规则清单与输出样例见 `cli-reference.md` 第29章。
 
-**在治理链中的位置**：SQL 审核是「数据库变更发布」闭环的第一段——审过的 SQL 再经模板/工作流
+**在治理链中的位置**：SQL 审核是治理闭环的第一段——审过的 SQL 再经模板/工作流
 进入 计划 → 审批 → 分批执行 → 验证门禁 → 自动回滚 → 审计留痕（本章第2章各节）。审核闸门
 已接进 plan 生成前预检（失败即拒、结论入 plan 与审计报告；`internal/plan/generator.go` 的
 `reviewWorkflowSQL`），执行器侧的破坏性语句判定已升到 AST 主判、审计报告接审核结论+plan_hash+
@@ -880,7 +880,7 @@ RESTful 风格，支持两套路径：
 
 资源命名用复数名词，子资源用路径嵌套（`/changes/:id/approve`）。HTTP 方法语义：GET 查询、POST 创建 / 动作、DELETE 删除。
 
-成功响应体为 proto 消息直接序列化的 JSON（不带 12.2 的 `data`/`meta`/`error` 外层包装，字段约定见 13.6）；错误响应体为 `{"error": "<message>"}`。HTTP 状态码与 gRPC 状态码对齐：200 成功、400 验证失败（InvalidArgument）、401 认证失败（Unauthenticated）、403 权限不足（PermissionDenied）、404 不存在（NotFound）、409 冲突（AlreadyExists，如目标机互斥锁占用）、412 前置条件不满足（FailedPrecondition）、429 限流（ResourceExhausted）、501 未实现（Unimplemented）、503 连接失败 / 服务不可用（Unavailable）、504 超时（DeadlineExceeded）、500 一般错误（其余）。
+成功响应体为 proto 消息直接序列化的 JSON（不带 12.2 的 `data`/`meta`/`error` 外层包装，字段约定见 13.6）；错误响应体为 `{"error": "<message>"}`。HTTP 状态码与 gRPC 状态码对齐：200 成功、202 异步执行已接受（不是终态）、400 验证失败（InvalidArgument）、401 认证失败（Unauthenticated）、403 权限不足（PermissionDenied）、404 不存在（NotFound）、409 冲突（AlreadyExists，如目标机互斥锁占用）、412 前置条件不满足（FailedPrecondition）、429 限流（ResourceExhausted）、501 未实现（Unimplemented）、503 连接失败 / 服务不可用（Unavailable）、504 超时（DeadlineExceeded）、500 一般错误（其余）。
 
 ### 13.2 端点清单
 
@@ -894,7 +894,8 @@ RESTful 风格，支持两套路径：
 | GET | `/changes` | `/api/v1/ChangeService/ListChanges` | 列出变更 | `levee list` |
 | GET | `/changes/:id` | `/api/v1/ChangeService/GetChange` | 查看变更详情 | `levee show` |
 | POST | `/changes/:id/plan` | `/api/v1/ChangeService/PlanChange` | 生成执行计划 | —（apply 内部调用） |
-| POST | `/changes/:id/apply` | `/api/v1/ChangeService/ApplyChange` | 执行变更 | `levee apply` |
+| POST | `/changes/:id/apply` | `/api/v1/ChangeService/ApplyChange` | 同步执行变更并等待终态 | `levee apply` |
+| POST | `/changes/:id/start` | `/api/v1/ChangeService/StartChange` | 持久化幂等异步执行；202 接受、200 重放 | `levee --remote start` |
 | POST | `/changes/:id/approve` | `/api/v1/ChangeService/ApproveChange` | 通过审批 | `levee approve` |
 | POST | `/changes/:id/reject` | `/api/v1/ChangeService/RejectChange` | 驳回审批 | `levee reject` |
 | POST | `/changes/:id/pause` | `/api/v1/ChangeService/PauseChange` | 暂停 | `levee pause` |
@@ -908,6 +909,14 @@ RESTful 风格，支持两套路径：
 | GET | `/changes/:id/approvals` | `/api/v1/ChangeService/GetApprovals` | 查看审批链 | — |
 | GET | `/changes/:id/ticket` | `/api/v1/ChangeService/GetDBChangeTicket` | 数据库变更发布单（SQL／审核／回滚／窗口／审批／执行／审计七段，只读）；加 `?format=markdown` 返回可归档文档、`?format=html`（可加 `&print=1`）返回同源的可打印单页 | `levee dbchange show` |
 | GET | `/changes/:id/events` | —（SSE；与 `WatchChange` 同源同序） | 实时事件流（`text/event-stream`，终态即收流，见 13.2b） | — |
+| POST | `/ai-change/proposals` | —（REST-only，ai-change/v1） | 接收 OpsMesh 高危 `ChangeProposal`：仅 `service:opsmesh` 凭据；持久幂等快照后创建真实 draft Change/计划，不批准不执行 | — |
+| GET | `/ai-change/proposals/:proposal_id` | —（REST-only，ai-change/v1） | 读取已接收提案的当前 `ProposalAcceptance`（`?revision=` 选择修订，同一服务身份与租户，不提供跨租户枚举） | — |
+| GET | `/knowledge/candidates` | —（REST-only） | 列出学习候选（`?status=pending/published/rejected/rolled_back&limit=`）；读需 `view`，未发布候选不参与推荐 | `levee knowledge list` |
+| GET | `/knowledge/candidates/:id` | —（REST-only） | 候选详情：适用条件、证据、当前版本与完整人工决策历史 | `levee knowledge show` |
+| POST | `/knowledge/candidates/:id/publish` | —（REST-only） | 人工发布候选进入正式知识库；需 `knowledge:curate` 与人类身份，body `{"reason":"...","expected_version":N}`，版本不匹配 409，落盘成功才返回成功 | `levee knowledge publish --expected-version N` |
+| POST | `/knowledge/candidates/:id/reject` | —（REST-only） | 人工拒绝候选；保留证据但不进入正式知识库；同样要求 `expected_version` 防止过期决策 | `levee knowledge reject --expected-version N` |
+| POST | `/knowledge/candidates/:id/rollback` | —（REST-only） | 回退已发布候选，立即从推荐目录移除；要求 `expected_version`，写盘失败时补偿内存/KB，不允许重启后复活 | `levee knowledge rollback --expected-version N` |
+| GET | `/knowledge/negative-samples` | —（REST-only） | 失败/回滚负样本（`?limit=`），不因未形成正样本而丢弃 | `levee knowledge negative` |
 | GET | `/alerts/stream` | —（SSE；与 `SubscribeAlerts` 同源） | 告警实时流（环快照先回放再转实时，见 13.2b） | — |
 | POST | `/changes/deeplink/approve` | — | 一键审批（移动端，一次性 token 认证，见 13.3） | — |
 | POST | `/changes/deeplink/reject` | — | 一键驳回（移动端，一次性 token 认证，见 13.3） | — |
@@ -982,13 +991,13 @@ RESTful 风格，支持两套路径：
 > `GET /system/batch-status?run_id=`。控制台详情页已接上这一参数（`?includePlan=true` + 「执行计划」
 > 面板），且刻意只用这条只读入口——`POST /changes/:id/plan` 是**生成**计划，读页面不该造产物。
 >
-> `message Plan` 声明六个字段，网关目前只填四个：`changeId` / `targetHosts` / `batches` /
-> `impactSummary`；`message Batch` 声明四个，只填三个（`index` / `hosts` / `maxConcurrency`）。
-> `estimated_duration`、`potential_conflicts` 与 `wait_after` **没有任何写入方**
-> （全仓 grep 连测试都为零），protojson 因此把它们从每个响应里省掉——响应中不会出现、客户端也读不到。
-> 这一事实由 `internal/grpc/wire_snapshot_test.go` 的 `change-with-plan` 快照记录（含 `plan` 与
-> `plan.batches` 两层键集），并由 `web/src/api/wireContract.spec.ts` 反向核对 TS 类型：类型的三个同名
-> 字段已因此删除，若网关将来开始填它们，快照会先长出键、守卫会要求前端重新声明，不会再出现"类型承诺
+> `message Plan` 声明四个字段，网关全部填齐：`changeId` / `targetHosts` / `batches` /
+> `impactSummary`；`message Batch` 声明三个，全部填齐（`index` / `hosts` / `maxConcurrency`）。
+> 曾声明但**没有任何写入方**的 `estimated_duration`、`potential_conflicts` 与 `wait_after`
+> （全仓 grep 连测试都为零）已从 proto 删除——protojson 无从省略一个不再存在的字段。
+> 键集仍由 `internal/grpc/wire_snapshot_test.go` 的 `change-with-plan` 快照记录（含 `plan` 与
+> `plan.batches` 两层键集），并由 `web/src/api/wireContract.spec.ts` 反向核对 TS 类型：
+> 若网关将来开始发送新字段，快照会先长出键、守卫会要求前端重新声明，不会再出现"类型承诺
 > 一个永远 undefined 的值"。
 
 > **`GET /system/cluster-status?capability=<name>` 只筛 `nodes`，不筛 `summary`。** 节点声明自己会执行哪些模块（`levee serve --cluster --node-capabilities shell,pkg` 写入 `cluster_nodes.capabilities`），这个参数回答"哪些节点声明了它"。匹配规则的唯一 owner 是 `internal/capability`（注册表写入侧与网关筛选侧共用），所以前端/客户端不要再各自解析那一列。分配统计（`summary`）**故意保持全部署口径**：`internal/dispatch` 按负载挑最闲的活跃 worker，从不按能力挑——把两者一起筛窄会让响应读起来像调度器认这些声明，而它没有。空列表在此有两种含义，控制台分别说明：未启用协调（单机形态）、与启用协调但没有节点声明该能力（声明缺口，不是注册表为空）。参数缺省时筛选分支原样返回输入（连 `nil` 性都保留），默认响应的形状由 `internal/grpc/wire_snapshot_test.go` 的 cluster-status 快照钉住——加这个参数没有动它。
@@ -1004,6 +1013,28 @@ RESTful 风格，支持两套路径：
 > 而 `high` 同时是优先级和档位的合法值，无法判定来源，故留在 `approval_level` 里、`priority`
 > 读作空。宁可显示"未知优先级"，也不替引擎宣布它没有宣布过的东西。档位（`standard` /
 > `high` / `emergency`）仍只出现在 `approval_level` 与审批链相关响应里。
+
+### 13.2a StartChange：异步接受与幂等重连
+
+`POST /changes/:id/start` 与 `ApplyChange` 共用审批、计划哈希、风险、权限与 running CAS 治理，但接受后不等待引擎终态：
+
+```json
+{
+  "autoApprove": true,
+  "maxConcurrency": 2,
+  "idempotencyKey": "deploy-2026-11-27-request-1"
+}
+```
+
+- `idempotencyKey` 必填、去首尾空白后最长 128 字节，作用域为单个 change。新请求返回 **202**，`status=running`；`executionId` 就是 change id，不是另一个执行对象。
+- 相同 change、相同键、相同 `autoApprove/maxConcurrency/dryRun` 参数的重试返回 **200 + `duplicate=true`**，不会再次调用引擎；响应中的 `status` 是重连时读到的当前状态，可能已是终态。相同键配不同执行参数返回 **409 AlreadyExists**。`dryRun=true` 与 Apply 一样被拒绝，应使用 PlanChange 预览。
+- 接受响应不是成功 verdict。客户端使用 `GetChange` 或 `WatchChange` 重连；客户端断线不会取消 server 已接受的执行。
+- SQLite/PostgreSQL 在**同一事务**内写幂等键并完成 running CAS：同键并发只有一个接受者，不同键竞争失败会回滚新键。schema v11 升级到 v12 自动建表；不支持该持久化能力的精简 store 会 fail-closed，不伪装成可重启幂等。
+- **边界**：重启后识别重放不等于崩溃引擎自动续跑。进程崩溃后的接管仍服从既有 cluster/takeover 机制；生产多机 HA 证明不在本 API 切片内。同步 `ApplyChange` 的外部行为不变。
+
+远程 CLI 对应 `levee --remote start <run-id> --idempotency-key <key>`。本地 CLI 进程会在返回时关闭 store 并退出，因此只提供同步 `apply --engine-enabled`，不把进程内 goroutine 冒充可独立存活的异步任务。
+
+Web 变更详情页对 **approved 且已有存量计划** 的 run 提供同一入口，固定 `autoApprove=false`。浏览器把操作键保存在 `levee.start.v1.<change-id>`：同一 approved `updatedAt` 的断线/重载复用，running 保留，终态或离开可启动状态清理；approved 时间或计划内容变化（包括同一 Unix 秒内的重计划）必须换键。存储或 Web Crypto 不可用时在发送前拒绝，不退化成刷新后无法去重的请求。代理把上游断连转成 502/504 时同样属于「结果未知」，客户端先重连读取状态，不把它当成确定的执行失败。
 
 ### 13.2b SSE 实时事件流（`/changes/:id/events` 与 `/alerts/stream`）
 
@@ -1201,6 +1232,8 @@ Token-based 认证，三种模式：
 | 目标探测（`handleTargetCheck`） | `fresh`、`timeoutSeconds` |
 | `GET /templates`（`handleTemplateList`） | `nameContains`、`pageSize`、`pageToken` |
 | `GET /system/config`（`handleSystemConfig`） | `section`、`redactSecrets` |
+
+**审计 ID 格式校验（2026-11-28 起）**：AuditService 的 `changeId` / `runId` 以及 `ListAuditTraces` 的每个 `runIds` 元素在查询前统一校验。可选参数留空表示不按该维度过滤；非空值最长 **128 bytes**，首字符必须是 ASCII 字母或数字，后续仅允许 ASCII 字母、数字、`-`、`_`、`.`。SQL 片段、路径穿越、NUL、空白和超长值属于畸形输入：gRPC 返回 `InvalidArgument`，REST 的 `/audit/log`、`/audit/traces`、`/audit/verify` 及 gRPC 兼容端点返回 **HTTP 400**。格式合法但库中不存在的 ID 仍按各端点既有未找到语义处理：列表查询返回空结果，单 run 报告返回 `NotFound`，不用 400 冒充资源不存在。该校验不收紧为某一种生成器形状，以兼容既有 ID 前缀。
 
 **`GET /audit/verify` 的响应**：顶层字段来自 `VerifyHashChainResponse`（`valid`、`entriesVerified`、`brokenEntryId`、`brokenReason`、`runs`），描述的是**按 run 的 trace 链**。响应额外携带一个 `auditChain` 成员，描述**全局 audit 链**：
 
@@ -1430,7 +1463,7 @@ airgap:
 | `levee trace` | 4.7.1 变更审计 trace |
 | `levee audit verify` | 4.7.1 哈希链、4.7.2 哈希链分片 |
 | `levee drift detect` | 4.3 D3 状态与漂移（简化） |
-| `levee sqlreview` | `product-positioning.md` §1/§2（数据库变更发布楔子；无 `levee-design.md` 对应章节） |
+| `levee sqlreview` | `product-positioning.md` §1/§2（内置 SQL 审核能力；无 `levee-design.md` 对应章节） |
 | `levee secret` | 4.8.1 凭据代理、4.8.5 凭据轮换 |
 | 第13章 REST API | 7 组件架构 L1 接入层 |
 | 第14章 配置文件 | 4.10 D12 部署形态（单机 / 集群 / 气隙 profile） 

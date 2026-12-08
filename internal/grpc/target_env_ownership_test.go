@@ -3,24 +3,31 @@ package grpc
 // Resolution order for "which environment does this host belong to", once a
 // platform-side ownership registry is wired (inventory.LoadOwnership):
 //
-//   1. the registry — the platform's own fact, the one input nothing in a
-//      request can assert;
-//   2. the row's labels["env"] — caller-asserted, now only for hosts the
-//      registry does not name;
-//   3. default_env — authz's fallback (not tested here; that is authz's own).
+//   - In multi-tenant mode the tenant-scoped inventory must first prove that
+//     the host belongs to the caller's tenant. The global registry cannot do
+//     that: it is keyed only by hostname and has no tenant dimension.
+//   - The registry then supplies the environment — the platform's own fact,
+//     the one input nothing in a request can assert.
+//   - The row's labels["env"] are the fallback for hosts the registry does not
+//     name; default_env is authz's own final fallback.
 //
 // These cases pin the ORDER, because the order is the security property: a
-// registry that exists but is consulted after labels would make every
-// re-labelled row win over the platform's fact, and the file would be
-// decoration.
+// registry consulted before tenant membership lets one tenant diagnose another
+// tenant's host, and a registry consulted after labels would make every
+// re-labelled row win over the platform's fact.
 
 import (
 	"context"
 	"os"
 	"testing"
 
+	"google.golang.org/grpc/codes"
+
+	"github.com/nexus/levee/internal/diagnosis"
+	"github.com/nexus/levee/internal/grpc/pb"
 	"github.com/nexus/levee/internal/inventory"
 	"github.com/nexus/levee/internal/state"
+	"github.com/nexus/levee/internal/tenant"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -92,11 +99,12 @@ func TestNilRegistryIsExactlyTheOldResolver(t *testing.T) {
 	assert.False(t, known)
 }
 
-func TestRegistryAnswersHostsTheStoreDoesNotHold(t *testing.T) {
+func TestSingleTenantRegistryAnswersHostsTheStoreDoesNotHold(t *testing.T) {
 	// A host can be registered before the inventory row exists (the operator
-	// writes ownership ahead of an import). The registry's fact still answers:
-	// the platform said this host is prod, and "not in the inventory yet" is not
-	// a licence to fall back to whatever a request asserts.
+	// writes ownership ahead of an import). With no tenant boundary to enforce,
+	// the registry's fact still answers: the platform said this host is prod,
+	// and "not in the inventory yet" is not a licence to fall back to whatever a
+	// request asserts.
 	store := newTestStore(t)
 	dir := t.TempDir()
 	require.NoError(t, writeOwnershipYaml(dir, "hosts:\n  - hostname: future-db\n    environment: prod\n"))
@@ -107,4 +115,59 @@ func TestRegistryAnswersHostsTheStoreDoesNotHold(t *testing.T) {
 	env, known := resolve(context.Background(), "future-db")
 	require.True(t, known, "a registered fact is knowledge even without an inventory row")
 	assert.Equal(t, "prod", env)
+}
+
+func TestTenantRegistryCannotAnswerHostsOutsideTenantInventory(t *testing.T) {
+	base := newTestStore(t)
+	store := tenant.NewTenantStore(base, tenant.NewResolver(true), nil)
+	ctxA := tenant.ContextWithTenant(context.Background(), "tenant-a")
+	ctxB := tenant.ContextWithTenant(context.Background(), "tenant-b")
+	require.NoError(t, store.UpsertTarget(ctxA, &state.Target{
+		ID: "tgt-a", Hostname: "a-db", Port: 22, ChannelType: "ssh",
+		Labels: map[string]string{"env": "dev"}, Status: state.StatusActive,
+	}))
+	require.NoError(t, store.UpsertTarget(ctxB, &state.Target{
+		ID: "tgt-b", Hostname: "b-db", Port: 22, ChannelType: "ssh",
+		Labels: map[string]string{"env": "dev"}, Status: state.StatusActive,
+	}))
+
+	dir := t.TempDir()
+	require.NoError(t, writeOwnershipYaml(dir, "hosts:\n  - hostname: a-db\n    environment: prod\n  - hostname: b-db\n    environment: prod\n"))
+	reg, err := inventory.LoadOwnership(dir)
+	require.NoError(t, err)
+	resolve := TargetEnvResolver(store, reg)
+
+	env, known := resolve(ctxA, "a-db")
+	require.True(t, known)
+	assert.Equal(t, "prod", env, "the registry still supplies the environment after membership is proved")
+
+	for _, target := range []string{"b-db", "tgt-b"} {
+		_, known = resolve(ctxA, target)
+		assert.False(t, known, "global hostname registration must not prove tenant membership for %q", target)
+	}
+}
+
+func TestDiagnoseTenantRegistryCannotAuthorizeForeignInventoryHost(t *testing.T) {
+	base := newTestStore(t)
+	store := tenant.NewTenantStore(base, tenant.NewResolver(true), nil)
+	ctxA := tenant.ContextWithTenant(asSubject("dave"), "tenant-a")
+	ctxB := tenant.ContextWithTenant(context.Background(), "tenant-b")
+	require.NoError(t, store.UpsertTarget(ctxB, &state.Target{
+		ID: "tgt-b", Hostname: "b-db", Port: 22, ChannelType: "ssh",
+		Labels: map[string]string{"env": "dev"}, Status: state.StatusActive,
+	}))
+
+	dir := t.TempDir()
+	require.NoError(t, writeOwnershipYaml(dir, "hosts:\n  - hostname: b-db\n    environment: dev\n"))
+	reg, err := inventory.LoadOwnership(dir)
+	require.NoError(t, err)
+	svc := NewDiagnosisService(diagnosis.NewDiagEngine(diagnosis.DiagEngineConfig{}), nil).
+		WithAuthorizer(newServiceAuthorizer(t)).
+		WithTargetEnvResolver(TargetEnvResolver(store, reg))
+
+	_, err = svc.Diagnose(ctxA, &pb.DiagnoseRequest{Target: "b-db"})
+	require.Error(t, err)
+	assert.Equal(t, codes.PermissionDenied, codeOf(t, err))
+	assert.Contains(t, err.Error(), "does not know this host")
+	assert.Equal(t, 0, cachedReportCount(svc), "a foreign host must not execute or leave a cached report")
 }

@@ -30,10 +30,13 @@ import (
 	"github.com/nexus/levee/internal/pause"
 	"github.com/nexus/levee/internal/state"
 
+	"golang.org/x/time/rate"
 	ggrpc "google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/status"
 )
 
 // DefaultListenAddr is the default address the gRPC server binds to when
@@ -66,7 +69,15 @@ type Server struct {
 	authToken    string
 	authTokens   []TokenIdentity
 	authVerifier *auth.Verifier
+	tenantGuard  *TenantGuard
 	listenAddr   string
+
+	// rateLimiter is the native gRPC port's token bucket. It is
+	// supplied by the composition root so the REST gateway and
+	// the direct gRPC port can share ONE bucket; a Server built
+	// without WithRateLimiter/WithRateLimit has its own default
+	// bucket. nil means limiting is disabled.
+	rateLimiter *rate.Limiter
 
 	// started guards against double Start; closed when Stop completes.
 	mu      sync.Mutex
@@ -192,10 +203,37 @@ func WithAuthVerifier(verifier *auth.Verifier) Option {
 	}
 }
 
+func WithTenantGuard(guard *TenantGuard) Option {
+	return func(s *Server) {
+		s.tenantGuard = guard
+	}
+}
+
 // WithListenAddr overrides the default listen address (:9090).
 func WithListenAddr(addr string) Option {
 	return func(s *Server) {
 		s.listenAddr = addr
+	}
+}
+
+// WithRateLimit configures the native gRPC port's token bucket with
+// the exact semantics of the REST gateway's shared limiter: perSec
+// zero selects DefaultRatePerSec, burst zero selects DefaultRateBurst,
+// and a negative perSec disables rate limiting entirely (burst is
+// then ignored). The bucket is global to this Server — one limiter
+// shared by every RPC, including the auth-exempt health probes.
+func WithRateLimit(perSec float64, burst int) Option {
+	return func(s *Server) {
+		s.rateLimiter = NewRateLimiter(perSec, burst)
+	}
+}
+
+// WithRateLimiter installs an explicit limiter. The composition root
+// uses this to make the REST gateway and the native gRPC port share
+// one token bucket; nil disables limiting.
+func WithRateLimiter(limiter *rate.Limiter) Option {
+	return func(s *Server) {
+		s.rateLimiter = limiter
 	}
 }
 
@@ -239,6 +277,49 @@ func WithSystemService(svc pb.SystemServiceServer) Option {
 	}
 }
 
+// sharedRateLimiter returns the Server-wide token bucket. The
+// composition root normally installs it with WithRateLimiter so
+// this bucket is the SAME one the REST gateway draws from; a
+// Server built only with WithRateLimit gets its own bucket.
+// nil means limiting is disabled.
+func (s *Server) sharedRateLimiter() *rate.Limiter {
+	return s.rateLimiter
+}
+
+// rateLimitUnaryInterceptor enforces the Server-wide token bucket
+// on unary RPCs. It sits after the tenant guard in the interceptor
+// chain so unauthenticated probes never consume tokens, and it
+// applies to every method — including the auth-exempt health
+// check. An exhausted bucket yields codes.ResourceExhausted, the
+// same refusal the REST gateway answers with (HTTP 429).
+func (s *Server) rateLimitUnaryInterceptor(
+	ctx context.Context,
+	req interface{},
+	info *ggrpc.UnaryServerInfo,
+	handler ggrpc.UnaryHandler,
+) (interface{}, error) {
+	if lim := s.sharedRateLimiter(); lim != nil && !lim.Allow() {
+		return nil, status.Error(codes.ResourceExhausted, "rate limit exceeded")
+	}
+	return handler(ctx, req)
+}
+
+// rateLimitStreamInterceptor is the streaming-RPC analogue of
+// rateLimitUnaryInterceptor: the bucket is checked once when the
+// stream is established; subsequent messages on the same stream
+// are not re-checked (same posture as the auth stream interceptor).
+func (s *Server) rateLimitStreamInterceptor(
+	srv interface{},
+	ss ggrpc.ServerStream,
+	info *ggrpc.StreamServerInfo,
+	handler ggrpc.StreamHandler,
+) error {
+	if lim := s.sharedRateLimiter(); lim != nil && !lim.Allow() {
+		return status.Error(codes.ResourceExhausted, "rate limit exceeded")
+	}
+	return handler(srv, ss)
+}
+
 // NewServer constructs a Server backed by the given Store. The Store
 // must be non-nil; passing nil returns an error from Start. Options are
 // applied in order; later options override earlier ones.
@@ -264,11 +345,20 @@ func NewServer(store state.Store, opts ...Option) *Server {
 			recoveryUnaryInterceptor,
 			loggingUnaryInterceptor,
 			AuthInterceptorFor(tokens),
+			s.tenantGuard.UnaryServerInterceptor(),
+			// Rate limiting sits after the tenant guard so a
+			// request that already failed authentication never
+			// consumes a token. The health probes are exempt
+			// from auth (skipAuthMethods) but still pass
+			// through here and stay limited.
+			s.rateLimitUnaryInterceptor,
 		),
 		ggrpc.ChainStreamInterceptor(
 			recoveryStreamInterceptor,
 			loggingStreamInterceptor,
 			AuthStreamInterceptorFor(tokens),
+			s.tenantGuard.StreamServerInterceptor(),
+			s.rateLimitStreamInterceptor,
 		),
 	}
 	if s.tlsConfig != nil {

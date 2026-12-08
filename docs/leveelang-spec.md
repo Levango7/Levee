@@ -224,6 +224,8 @@ workflow <name> {
 | cmd | 命令门禁块 | gate / verify 内 |
 | probe | 探针门禁块 | gate 内 |
 | human | 人工门禁块 | gate 内 |
+| plugin | 插件门禁块（由已安装的 gate 插件执行） | gate / verify 内 |
+| k8spolicy | Kubernetes 工作负载策略门禁块 | gate / verify 内 |
 | any | OR 逻辑门禁组合：任一通过即通过（见 §6.2.2） | gate 内 |
 | all | AND 逻辑门禁组合：全部通过才通过；可嵌套于 any，最多 2 层（见 §6.2.2） | gate / any 内 |
 
@@ -614,7 +616,7 @@ batches {
   }
 }
 
-# 按标签分组
+# 按标签分组（历史示例：by-tag 策略已从词表移除，见 §4.3「已移除的策略」；现行词表只有 percent / fixed / serial）
 batches {
   strategy: "by-tag"
   steps: [
@@ -910,7 +912,7 @@ step verify {
 
 ### 6.1 验证类型
 
-LEVEELang 提供四类验证门禁原语，对应设计文档 4.4.5.1。
+LEVEELang 提供四类验证门禁原语，对应设计文档 4.4.5.1；此外引擎还接受扩展门禁类型 `plugin`（由已安装的 gate 插件执行，参数归插件自身解释）与 `k8spolicy`（Kubernetes 工作负载策略门禁，见 §6.1.5）。
 
 表：四类验证门禁原语
 
@@ -976,9 +978,66 @@ gate post_batch {
 }
 ```
 
-#### 6.1.5 内置验证谓词
+#### 6.1.5 Kubernetes 策略门禁 k8spolicy
 
-除上述四类门禁原语，LEVEELang 还提供一组内置验证谓词，可在 cmd / verify 内组合使用：
+`k8spolicy` 对声明中**内联携带**的 Kubernetes 工作负载清单做高危策略检查（privileged、hostPath、host 命名空间、root、未钉版镜像、缺资源限制等）。清单随声明传递，门禁不访问集群、也不需要 `GateRuntime` 配置，因此在任何部署形态下都可执行。
+
+代码示例：k8spolicy 列表形态
+
+```yaml
+gates:
+  - position: pre_apply
+    k8spolicy:
+      manifests:
+        - |
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: api
+          spec:
+            template:
+              spec:
+                containers:
+                  - name: api
+                    image: registry.example.com/api:1.2.3
+                    securityContext:
+                      privileged: false
+```
+
+代码示例：k8spolicy 单文档形态
+
+```yaml
+steps:
+  - name: rollout
+    action: shell.exec
+    args:
+      cmd: "kubectl apply -f manifest.yaml"
+    verify:
+      position: post_apply
+      k8spolicy:
+        manifest: |
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: demo
+          spec:
+            containers:
+              - name: demo
+                image: demo:1
+```
+
+约束：
+
+- `manifests`（字符串列表，每一项可包含多个 `---` 分隔的文档）与 `manifest`（单文档）至少提供其一；两者同时出现时 `manifests` 生效。
+- `k8spolicy` 块内的声明字段压过 `params` 中的同名键；其余 `params` 原样传给门禁。
+- 空块能通过解析，但在 plan 期被拒绝——没有清单可检查的门禁不能算通过；清单无法解析时门禁 fail-closed，`reason=manifest_unparsable`。
+- `critical` 级发现阻断当前阶段，并给出字段定位与补救；`warning` 级只报告、不阻断。
+
+策略集合与输出字段见 `docs/gates.md` 的 `k8spolicy` 节。
+
+#### 6.1.6 内置验证谓词
+
+除上述门禁类型外，LEVEELang 还提供一组内置验证谓词，可在 cmd / verify 内组合使用：
 
 表：内置验证谓词
 
@@ -1682,7 +1741,7 @@ workflow firewall-acl-update {
     days: ["Mon", "Tue", "Wed", "Thu", "Fri"]
   }
 
-  # 批次：先 canary 分组，后全量
+  # 批次：先 canary 分组，后全量（历史示例：by-tag 策略已从词表移除，见 §4.3「已移除的策略」）
   batches {
     strategy: "by-tag"
     steps: [
@@ -1778,7 +1837,7 @@ workflow firewall-acl-update {
 - input 声明 ACL 规则文件路径与 canary 分组标签。
 - target 选所有生产 Fortinet 防火墙。
 - window 限定工作日夜间维护窗口。
-- batches 用 by-tag 策略，先 canary 分组后 primary 分组。
+- batches 用 by-tag 策略（历史口径：该策略已从词表移除，见 §4.3「已移除的策略」），先 canary 分组后 primary 分组。
 - 批次间探针门禁（业务连通性）与 SLO 门禁（丢包率）。
 - approval 高危审批，防火墙全量变更属高危。
 - step backup 备份当前配置并输出备份路径，step update_acl 下发新 ACL，step commit 提交配置。

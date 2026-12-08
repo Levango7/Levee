@@ -31,7 +31,7 @@ LEVEE 是单二进制程序，按角色拆分为三类常驻进程，可按需�
 
 ## 2. 前置要求
 
-- 操作系统：Linux（推荐）/ macOS / Windows。Linux 下插件沙箱可启用 cgroup v2 硬限制（需 `/sys/fs/cgroup` 可写），不可用时自动降级为墙钟超时并输出 WARN。
+- 操作系统：Linux（推荐）/ macOS / Windows。Linux 下插件沙箱可启用 cgroup v2 硬限制（需 `/sys/fs/cgroup` 可写）；Windows 下插件沙箱启用 Job Object 硬限制（作业内存、活动进程数、CPU 速率上限 100%，关闭时清理进程树）。两者不可用或设置失败时自动降级为墙钟超时并输出 WARN。
 - 存储：单机默认 SQLite（内嵌，无外部依赖）；集群需一个可达的 PostgreSQL 实例。
 - 网络：API 节点之间、CLI/Web 到 API 节点的连通性；SSH/WinRM 到目标机的连通性。
 - 凭据主密码：`LEVEE_MASTER_PASSWORD` 环境变量，运行时注入，**不落盘**。
@@ -137,7 +137,7 @@ levee serve --token <secret> --metrics-public
 ### 5.4 CORS 与限流
 
 - CORS 默认拒绝所有跨域请求；同源不受影响。确需跨域时用 `--cors-origin` 白名单，避免 `*`。
-- REST 网关默认全局限流 200 req/s（令牌桶，突发 400）；触发时返回 429 + `Retry-After`。按容量用 `--rate-limit` / `--rate-burst` 调整。gRPC 原生端口无内置限流，请在 LB/网关侧实施。
+- REST 网关与 gRPC 原生端口共用同一套全局限流口径：默认 200 req/s（令牌桶，突发 400）；触发时 REST 返回 429 + `Retry-After`，gRPC 返回 `ResourceExhausted "rate limit exceeded"`。按容量用 `--rate-limit` / `--rate-burst` 调整（负数关闭限流）。直连 :9090 不再绕过限流，但生产仍不应把 gRPC 端口直接暴露到不可信网络。
 
 ### 5.5 凭据主密码
 
@@ -249,7 +249,7 @@ scrape_configs:
 
 若采集器无法携带凭据，才在 `levee serve` 上加 `--metrics-public`，并建议用网络策略限制该端口的访问来源。
 
-链路追踪：`serve` 启动时初始化 OpenTelemetry（`tracing` 配置段：`enabled` / `exporter` / `endpoint`，默认关闭），失败时优雅降级为 noop。
+链路追踪：`serve` 启动时初始化 OpenTelemetry（`tracing` 配置段：`enabled` / `exporter` / `endpoint`，默认关闭），失败时优雅降级为 noop。注意 `endpoint` 为未来 OTLP 导出器预留，当前被忽略——设置它不产生任何效果。
 
 ## 10. 数据备份与恢复
 
@@ -372,7 +372,7 @@ helm test levee                                               # 校验 /healthz
 | # | 检查项 | 判据 |
 | --- | --- | --- |
 | 1 | 认证为**命名令牌或 OIDC**（非单令牌） | 审计报告里每个审批/执行都有可证明的主体；单令牌模式仅限试用（`docs/security-audit.md` 生产准入清单） |
-| 2 | gRPC 端口（默认 9090）**不直接暴露** | 网络策略/防火墙只放行 REST（:8080）或全部置于内网；网关限流覆盖不到 gRPC |
+| 2 | gRPC 端口（默认 9090）**不直接暴露** | 网络策略/防火墙只放行 REST（:8080）或全部置于内网；gRPC 原生端口虽已内置限流，但直连仍绕过网关的认证面与可观测层 |
 | 3 | `LEVEE_MASTER_PASSWORD` 经 secret 注入 | 环境文件/Secret 0600、不落盘、不进镜像；`install.sh`/Helm 默认即如此 |
 | 4 | `levee doctor` 全绿 | 配置合法性、存储连通、通道插件、数据目录可写 |
 | 5 | 试点演练完成（见 `docs/scenario-cross-region-ops.md` §5） | 逐台切换演练、故意失败走收敛、窗外 plan 被拒、杀 worker 走接管、审计报告可离线阅读 |

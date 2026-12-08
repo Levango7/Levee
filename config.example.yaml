@@ -114,7 +114,7 @@ channel:
     port: 0
     # 认证方式: key | password | key+password | password+key。空 = 按凭据推断。 默认: ""（推断）
     auth_method: ""
-    # 私钥路径（当前仅由配置面校验；SSH 认证实际使用解析后凭据的 KeyPath）。默认: ~/.ssh/id_rsa
+    # 私钥回退路径。目标凭据自带 KeyPath 时优先使用凭据；仅在凭据无密钥且请求/推断为 key 认证时使用。默认: ~/.ssh/id_rsa
     key_path: ~/.ssh/id_rsa
     # known_hosts 文件路径（支持 ~）。 默认: ~/.ssh/known_hosts
     known_hosts: ~/.ssh/known_hosts
@@ -122,8 +122,9 @@ channel:
     strict_host_check: true
     # SSH 连接超时（覆盖 TCP 拨号 + SSH 握手，Go duration）。0 = 通道默认 30s；负数 = 不设超时。 默认: 0（30s）
     connect_timeout: 0s
-    # 单目标机 SSH 连接池大小（> 0；当前仅校验，通道池仍用自己的默认值）。 默认: 10
-    pool_size: 10
+    # 单目标机 SSH 连接池回退上限：0=未设置（池历史默认 5），或 > 0；显式 PoolConfig.MaxPerTarget 优先。
+    # 当前 serve 不创建 SSH 池，此值仅影响直接 ssh.NewPool 调用方。默认: 0
+    pool_size: 0
     # 提权方式: "" (禁用，默认) | sudo。其他取值在 Exec 时 fail-closed。
     # sudo 提权要求目标机已配置免密（NOPASSWD）sudo。 默认: ""
     become_method: ""
@@ -161,10 +162,6 @@ approval:
 # audit —— 防篡改审计子系统（对应 AuditConfig）
 # -----------------------------------------------------------------------------
 audit:
-  # 启用哈希链（tamper-evident）。 默认: true
-  hash_chain: true
-  # 启用 WORM（Write-Once-Read-Many）存储。 默认: true
-  worm_storage: true
   # 审计记录保留天数（> 0）。 默认: 90
   retention_days: 90
   # 审计导出格式: json | csv。 默认: json
@@ -180,10 +177,6 @@ audit:
 lock:
   # 锁 TTL（> 0，Go duration）。 默认: 1h
   ttl: 1h
-  # 获取锁的重试间隔（> 0，Go duration）。 默认: 5s
-  retry_interval: 5s
-  # 最大重试次数（>= 0）。 默认: 10
-  max_retry: 10
 
 # -----------------------------------------------------------------------------
 # credential —— 凭据存储与加密参数（对应 CredentialConfig）
@@ -562,15 +555,13 @@ state:
 #   log_format: json
 # channel:
 #   ssh:
-#     auth_method: key             # 显式要求 key 认证；凭据没有私钥时启动即失败
-#     key_path: /etc/levee/secrets/id_ed25519   # 当前仅校验；实际私钥取自解析后的凭据
+#     auth_method: key             # 显式要求 key 认证；凭据与全局回退均未提供密钥路径时启动即失败
+#     key_path: /etc/levee/secrets/id_ed25519   # 凭据无密钥时的回退私钥；显式凭据密钥优先
 #     known_hosts: /etc/levee/known_hosts
 #     strict_host_check: true      # 保持严格主机密钥校验
-#     pool_size: 5                 # 当前仅校验；通道池仍用自己的默认值
+#     pool_size: 5                 # 直接 ssh.NewPool 的回退上限；serve 当前不建 SSH 池
 #     become_method: ""            # 默认不提权；确需提权再用 sudo + 专用账号
 # audit:
-#   hash_chain: true               # 防篡改哈希链
-#   worm_storage: true             # 一次写入存储
 #   retention_days: 365            # 延长保留满足合规要求
 #   export_format: json
 # credential:

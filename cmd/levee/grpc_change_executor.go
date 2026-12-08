@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 
 	"github.com/nexus/levee/internal/grpc/pb"
 	"github.com/nexus/levee/internal/log"
+	"github.com/nexus/levee/internal/plan"
 	"github.com/nexus/levee/internal/runstatus"
 	"github.com/nexus/levee/internal/state"
 )
@@ -46,18 +49,36 @@ func (e *grpcChangeExecutor) Execute(ctx context.Context, runID string) (string,
 		if err != nil {
 			return "", err
 		}
-		if run != nil && run.Status == "interrupted" {
-			return e.retry(ctx, runID)
+		if run != nil && run.Status == runstatus.StatusInterrupted {
+			var stored plan.Plan
+			if err := json.Unmarshal([]byte(run.PlanJSON), &stored); err != nil {
+				return "", fmt.Errorf("dispatch: decode interrupted plan for %s: %w", runID, err)
+			}
+			seen := make(map[string]bool)
+			var targets []string
+			for _, batch := range stored.Batches {
+				for _, target := range batch.Targets {
+					if target != "" && !seen[target] {
+						seen[target] = true
+						targets = append(targets, target)
+					}
+				}
+			}
+			if len(targets) == 0 {
+				return "", fmt.Errorf("dispatch: interrupted change %q has no persisted plan targets", runID)
+			}
+			return e.retry(ctx, runID, targets)
 		}
 	}
 	return e.apply(ctx, runID)
 }
 
 // retry calls RetryChange (replan=false) to resume an interrupted run.
-func (e *grpcChangeExecutor) retry(ctx context.Context, runID string) (string, error) {
+func (e *grpcChangeExecutor) retry(ctx context.Context, runID string, targetHosts []string) (string, error) {
 	resp, err := e.svc.RetryChange(ctx, &pb.RetryRequest{
-		ChangeId: runID,
-		Replan:   false, // resume from the persisted plan; don't re-derive
+		ChangeId:    runID,
+		Replan:      false, // resume from the persisted plan; don't re-derive
+		TargetHosts: targetHosts,
 	})
 	if err != nil {
 		return "", err

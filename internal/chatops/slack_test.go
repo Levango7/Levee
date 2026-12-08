@@ -3,6 +3,7 @@ package chatops
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -70,6 +71,50 @@ func TestSlackBot_SendMessage(t *testing.T) {
 	require.NoError(t, b.SendMessage(context.Background(), "C123", "hello"))
 	body := last.Load().(string)
 	assert.Contains(t, body, "hello")
+}
+
+func TestSlackBot_SendMessage_ErrorDoesNotExposeWebhookURL(t *testing.T) {
+	const token = "xoxb-REDACTED-FAKE-CREDENTIAL"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(srv.Close)
+
+	webhookURL := srv.URL + "/services/" + token + "?credential=" + token
+	b, err := NewSlackBot(SlackConfig{
+		Name: "s", WebhookURL: webhookURL, Timeout: time.Second,
+		MaxRetries: 1, RetryDelay: time.Millisecond,
+	}, nil)
+	require.NoError(t, err)
+
+	err = b.SendMessage(context.Background(), "C123", "hello")
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, ErrHTTPFailed))
+	assert.True(t, errors.Is(err, ErrNon2xx))
+	assert.NotContains(t, err.Error(), token)
+	assert.NotContains(t, err.Error(), webhookURL)
+}
+
+func TestSlackBot_SendMessage_TimeoutDoesNotExposeWebhookURL(t *testing.T) {
+	const token = "xoxb-REDACTED-FAKE-CREDENTIAL"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		time.Sleep(100 * time.Millisecond)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+
+	webhookURL := srv.URL + "/services/" + token + "?credential=" + token
+	b, err := NewSlackBot(SlackConfig{Name: "s", WebhookURL: webhookURL, Timeout: 20 * time.Millisecond}, nil)
+	require.NoError(t, err)
+
+	err = b.SendMessage(context.Background(), "C123", "hello")
+	require.Error(t, err)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.ErrorIs(t, err, ErrHTTPFailed)
+	assert.NotContains(t, err.Error(), token)
+	assert.NotContains(t, err.Error(), webhookURL)
 }
 
 func TestSlackBot_SendMessage_EmptyIsNoop(t *testing.T) {

@@ -16,6 +16,7 @@ package wiring
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -55,7 +56,64 @@ func NewRunEventStore(base state.Store) *RunEventStore {
 // un-tenanted path — must see through this decorator: before this method
 // existed the walk stopped here, the agent registry judged the wrapped
 // store "cannot persist agents" and served an Unimplemented stub.
+//
+// Optional atomic quota and idempotency capabilities are forwarded explicitly;
+// a backend without them fails closed rather than silently losing enforcement.
 func (s *RunEventStore) Underlying() state.Store { return s.Store }
+
+// proposalAcceptance forwards the optional durable proposal-intake capability
+// to the wrapped store. Without these explicit forwards this decorator hides
+// the capability from ChangeService's type assertion, and every valid proposal
+// is refused as "store lacks durable support" even though the backend has it.
+func (s *RunEventStore) proposalAcceptance() (state.ProposalAcceptanceStore, error) {
+	base, ok := s.Store.(state.ProposalAcceptanceStore)
+	if !ok {
+		return nil, errors.New("wiring: wrapped store does not support AI proposal acceptance")
+	}
+	return base, nil
+}
+
+func (s *RunEventStore) GetProposalAcceptance(ctx context.Context, tenantID, proposalID string, revision int) (*state.ProposalAcceptanceRecord, error) {
+	base, err := s.proposalAcceptance()
+	if err != nil {
+		return nil, err
+	}
+	return base.GetProposalAcceptance(ctx, tenantID, proposalID, revision)
+}
+
+func (s *RunEventStore) GetProposalAcceptanceByKey(ctx context.Context, tenantID, idempotencyKey string) (*state.ProposalAcceptanceRecord, error) {
+	base, err := s.proposalAcceptance()
+	if err != nil {
+		return nil, err
+	}
+	return base.GetProposalAcceptanceByKey(ctx, tenantID, idempotencyKey)
+}
+
+func (s *RunEventStore) ReserveProposalAcceptance(ctx context.Context, record *state.ProposalAcceptanceRecord) (*state.ProposalAcceptanceRecord, bool, error) {
+	base, err := s.proposalAcceptance()
+	if err != nil {
+		return nil, false, err
+	}
+	return base.ReserveProposalAcceptance(ctx, record)
+}
+
+func (s *RunEventStore) ClaimProposalCompilation(ctx context.Context, tenantID, proposalID string, revision int, owner string, now, leaseUntil time.Time) (bool, error) {
+	base, err := s.proposalAcceptance()
+	if err != nil {
+		return false, err
+	}
+	return base.ClaimProposalCompilation(ctx, tenantID, proposalID, revision, owner, now, leaseUntil)
+}
+
+func (s *RunEventStore) UpdateProposalAcceptance(ctx context.Context, record *state.ProposalAcceptanceRecord, owner string) (bool, error) {
+	base, err := s.proposalAcceptance()
+	if err != nil {
+		return false, err
+	}
+	return base.UpdateProposalAcceptance(ctx, record, owner)
+}
+
+var _ state.ProposalAcceptanceStore = (*RunEventStore)(nil)
 
 // SetSink installs (or replaces) the transition sink. Safe to call at any
 // time; serve sets it during startup, before the listeners open, so no
@@ -121,6 +179,93 @@ func (s *RunEventStore) emit(changeID, from, to string, at time.Time) {
 		}
 	}()
 	sink(changeID, from, to, at)
+}
+
+var errQuotaCapabilityUnavailable = errors.New("wiring: base store cannot enforce concurrent change quota")
+var errIdempotencyCapabilityUnavailable = errors.New("wiring: base store cannot persist change idempotency")
+
+func (s *RunEventStore) quotaStore() (state.RunQuotaStore, error) {
+	store, ok := s.Store.(state.RunQuotaStore)
+	if !ok {
+		return nil, errQuotaCapabilityUnavailable
+	}
+	return store, nil
+}
+
+func (s *RunEventStore) idempotencyStore() (state.ChangeIdempotencyStore, error) {
+	store, ok := s.Store.(state.ChangeIdempotencyStore)
+	if !ok {
+		return nil, errIdempotencyCapabilityUnavailable
+	}
+	return store, nil
+}
+
+func (s *RunEventStore) UpdateRunIfQuota(ctx context.Context, run *state.Run, fromStatus, tenantID string, limit int) error {
+	store, err := s.quotaStore()
+	if err != nil {
+		return err
+	}
+	if err := store.UpdateRunIfQuota(ctx, run, fromStatus, tenantID, limit); err != nil {
+		return err
+	}
+	s.emitStatusChange(run, fromStatus)
+	return nil
+}
+
+func (s *RunEventStore) UpdateRunStatusIfQuota(ctx context.Context, id, from, to string, updatedAt time.Time, tenantID string, limit int) (bool, error) {
+	store, err := s.quotaStore()
+	if err != nil {
+		return false, err
+	}
+	ok, err := store.UpdateRunStatusIfQuota(ctx, id, from, to, updatedAt, tenantID, limit)
+	if ok {
+		s.emit(id, from, to, updatedAt)
+	}
+	return ok, err
+}
+
+func (s *RunEventStore) UpdateRunApprovalStatusIfQuota(ctx context.Context, id, from, to, approvalStatus string, updatedAt time.Time, tenantID string, limit int) (bool, error) {
+	store, err := s.quotaStore()
+	if err != nil {
+		return false, err
+	}
+	ok, err := store.UpdateRunApprovalStatusIfQuota(ctx, id, from, to, approvalStatus, updatedAt, tenantID, limit)
+	if ok {
+		s.emit(id, from, to, updatedAt)
+	}
+	return ok, err
+}
+
+func (s *RunEventStore) ClaimChangeExecutionQuota(ctx context.Context, record *state.ChangeIdempotency, fromStatus, toStatus string, updatedAt time.Time, tenantID string, limit int) (already, transitioned bool, err error) {
+	store, err := s.quotaStore()
+	if err != nil {
+		return false, false, err
+	}
+	already, transitioned, err = store.ClaimChangeExecutionQuota(ctx, record, fromStatus, toStatus, updatedAt, tenantID, limit)
+	if transitioned {
+		s.emit(record.ChangeID, fromStatus, toStatus, updatedAt)
+	}
+	return already, transitioned, err
+}
+
+func (s *RunEventStore) GetChangeIdempotency(ctx context.Context, changeID, idempotencyKey string) (*state.ChangeIdempotency, error) {
+	store, err := s.idempotencyStore()
+	if err != nil {
+		return nil, err
+	}
+	return store.GetChangeIdempotency(ctx, changeID, idempotencyKey)
+}
+
+func (s *RunEventStore) ClaimChangeExecution(ctx context.Context, record *state.ChangeIdempotency, fromStatus, toStatus string, updatedAt time.Time) (already, transitioned bool, err error) {
+	store, err := s.idempotencyStore()
+	if err != nil {
+		return false, false, err
+	}
+	already, transitioned, err = store.ClaimChangeExecution(ctx, record, fromStatus, toStatus, updatedAt)
+	if transitioned {
+		s.emit(record.ChangeID, fromStatus, toStatus, updatedAt)
+	}
+	return already, transitioned, err
 }
 
 // UpdateRunStatusIf intercepts the CAS transition writes. Only an APPLIED

@@ -105,8 +105,82 @@ var pgMigrations = []migrationStep{
 		// backfill uses PostgreSQL string functions (split_part instead of
 		// instr/substr) and the WORM trigger is a plpgsql function that must
 		// be replaced to pick up tenant_id.
+		//
+		// The three tables below are CREATED here, before the ALTERs touch
+		// them. inventory_groups and targets arrived in pgschema.sql on
+		// 2026-08-25 (d2aa3c5) and run_assignment on 2026-09-10 (e18dc0d),
+		// but no forward step ever created them — they only exist in a
+		// database built from pgschema.sql. A database created before those
+		// commits and upgraded forward therefore reaches this step WITHOUT
+		// them, and the ALTERs below would fail with "relation does not
+		// exist", which is a hard startup failure. Creating them here turns
+		// that into the same shape a fresh database has.
+		//
+		// The column sets are the ORIGINAL (pre-tenant_id) shapes, because
+		// this step's own ALTERs add tenant_id afterwards; copying
+		// pgschema.sql's current shape (which already carries tenant_id)
+		// would make the ALTERs fail with "duplicate column". The result is
+		// identical to pgschema.sql's shape.
+		//
+		// run_assignment is created WITHOUT the result-domain CHECK: that
+		// constraint belongs to the v10 step, which backfills the values
+		// first and then adds the constraint. Creating it here would make
+		// v10's guard (which checks only the constraint name) skip adding it,
+		// and the two shapes would diverge.
+		//
+		// Why editing a RELEASED step is safe here: a database can only
+		// have recorded version >= 5 if it got past this step, and getting
+		// past it required these three tables to exist. So every
+		// already-migrated database has them, and CREATE TABLE IF NOT
+		// EXISTS is a no-op for those.
+		//
+		// The DDL below is PostgreSQL-specific and must not be copied from
+		// the SQLite step: labels is JSONB (inventory_pg.go casts to it),
+		// reachable is BOOLEAN, and the timestamps are TIMESTAMPTZ with
+		// DEFAULT NOW().
 		version: 5,
 		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS inventory_groups (
+    id         TEXT        PRIMARY KEY,
+    name       TEXT        NOT NULL UNIQUE,
+    parent_id  TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)`,
+			`CREATE TABLE IF NOT EXISTS targets (
+    id              TEXT        PRIMARY KEY,
+    hostname        TEXT        NOT NULL,
+    port            INTEGER     NOT NULL DEFAULT 22,
+    channel_type    TEXT        NOT NULL DEFAULT 'ssh',
+    credential_ref  TEXT        NOT NULL DEFAULT '',
+    labels          JSONB       NOT NULL DEFAULT '{}',
+    group_id        TEXT,
+    status          TEXT        NOT NULL DEFAULT 'active',
+    reachable       BOOLEAN     NOT NULL DEFAULT FALSE,
+    last_checked_at TIMESTAMPTZ,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (hostname, port),
+    FOREIGN KEY (group_id) REFERENCES inventory_groups (id) ON DELETE SET NULL
+)`,
+			`CREATE TABLE IF NOT EXISTS run_assignment (
+    run_id      TEXT PRIMARY KEY,
+    owner_node  TEXT NOT NULL,
+    epoch       BIGINT NOT NULL,
+    state       TEXT NOT NULL,
+    result      TEXT NOT NULL DEFAULT '',
+    assigned_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (run_id, epoch)
+)`,
+			// The business indexes on targets, and the two on
+			// run_assignment, exist in pgschema.sql but were never created
+			// by a step, so an upgraded database would otherwise filter
+			// targets by group or status — and list assignments by owner or
+			// state — with a full scan.
+			`CREATE INDEX IF NOT EXISTS idx_targets_group ON targets (group_id)`,
+			`CREATE INDEX IF NOT EXISTS idx_targets_status ON targets (status)`,
+			`CREATE INDEX IF NOT EXISTS idx_assignment_owner_state ON run_assignment (owner_node, state)`,
+			`CREATE INDEX IF NOT EXISTS idx_assignment_state ON run_assignment (state)`,
+
 			`ALTER TABLE runs ADD COLUMN tenant_id TEXT NOT NULL DEFAULT ''`,
 			`ALTER TABLE batches ADD COLUMN tenant_id TEXT NOT NULL DEFAULT ''`,
 			`ALTER TABLE steps ADD COLUMN tenant_id TEXT NOT NULL DEFAULT ''`,
@@ -325,6 +399,43 @@ END $$`,
 			// which already carries the columns.
 			`ALTER TABLE runs ADD COLUMN IF NOT EXISTS label TEXT NOT NULL DEFAULT ''`,
 			`ALTER TABLE runs ADD COLUMN IF NOT EXISTS team TEXT NOT NULL DEFAULT ''`,
+		},
+	},
+	{
+		// StartChange: the PostgreSQL twin of the durable idempotency table.
+		version: 12,
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS change_idempotency (` +
+				`change_id TEXT NOT NULL, ` +
+				`idempotency_key TEXT NOT NULL, ` +
+				`request_fingerprint TEXT NOT NULL, ` +
+				`created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP, ` +
+				`PRIMARY KEY (change_id, idempotency_key), ` +
+				`FOREIGN KEY (change_id) REFERENCES runs(id) ON DELETE CASCADE)`,
+		},
+	},
+	{
+		// AI proposal intake: the PostgreSQL twin of v13 in migrations.
+		version: 13,
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS ai_proposal_acceptances (` +
+				`tenant_id TEXT NOT NULL, ` +
+				`proposal_id TEXT NOT NULL, ` +
+				`revision INTEGER NOT NULL, ` +
+				`idempotency_key TEXT NOT NULL, ` +
+				`proposal_digest TEXT NOT NULL, ` +
+				`proposal_payload TEXT NOT NULL, ` +
+				`change_id TEXT NOT NULL, ` +
+				`state TEXT NOT NULL, ` +
+				`approval_state TEXT NOT NULL, ` +
+				`plan_hash TEXT NOT NULL DEFAULT '', ` +
+				`errors_json TEXT NOT NULL DEFAULT '[]', ` +
+				`lease_owner TEXT NOT NULL DEFAULT '', ` +
+				`lease_until TIMESTAMPTZ, ` +
+				`received_at TIMESTAMPTZ NOT NULL, ` +
+				`updated_at TIMESTAMPTZ NOT NULL, ` +
+				`PRIMARY KEY (tenant_id, proposal_id, revision), ` +
+				`UNIQUE (tenant_id, idempotency_key))`,
 		},
 	},
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/nexus/levee/internal/approval"
 	"github.com/nexus/levee/internal/push"
 	"github.com/nexus/levee/internal/state"
+	"github.com/nexus/levee/internal/tenant"
 )
 
 // deeplinkSettleEnv bundles the pieces the endpoint needs: a real
@@ -255,6 +256,71 @@ func TestDeeplinkApprove_SpentTokenWithoutRecordStaysFlat(t *testing.T) {
 // the route level: the 409 body exists because the spent token still binds to
 // the run. A gateway whose handler reports no evidence must not be coaxed
 // into inventing any.
+func TestDeeplinkTenantAdmissionPrecedesTokenConsumption(t *testing.T) {
+	for _, action := range []string{"approve", "reject"} {
+		for _, lifecycle := range []string{"active", "suspended", "deleted", "reload failure"} {
+			t.Run(action+"/"+lifecycle, func(t *testing.T) {
+				env := newDeeplinkSettleEnv(t)
+				tm := tenant.NewTenantManager()
+				record, err := tm.Create(context.Background(), "mobile", "mobile", tenant.Quota{})
+				require.NoError(t, err)
+				ctx := tenant.ContextWithTenant(context.Background(), record.ID)
+				scoped := tenant.NewTenantStore(env.store, tenant.NewResolver(true), tm.QuotaManager())
+				apprSvc := approval.NewService(&kickoffStoreAdapter{store: scoped})
+				env.gw.SetMobileApproval(approval.NewMobileApprovalService(apprSvc, nil, env.deeplink))
+				env.gw.SetServices(NewChangeService(scoped, nil, apprSvc, nil), nil, nil, nil, nil, nil, nil, nil)
+				env.gw.SetStore(scoped)
+				var reload func(context.Context) error
+				if lifecycle == "reload failure" {
+					reload = func(context.Context) error { return assert.AnError }
+				}
+				env.gw.cfg.TenantGuard = NewTenantGuard(tm, reload)
+
+				runID := "run-mobile-" + action + "-" + lifecycle
+				require.NoError(t, scoped.CreateRun(ctx, &state.Run{ID: runID, WorkflowName: "wf", Status: "draft", Creator: "alice"}))
+				_, err = apprSvc.Create(ctx, approval.CreateRequest{
+					RunID: runID, Level: approval.LevelStandard, Approvers: []string{"alice"}, MinApprovers: 1,
+					ExpiresAt: time.Now().UTC().Add(time.Hour),
+				})
+				require.NoError(t, err)
+				var link *push.DeepLink
+				if action == "approve" {
+					link, err = env.deeplink.GenerateApprovalLink(runID, "alice")
+				} else {
+					link, err = env.deeplink.GenerateRejectLink(runID, "alice")
+				}
+				require.NoError(t, err)
+				switch lifecycle {
+				case "suspended":
+					require.NoError(t, tm.Suspend(context.Background(), record.ID, "test"))
+				case "deleted":
+					require.NoError(t, tm.Delete(context.Background(), record.ID))
+				}
+
+				rec := deeplinkPost(t, env, "/changes/deeplink/"+action, `{"token":"`+link.Token+`"}`)
+				if lifecycle == "active" {
+					require.Equal(t, http.StatusOK, rec.Code, "body: %s", rec.Body.String())
+					chain, err := apprSvc.ApprovalForRun(ctx, runID)
+					require.NoError(t, err)
+					require.Len(t, chain.Decisions, 1)
+					return
+				}
+				want := http.StatusForbidden
+				if lifecycle == "reload failure" {
+					want = http.StatusServiceUnavailable
+				}
+				require.Equal(t, want, rec.Code, "body: %s", rec.Body.String())
+				chain, err := apprSvc.ApprovalForRun(ctx, runID)
+				require.NoError(t, err)
+				assert.Empty(t, chain.Decisions, "a refused tap must not record a decision")
+				binding, ok := env.deeplink.LookupBinding(link.Token)
+				require.True(t, ok)
+				assert.True(t, binding.ConsumedAt.IsZero(), "a refused tap must leave the token reusable")
+			})
+		}
+	}
+}
+
 func TestDeeplinkApprove_EvidenceOnlyFromIssuedToken(t *testing.T) {
 	gw := &Gateway{cfg: ServeGatewayConfig{Addr: "127.0.0.1:0"}}
 	stub := &stubMobileApproval{

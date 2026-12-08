@@ -48,6 +48,16 @@ def chart_with_app_version(version: str) -> str:
     return f'apiVersion: v2\nname: levee\ntype: application\nappVersion: "{version}"\nversion: 0.1.0\n'
 
 
+def readme_with_version(version: str) -> str:
+    """A README whose "当前版本" line names the given version.
+
+    Rule 5 reads exactly this line, so the fixture has the same shape the
+    repository's README has.
+    """
+    return ("# LEVEE\n\n## 版本\n\n"
+            f"当前版本 v{version}。MVP (3 个月) -> V1 (6 个月)\n")
+
+
 class GateRun(unittest.TestCase):
     """Run the gate on fixture files with a scripted tag set."""
 
@@ -65,7 +75,8 @@ class GateRun(unittest.TestCase):
 
     def run_gate(self, *, chart=CHART_OK, values=VALUES_OK, log=LOG_OK,
                  tags=RELEASED, notes: dict[str, str] | None = None,
-                 omit_notes: set[str] | None = None) -> tuple[int, list[str], list[str]]:
+                 omit_notes: set[str] | None = None,
+                 readme: str | None = None) -> tuple[int, list[str], list[str]]:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             chart_dir = root / "chart"
@@ -82,6 +93,11 @@ class GateRun(unittest.TestCase):
                     continue
                 body = (notes or {}).get(tag) or self.release_notes_text(tag)
                 (notes_dir / f"{tag}.md").write_text(body, encoding="utf-8")
+            # The README is the fifth input: rule 5 reads its "当前版本" line.
+            readme_path = root / "README.md"
+            readme_path.write_text(
+                readme if readme is not None else readme_with_version("1.19.0"),
+                encoding="utf-8")
 
             notes_log: list[str] = []
             crv.failures.clear()
@@ -89,7 +105,7 @@ class GateRun(unittest.TestCase):
             with mock.patch.object(crv, "tag_set", return_value=(set(tags), "fixture")), \
                  mock.patch.object(crv, "tag_details", return_value=(details, "fixture")), \
                  mock.patch.object(sys, "argv", ["check_release_versions.py", str(chart_dir),
-                                                str(changelog), str(notes_dir)]), \
+                                                str(changelog), str(notes_dir), str(readme_path)]), \
                  mock.patch.object(crv, "note", lambda msg: notes_log.append(msg)):
                 rc = crv.main()
             return rc, list(crv.failures), notes_log
@@ -100,6 +116,65 @@ class GateRun(unittest.TestCase):
         rc, failures, _ = self.run_gate()
         self.assertEqual(rc, 0, f"unexpected failures: {failures}")
         self.assertEqual(failures, [])
+
+    # --- rule 5: the README must name the released version ------------------
+
+    def test_readme_version_matching_the_newest_tag_passes(self) -> None:
+        rc, failures, _ = self.run_gate(readme=readme_with_version("1.19.0"))
+        self.assertEqual(rc, 0, f"unexpected failures: {failures}")
+
+    def test_readme_version_behind_the_newest_tag_fails(self) -> None:
+        # The drift this rule exists for: the README named v1.25.0 while
+        # v1.26.1 was the released tag, and nothing checked.
+        rc, failures, _ = self.run_gate(readme=readme_with_version("1.18.0"))
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("README.md" in f for f in failures),
+                        f"the failure must name the README: {failures}")
+
+    def test_readme_version_ahead_of_the_newest_tag_fails(self) -> None:
+        # A README that advertises a version nobody released sends readers to
+        # an image that was never built.
+        rc, failures, _ = self.run_gate(readme=readme_with_version("1.20.0"))
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("README.md" in f for f in failures),
+                        f"the failure must name the README: {failures}")
+
+    def test_readme_without_a_version_line_fails(self) -> None:
+        rc, failures, _ = self.run_gate(readme="# LEVEE\n\nno version here\n")
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("README.md" in f for f in failures),
+                        f"the failure must name the README: {failures}")
+
+    def test_readme_v_prefix_is_optional(self) -> None:
+        rc, failures, _ = self.run_gate(readme="# LEVEE\n\n当前版本 1.19.0。\n")
+        self.assertEqual(rc, 0, f"unexpected failures: {failures}")
+
+    def test_prerelease_readme_and_tag_match(self) -> None:
+        # A release candidate is a released tag too: the README must name it,
+        # and the rc suffix must survive the README regex.
+        tags = {"v1.18.0", "v1.19.0-rc.1"}
+        rc, failures, _ = self.run_gate(
+            tags=tags,
+            chart=chart_with_app_version("1.19.0-rc.1"),
+            values=values_with_tag("v1.19.0-rc.1"),
+            log="## [Unreleased]\n\n## [v1.19.0-rc.1] - 2026-12-05\n\n- rc\n",
+            readme=readme_with_version("1.19.0-rc.1"),
+        )
+        self.assertEqual(rc, 0, f"unexpected failures: {failures}")
+
+    def test_ga_release_sorts_after_its_prerelease(self) -> None:
+        # max(tags) must prefer v1.19.0 over v1.19.0-rc.1; otherwise the GA
+        # release can never satisfy rule 5 once its rc exists.
+        tags = {"v1.18.0", "v1.19.0-rc.1", "v1.19.0"}
+        rc, failures, _ = self.run_gate(
+            tags=tags,
+            chart=chart_with_app_version("1.19.0"),
+            values=values_with_tag("v1.19.0"),
+            log=("## [Unreleased]\n\n## [v1.19.0] - 2026-12-06\n\n- ga\n\n"
+                 "## [v1.19.0-rc.1] - 2026-12-05\n\n- rc\n"),
+            readme=readme_with_version("1.19.0"),
+        )
+        self.assertEqual(rc, 0, f"unexpected failures: {failures}")
 
     def test_v_prefix_difference_is_not_a_failure(self) -> None:
         # appVersion 按 Helm 惯例不带 v，image.tag 按发布拼写带 v —— 同一个版本号。

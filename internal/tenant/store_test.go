@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nexus/levee/internal/runstatus"
 	"github.com/nexus/levee/internal/state"
 
 	"github.com/stretchr/testify/assert"
@@ -42,6 +43,79 @@ func seedRun(t *testing.T, s *TenantStore, ctx context.Context, id, name string)
 		Status: "draft", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 		Creator: "alice",
 	}))
+}
+
+func TestTenantStoreConcurrentQuotaCountsOnlyRunningAndSurvivesRestart(t *testing.T) {
+	ctx := asACME(context.Background())
+	base, err := state.NewSQLiteStore(ctx, filepath.Join(t.TempDir(), "quota.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = base.Close() })
+	qm := NewQuotaManager()
+	require.NoError(t, qm.SetQuota("acme", Quota{MaxConcurrentChanges: 1}))
+	s := NewTenantStore(base, NewResolver(true), qm)
+	for _, id := range []string{"a", "b"} {
+		require.NoError(t, s.CreateRun(ctx, &state.Run{ID: id, Status: runstatus.StatusApproved}))
+	}
+	now := time.Now().UTC()
+	ok, err := s.UpdateRunStatusIf(ctx, "a", runstatus.StatusApproved, runstatus.StatusRunning, now)
+	require.NoError(t, err)
+	require.True(t, ok)
+	ok, err = s.UpdateRunStatusIf(ctx, "b", runstatus.StatusApproved, runstatus.StatusRunning, now)
+	assert.ErrorIs(t, err, ErrQuotaExceeded)
+	assert.False(t, ok)
+
+	restartedQuota := NewQuotaManager()
+	require.NoError(t, restartedQuota.SetQuota("acme", Quota{MaxConcurrentChanges: 1}))
+	restarted := NewTenantStore(base, NewResolver(true), restartedQuota)
+	ok, err = restarted.UpdateRunStatusIf(ctx, "b", runstatus.StatusApproved, runstatus.StatusRunning, now)
+	assert.ErrorIs(t, err, ErrQuotaExceeded, "restart must count the persisted running row, not empty memory")
+	assert.False(t, ok)
+	ok, err = restarted.UpdateRunStatusIf(ctx, "a", runstatus.StatusRunning, runstatus.StatusCompleted, now)
+	require.NoError(t, err)
+	require.True(t, ok)
+	ok, err = restarted.UpdateRunStatusIf(ctx, "b", runstatus.StatusApproved, runstatus.StatusRunning, now)
+	require.NoError(t, err)
+	assert.True(t, ok)
+}
+
+func TestTenantStoreUpdateRunCannotBypassRunningQuota(t *testing.T) {
+	ctx := asACME(context.Background())
+	base, err := state.NewSQLiteStore(ctx, filepath.Join(t.TempDir(), "update-quota.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = base.Close() })
+	qm := NewQuotaManager()
+	require.NoError(t, qm.SetQuota("acme", Quota{MaxConcurrentChanges: 1}))
+	s := NewTenantStore(base, NewResolver(true), qm)
+	for _, id := range []string{"running", "paused"} {
+		require.NoError(t, s.CreateRun(ctx, &state.Run{ID: id, Status: runstatus.StatusApproved}))
+	}
+	now := time.Now().UTC()
+	ok, err := s.UpdateRunStatusIf(ctx, "running", runstatus.StatusApproved, runstatus.StatusRunning, now)
+	require.NoError(t, err)
+	require.True(t, ok)
+	ok, err = s.UpdateRunStatusIf(ctx, "paused", runstatus.StatusApproved, runstatus.StatusPaused, now)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	paused, err := s.GetRun(ctx, "paused")
+	require.NoError(t, err)
+	paused.Status = runstatus.StatusRunning
+	paused.Label = "must not leak through a rejected update"
+	err = s.UpdateRun(ctx, paused)
+	assert.ErrorIs(t, err, ErrQuotaExceeded)
+	persisted, err := base.GetRun(ctx, "paused")
+	require.NoError(t, err)
+	assert.Equal(t, runstatus.StatusPaused, persisted.Status)
+	assert.Empty(t, persisted.Label)
+
+	ok, err = s.UpdateRunStatusIf(ctx, "running", runstatus.StatusRunning, runstatus.StatusCompleted, now)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NoError(t, s.UpdateRun(ctx, paused))
+	persisted, err = base.GetRun(ctx, "paused")
+	require.NoError(t, err)
+	assert.Equal(t, runstatus.StatusRunning, persisted.Status)
+	assert.Equal(t, paused.Label, persisted.Label)
 }
 
 func TestTenantStore_RunsAreInvisibleAcrossTenants(t *testing.T) {
@@ -78,6 +152,42 @@ func TestTenantStore_RunsAreInvisibleAcrossTenants(t *testing.T) {
 	own, err := s.GetRun(asACME(ctx), "r-acme")
 	require.NoError(t, err)
 	require.NotNil(t, own)
+}
+
+func TestTenantStore_ChangeIdempotencyKeepsCapabilityAndIsolation(t *testing.T) {
+	ctx := context.Background()
+	s, base := newTenantStore(t, true)
+	var _ state.ChangeIdempotencyStore = s
+	seedRun(t, s, asACME(ctx), "r-acme", "wf-a")
+	seedRun(t, s, asGlobex(ctx), "r-globex", "wf-g")
+
+	record := &state.ChangeIdempotency{ChangeID: "r-acme", IdempotencyKey: "request-1", RequestFingerprint: "fp-1"}
+	already, transitioned, err := s.ClaimChangeExecution(asACME(ctx), record, "draft", "running", time.Now().UTC())
+	require.NoError(t, err)
+	assert.False(t, already)
+	assert.True(t, transitioned)
+	got, err := s.GetChangeIdempotency(asACME(ctx), "r-acme", "request-1")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, "fp-1", got.RequestFingerprint)
+
+	foreign, err := s.GetChangeIdempotency(asACME(ctx), "r-globex", "request-1")
+	require.NoError(t, err, "a foreign key lookup must look absent, not become an enumeration oracle")
+	assert.Nil(t, foreign)
+	_, _, err = s.ClaimChangeExecution(asACME(ctx), &state.ChangeIdempotency{
+		ChangeID: "r-globex", IdempotencyKey: "request-1", RequestFingerprint: "fp-2",
+	}, "draft", "running", time.Now().UTC())
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, ErrCrossTenantAccess))
+	unchanged, err := base.GetRun(ctx, "r-globex")
+	require.NoError(t, err)
+	assert.Equal(t, "draft", unchanged.Status)
+	foreignKey, err := base.(state.ChangeIdempotencyStore).GetChangeIdempotency(ctx, "r-globex", "request-1")
+	require.NoError(t, err)
+	assert.Nil(t, foreignKey, "a refused cross-tenant claim must not persist a key")
+
+	_, err = s.GetChangeIdempotency(ctx, "r-acme", "request-1")
+	require.Error(t, err, "enabled tenancy must keep failing closed without a tenant context")
 }
 
 func TestTenantStore_CrossTenantWriteIsRefusedAndRowUnchanged(t *testing.T) {
@@ -161,8 +271,11 @@ func TestTenantStore_CredentialsAreIsolated(t *testing.T) {
 	mk(asACME(ctx), "c-acme")
 	mk(asGlobex(ctx), "c-globex")
 
-	// ListCredentials has no filter parameter in the base store, so the wrapper
-	// filters in memory. This is the assertion that makes that acceptable.
+	// ListCredentials has no filter parameter in the base store. When the
+	// underlying store volunteers the TenantScopedListStore capability (the
+	// real SQLiteStore does), the predicate is pushed into SQL; otherwise
+	// the wrapper filters in memory. Both paths must yield the same
+	// isolation guarantee. This is the assertion that makes it acceptable.
 	acmeCreds, err := s.ListCredentials(asACME(ctx))
 	require.NoError(t, err)
 	require.Len(t, acmeCreds, 1, "a tenant must not see another tenant's credential keys")

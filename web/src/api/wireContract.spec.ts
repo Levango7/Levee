@@ -231,6 +231,10 @@ const DTO_READS: Record<string, DtoReads> = {
     keys: ['version', 'gitCommit', 'buildDate', 'goVersion'],
     dto: 'VersionInfo',
   },
+  'alert-status': {
+    keys: ['id', 'status', 'startsAt', 'endsAt', 'severity'],
+    dto: 'AlertStatusReply',
+  },
   'conversation-sessions': {
     row: 'sessions',
     keys: ['sessions'],
@@ -264,6 +268,7 @@ const SERVER_ONLY: Record<string, string[]> = {
   // timeline renders detail and the chain pair, not the stored JSON verbatim.
   'audit-traces': ['storedDetail', 'tenantId', 'timestampNanos'],
   'system-version': [],
+  'alert-status': [],
   'conversation-sessions': [],
 }
 

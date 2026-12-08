@@ -16,11 +16,11 @@
 // keeps a buggy or malicious plugin from corrupting host memory.
 //
 // Resource limits are enforced through the operating system where
-// available (POSIX rlimit on Linux/macOS, job objects on Windows). On
-// platforms where the relevant syscall is not available the limit is
-// enforced only as a wall-clock timeout via context cancellation. This
-// keeps the sandbox portable without sacrificing the common-case
-// guarantees.
+// available (cgroup v2 on Linux, job objects on Windows). On
+// platforms where the relevant mechanism is not available the limit
+// is enforced only as a wall-clock timeout via context cancellation.
+// This keeps the sandbox portable without sacrificing the
+// common-case guarantees.
 
 package plugin
 
@@ -28,6 +28,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"sync"
 	"sync/atomic"
@@ -46,7 +47,8 @@ type SandboxConfig struct {
 	// budget per 100ms scheduling period, where 100ms equals one full
 	// core (e.g. 250ms/100ms = 2.5 cores). Zero means "no limit". On
 	// platforms without per-process CPU quotas the limit degrades to
-	// Timeout enforcement only.
+	// Timeout enforcement only. Windows Job Objects cap a job at 100%
+	// (one core), so larger quotas are clamped there.
 	CPUQuota time.Duration `json:"cpu_quota" yaml:"cpu_quota"`
 
 	// MemoryLimit is the maximum resident set size the plugin may use,
@@ -70,6 +72,12 @@ type SandboxConfig struct {
 	// attempt. It defaults to 100ms. A larger value backs off
 	// crash-loops; zero means "restart immediately".
 	RestartDelay time.Duration `json:"restart_delay" yaml:"restart_delay"`
+
+	// MaxProcesses caps how many processes may live in the plugin's
+	// job object at once on Windows. It includes the plugin process
+	// and any children it spawns. Zero means "no limit"; other
+	// platforms keep their existing semantics.
+	MaxProcesses int `json:"max_processes" yaml:"max_processes"`
 }
 
 // DefaultSandboxConfig returns a SandboxConfig with sensible defaults:
@@ -116,6 +124,14 @@ type CrashAlert struct {
 // from its monitor goroutine.
 type OnCrashFunc func(alert CrashAlert)
 
+// resourceHandle is the platform resource container created by
+// applyResourceLimits. Windows stores the job-object handle in it;
+// Linux tracks its cgroup by path and other Unix platforms have no
+// container, so they leave it zero.
+type resourceHandle struct {
+	job uintptr
+}
+
 // --- Sandbox ----------------------------------------------------------------
 
 // Sandbox manages a single plugin sub-process. It is created by the
@@ -138,6 +154,12 @@ type Sandbox struct {
 	started atomic.Bool   // set by Start, cleared by Stop
 	waitErr error         // last wait error, set by monitor
 	doneCh  chan struct{} // closed when monitor exits
+
+	// resource holds the platform resource container created by
+	// applyResourceLimits. It is zero on platforms that track no
+	// container and is always released before a replacement is
+	// created or the sandbox stops.
+	resource resourceHandle
 }
 
 // NewSandbox creates a Sandbox for the given plugin binary. The binary
@@ -215,7 +237,7 @@ func (s *Sandbox) startLocked() (*exec.Cmd, error) {
 	// safety net and we want plugins to load on platforms that lack the
 	// relevant syscalls (Linux enforces via cgroup v2; Windows via job
 	// objects; other Unix platforms log an informational warning).
-	applyResourceLimits(cmd.Process, s.config)
+	s.resource = applyResourceLimits(cmd.Process, s.config)
 	return cmd, nil
 }
 
@@ -234,6 +256,7 @@ func (s *Sandbox) monitor(cmd *exec.Cmd) {
 		// Wait without holding s.mu — the cmd reference is private to this
 		// monitor generation.
 		err := cmd.Wait()
+		s.releaseResource(cmd.Process)
 		s.mu.Lock()
 		s.waitErr = err
 		s.mu.Unlock()
@@ -330,7 +353,7 @@ func (s *Sandbox) Stop(grace time.Duration) error {
 	select {
 	case <-done:
 		s.started.Store(false)
-		cleanupResources(cmd.Process)
+		s.releaseResource(cmd.Process)
 		return nil
 	case <-time.After(grace):
 	}
@@ -353,7 +376,7 @@ func (s *Sandbox) Stop(grace time.Duration) error {
 	}
 	<-done
 	s.started.Store(false)
-	cleanupResources(cmd.Process)
+	s.releaseResource(cmd.Process)
 	return nil
 }
 
@@ -382,6 +405,18 @@ func (s *Sandbox) Wait() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.waitErr
+}
+
+// releaseResource closes the platform resource container for the
+// current process generation and forgets its handle. It is safe to
+// call from both the monitor and Stop: the second caller sees a zero
+// handle and is a no-op.
+func (s *Sandbox) releaseResource(p *os.Process) {
+	s.mu.Lock()
+	h := s.resource
+	s.resource = resourceHandle{}
+	s.mu.Unlock()
+	cleanupResources(p, h)
 }
 
 // WithTimeout returns a context derived from parent that is cancelled

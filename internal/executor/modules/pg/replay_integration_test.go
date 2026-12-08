@@ -134,4 +134,217 @@ func TestRealPostgresSchemaReplay(t *testing.T) {
 	require.Contains(t, err.Error(), "outside the pg_dump restrict pair")
 	require.Equal(t, before, ch.execs, "tampered input must not reach the server")
 	t.Log("REAL_PG_REPLAY PASS: capture, drop, restore, catalog checks, existing-table refusal, tamper refusal")
+
+	// IDENTITY + a cyclic cross-table FK: grouped recovery must create both base
+	// tables before adding either constraint, inside one transaction.
+	seedSet, err := runPsql(ctx, ch, conn, `CREATE TABLE public.parent (
+		id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+		child_id integer
+	);
+	CREATE TABLE public.child (
+		id integer PRIMARY KEY,
+		parent_id integer
+	);
+	ALTER TABLE public.parent ADD CONSTRAINT parent_child_fk FOREIGN KEY (child_id) REFERENCES public.child(id);
+	ALTER TABLE public.child ADD CONSTRAINT child_parent_fk FOREIGN KEY (parent_id) REFERENCES public.parent(id);`)
+	require.NoError(t, err)
+	require.Zero(t, seedSet.ExitCode, seedSet.Stderr)
+	parentCapture, err := New().Execute(ctx, "schema_snapshot_ddl", input(map[string]any{"tables": []any{"parent"}}))
+	require.NoError(t, err)
+	childCapture, err := New().Execute(ctx, "schema_snapshot_ddl", input(map[string]any{"tables": []any{"child"}}))
+	require.NoError(t, err)
+	rawSet, err := json.Marshal([]string{childCapture.Stdout, parentCapture.Stdout})
+	require.NoError(t, err)
+	_, err = runPsql(ctx, ch, conn, "DROP TABLE public.parent, public.child")
+	require.NoError(t, err)
+	restoredSet, err := New().Execute(ctx, "schema_restore", input(map[string]any{"snapshots": string(rawSet)}))
+	require.NoError(t, err)
+	assert.True(t, restoredSet.Changed)
+	setCheck, err := runPsqlRead(ctx, ch, conn, `SELECT
+		(SELECT count(*) FROM pg_constraint WHERE conrelid IN ('public.parent'::regclass, 'public.child'::regclass) AND contype IN ('p', 'f')),
+		(SELECT attidentity FROM pg_attribute WHERE attrelid = 'public.parent'::regclass AND attname = 'id')`)
+	require.NoError(t, err)
+	assert.Equal(t, "4|a", strings.TrimSpace(setCheck.Stdout), "two PKs + two FKs; parent ID is ALWAYS IDENTITY")
+	_, err = New().Execute(ctx, "schema_restore", input(map[string]any{"snapshots": string(rawSet)}))
+	require.ErrorContains(t, err, "already exists")
+
+	var childTampered map[string]any
+	require.NoError(t, json.Unmarshal([]byte(childCapture.Stdout), &childTampered))
+	originalChildDDL := childTampered["ddl"].(string)
+	mutatedChildDDL := strings.ReplaceAll(originalChildDDL, `"public"."parent"("id")`, `"public"."other"("id")`)
+	mutatedChildDDL = strings.ReplaceAll(mutatedChildDDL, `"public"."parent"(id)`, `"public"."other"(id)`)
+	mutatedChildDDL = strings.ReplaceAll(mutatedChildDDL, "public.parent(id)", "public.other(id)")
+	require.NotEqual(t, originalChildDDL, mutatedChildDDL, "the tamper test must change real pg_dump bytes")
+	childTampered["ddl"] = mutatedChildDDL
+	tamperedSum := sha256.Sum256([]byte(childTampered["ddl"].(string)))
+	childTampered["sha256"] = hex.EncodeToString(tamperedSum[:])
+	rawTamperedChild, err := json.Marshal(childTampered)
+	require.NoError(t, err)
+	rawTamperedSet, err := json.Marshal([]string{string(rawTamperedChild), parentCapture.Stdout})
+	require.NoError(t, err)
+	beforeSet := ch.execs
+	_, err = New().Execute(ctx, "schema_restore", input(map[string]any{"snapshots": string(rawTamperedSet)}))
+	require.ErrorContains(t, err, "outside the snapshot set")
+	assert.Equal(t, beforeSet, ch.execs, "an out-of-set FK must be rejected before any server command")
+
+	// The deferred constraint fails only after every base table was created.
+	// ON_ERROR_STOP must roll the entire transaction back rather than leaving a
+	// half-restored parent/child pair behind.
+	seedRollback, err := runPsql(ctx, ch, conn, `CREATE TABLE public.parent_fail (id integer PRIMARY KEY);
+	CREATE TABLE public.child_fail (id integer PRIMARY KEY, parent_id text);`)
+	require.NoError(t, err)
+	require.Zero(t, seedRollback.ExitCode, seedRollback.Stderr)
+	parentFail, err := New().Execute(ctx, "schema_snapshot_ddl", input(map[string]any{"tables": []any{"parent_fail"}}))
+	require.NoError(t, err)
+	childFail, err := New().Execute(ctx, "schema_snapshot_ddl", input(map[string]any{"tables": []any{"child_fail"}}))
+	require.NoError(t, err)
+	_, err = runPsql(ctx, ch, conn, "DROP TABLE public.parent_fail, public.child_fail")
+	require.NoError(t, err)
+	var failFields map[string]any
+	require.NoError(t, json.Unmarshal([]byte(childFail.Stdout), &failFields))
+	failFields["ddl"] = failFields["ddl"].(string) + "\nALTER TABLE ONLY public.child_fail ADD CONSTRAINT bad_fk FOREIGN KEY (parent_id) REFERENCES public.parent_fail(id);\n"
+	failSum := sha256.Sum256([]byte(failFields["ddl"].(string)))
+	failFields["sha256"] = hex.EncodeToString(failSum[:])
+	rawFailChild, err := json.Marshal(failFields)
+	require.NoError(t, err)
+	rawFailSet, err := json.Marshal([]string{string(rawFailChild), parentFail.Stdout})
+	require.NoError(t, err)
+	_, err = New().Execute(ctx, "schema_restore", input(map[string]any{"snapshots": string(rawFailSet)}))
+	require.Error(t, err, "an incompatible FK must fail the transaction")
+	rollbackCheck, err := runPsqlRead(ctx, ch, conn, `SELECT
+		COALESCE(to_regclass('public.parent_fail')::text, '') || '|' || COALESCE(to_regclass('public.child_fail')::text, '')`)
+	require.NoError(t, err)
+	assert.Equal(t, "|", strings.TrimSpace(rollbackCheck.Stdout), "a deferred FK failure must roll back both base tables")
+	t.Log("REAL_PG_SET_REPLAY PASS: plain IDENTITY, cyclic FKs, one transaction, existing-set and out-of-set tamper refusal, deferred-failure rollback")
+
+	// Full row recovery: values and sequence state must survive a DROP, not just
+	// the table definition. This also exercises JSONB, bytea, arrays and NULLs.
+	seedFull, err := runPsql(ctx, ch, conn, `CREATE TABLE public.rows_full (
+		id serial PRIMARY KEY,
+		name text NOT NULL,
+		amount numeric,
+		payload jsonb,
+		raw bytea,
+		tags text[]
+	);
+	INSERT INTO public.rows_full (name, amount, payload, raw, tags) VALUES
+		('alice', -12.50, '{"k":1}', '\xdeadbeef', '{a,b}'),
+		('quote''s', 0, NULL, NULL, NULL);`)
+	require.NoError(t, err)
+	require.Zero(t, seedFull.ExitCode, seedFull.Stderr)
+	fullCapture, err := New().Execute(ctx, "schema_snapshot_full", input(map[string]any{"tables": []any{"rows_full"}}))
+	require.NoError(t, err)
+	assert.False(t, fullCapture.Changed)
+	_, err = runPsql(ctx, ch, conn, "DROP TABLE public.rows_full")
+	require.NoError(t, err)
+	fullRestored, err := New().Execute(ctx, "schema_restore", input(map[string]any{
+		"table": "public.rows_full", "snapshot": fullCapture.Stdout,
+	}))
+	require.NoError(t, err)
+	assert.True(t, fullRestored.Changed)
+	fullCheck, err := runPsqlRead(ctx, ch, conn, `SELECT
+		(SELECT count(*) FROM public.rows_full),
+		(SELECT max(id) FROM public.rows_full),
+		(SELECT nextval('public.rows_full_id_seq')),
+		(SELECT name || '|' || amount::text || '|' || coalesce(payload::text, '') || '|' || coalesce(raw::text, '') || '|' || coalesce(array_to_string(tags, ','), '') FROM public.rows_full WHERE id = 1),
+		(SELECT name || '|' || amount::text || '|' || coalesce(payload::text, '') || '|' || coalesce(raw::text, '') || '|' || coalesce(array_to_string(tags, ','), '') FROM public.rows_full WHERE id = 2)`)
+	require.NoError(t, err)
+	assert.Equal(t, "2|2|3|alice|-12.50|{\"k\": 1}|\\xdeadbeef|a,b|quote's|0|||", strings.TrimSpace(fullCheck.Stdout))
+	_, err = New().Execute(ctx, "schema_restore", input(map[string]any{
+		"table": "public.rows_full", "snapshot": fullCapture.Stdout,
+	}))
+	require.ErrorContains(t, err, "already exists")
+
+	// Full sets defer both self and cross-table FKs until after rows and setval.
+	seedFullSet, err := runPsql(ctx, ch, conn, `CREATE TABLE public.parent_full (id serial PRIMARY KEY);
+	CREATE TABLE public.child_full (id serial PRIMARY KEY, parent_id integer, self_id integer);
+	INSERT INTO public.parent_full (id) VALUES (1);
+	INSERT INTO public.child_full (id, parent_id, self_id) VALUES (1, 1, 1);
+	ALTER TABLE public.child_full ADD CONSTRAINT child_parent_fk FOREIGN KEY (parent_id) REFERENCES public.parent_full(id);
+	ALTER TABLE public.child_full ADD CONSTRAINT child_self_fk FOREIGN KEY (self_id) REFERENCES public.child_full(id);`)
+	require.NoError(t, err)
+	require.Zero(t, seedFullSet.ExitCode, seedFullSet.Stderr)
+	parentFull, err := New().Execute(ctx, "schema_snapshot_full", input(map[string]any{"tables": []any{"parent_full"}}))
+	require.NoError(t, err)
+	childFull, err := New().Execute(ctx, "schema_snapshot_full", input(map[string]any{"tables": []any{"child_full"}}))
+	require.NoError(t, err)
+	rawFullSet, err := json.Marshal([]string{childFull.Stdout, parentFull.Stdout})
+	require.NoError(t, err)
+	_, err = runPsql(ctx, ch, conn, "DROP TABLE public.parent_full, public.child_full")
+	require.NoError(t, err)
+	fullSetRestored, err := New().Execute(ctx, "schema_restore", input(map[string]any{"snapshots": string(rawFullSet)}))
+	require.NoError(t, err)
+	assert.True(t, fullSetRestored.Changed)
+	fullSetCheck, err := runPsqlRead(ctx, ch, conn, `SELECT
+		(SELECT count(*) FROM pg_constraint WHERE conrelid IN ('public.parent_full'::regclass, 'public.child_full'::regclass) AND contype IN ('p', 'f')),
+		(SELECT count(*) FROM public.parent_full),
+		(SELECT count(*) FROM public.child_full),
+		(SELECT nextval('public.child_full_id_seq'))`)
+	require.NoError(t, err)
+	assert.Equal(t, "4|1|1|1", strings.TrimSpace(fullSetCheck.Stdout), "two PKs + self FK + cross FK; both rows and child sequence restored")
+
+	// DML rollback is the other half: the table still exists. Only an exact
+	// current-schema match permits replacing rows, and constraints must be
+	// dropped and re-added inside the same transaction.
+	mutateFull, err := runPsql(ctx, ch, conn, `UPDATE public.rows_full SET name = 'changed', amount = 99 WHERE id = 1;
+	INSERT INTO public.rows_full (id, name) VALUES (99, 'intruder');`)
+	require.NoError(t, err)
+	require.Zero(t, mutateFull.ExitCode, mutateFull.Stderr)
+	dmlRestored, err := New().Execute(ctx, "schema_restore", input(map[string]any{
+		"table": "public.rows_full", "snapshot": fullCapture.Stdout, "allow_existing": true,
+	}))
+	require.NoError(t, err)
+	assert.True(t, dmlRestored.Changed)
+	dmlCheck, err := runPsqlRead(ctx, ch, conn, `SELECT
+		(SELECT count(*) FROM public.rows_full),
+		(SELECT count(*) FROM public.rows_full WHERE id = 99),
+		(SELECT name FROM public.rows_full WHERE id = 1),
+		(SELECT nextval('public.rows_full_id_seq'))`)
+	require.NoError(t, err)
+	assert.Equal(t, "2|0|alice|3", strings.TrimSpace(dmlCheck.Stdout), "DML changes and the extra row are rolled back; sequence returns to baseline")
+
+	mutateFullSet, err := runPsql(ctx, ch, conn, "UPDATE public.child_full SET parent_id = NULL, self_id = NULL")
+	require.NoError(t, err)
+	require.Zero(t, mutateFullSet.ExitCode, mutateFullSet.Stderr)
+	fullSetDMLRestored, err := New().Execute(ctx, "schema_restore", input(map[string]any{
+		"snapshots": string(rawFullSet), "allow_existing": true,
+	}))
+	require.NoError(t, err)
+	assert.True(t, fullSetDMLRestored.Changed)
+	fullSetDMLCheck, err := runPsqlRead(ctx, ch, conn, `SELECT
+		(SELECT parent_id FROM public.child_full),
+		(SELECT self_id FROM public.child_full),
+		(SELECT count(*) FROM pg_constraint WHERE conrelid = 'public.child_full'::regclass AND contype = 'f')`)
+	require.NoError(t, err)
+	assert.Equal(t, "1|1|2", strings.TrimSpace(fullSetDMLCheck.Stdout), "self and cross-table relationships and both constraints are restored")
+
+	// A parent-row baseline alone cannot undo children removed by an inbound
+	// cascading FK. Capture must fail before the DML rather than report a
+	// partial parent-only recovery as success.
+	seedCascade, err := runPsql(ctx, ch, conn, `CREATE TABLE public.cascade_parent (id integer PRIMARY KEY);
+	CREATE TABLE public.cascade_child (
+		parent_id integer REFERENCES public.cascade_parent(id) ON DELETE CASCADE
+	);
+	INSERT INTO public.cascade_parent VALUES (1);
+	INSERT INTO public.cascade_child VALUES (1);`)
+	require.NoError(t, err)
+	require.Zero(t, seedCascade.ExitCode, seedCascade.Stderr)
+	_, err = New().Execute(ctx, "schema_snapshot_full", input(map[string]any{"tables": []any{"cascade_parent"}}))
+	require.ErrorContains(t, err, "cascading foreign key")
+
+	// User triggers can write to arbitrary tables too. pg_dump includes them in
+	// the table schema and the existing AST boundary must refuse the capture.
+	seedTrigger, err := runPsql(ctx, ch, conn, `CREATE TABLE public.trigger_full (id integer PRIMARY KEY);
+	CREATE TABLE public.trigger_audit (id integer);
+	CREATE FUNCTION public.trigger_full_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+	BEGIN INSERT INTO public.trigger_audit VALUES (NEW.id); RETURN NEW; END;
+	$$;
+	CREATE TRIGGER trigger_full_write AFTER INSERT ON public.trigger_full
+	FOR EACH ROW EXECUTE FUNCTION public.trigger_full_audit();`)
+	require.NoError(t, err)
+	require.Zero(t, seedTrigger.ExitCode, seedTrigger.Stderr)
+	_, err = New().Execute(ctx, "schema_snapshot_full", input(map[string]any{"tables": []any{"trigger_full"}}))
+	require.Error(t, err)
+	assert.Contains(t, strings.ToLower(err.Error()), "trig")
+	t.Log("REAL_PG_FULL_REPLAY PASS: rows, sequence setval, NULL/JSONB/bytea/array values, self+cross FK after rows, existing-table refusal, DML rollback, cascading-side-effect and trigger refusal")
 }

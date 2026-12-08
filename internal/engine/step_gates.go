@@ -17,8 +17,9 @@
 //     nothing from GateRuntime. All configuration lives in the declaration's
 //     Params mapping and is validated by the gate itself (fail-closed).
 //   - slo    — Prometheus threshold query; REQUIRES GateRuntime.PrometheusURL
-//     (verify.prometheus_url configuration). Materialisation aborts without
-//     it rather than silently skipping the gate.
+//     (--engine-gate-prometheus flag or verify.prometheus_url config).
+//     Materialisation aborts without it rather than silently
+//     skipping the gate.
 //   - human  — blocking approval checkpoint; REQUIRES GateRuntime.Approver.
 //     Materialisation aborts without one rather than auto-passing.
 //
@@ -46,7 +47,8 @@ import (
 // ClosureRunner via WithGateRuntime and threaded into materializeStepGates.
 //
 //   - PrometheusURL is the Prometheus HTTP API base URL
-//     (verify.prometheus_url configuration, e.g. "http://prom:9090").
+//     (--engine-gate-prometheus flag or verify.prometheus_url
+//     config, e.g. "http://prom:9090").
 //     Required only when the plan declares slo checks.
 //   - PrometheusURL is the SLO query endpoint. Required only when the plan
 //     declares slo checks.
@@ -187,7 +189,7 @@ func (rt GateRuntime) executabilityProblem(name string, phase verify.GatePhase, 
 		// Without a Prometheus endpoint there is no honest way to evaluate an
 		// SLO threshold, so refuse instead of registering a gate that would guess.
 		if rt.PrometheusURL == "" {
-			return fmt.Errorf("slo gate %q requires verify.prometheus_url configuration", name)
+			return fmt.Errorf("slo gate %q requires a Prometheus URL (--engine-gate-prometheus or verify.prometheus_url)", name)
 		}
 		// The phase rule belongs to the same judge because it is the other way a
 		// declaration cannot be honoured: an slo check anywhere but post_batch

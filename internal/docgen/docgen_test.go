@@ -95,7 +95,7 @@ func TestProtoScaleCensusIsNotVacuous(t *testing.T) {
 	assert.Greater(t, c.services, 0)
 	assert.Equal(t, c.total(), c.leveeRPCs+c.extraRPCs)
 
-	line := renderProtoScale()
+	line := renderProtoScale(".")
 	assert.Contains(t, line, fmt.Sprintf("%d 个 gRPC RPC", c.total()))
 	assert.Contains(t, line, fmt.Sprintf("**%d 个**挂在 `ChangeService`", c.changeRPCs))
 }
@@ -110,7 +110,7 @@ func TestCommittedProtoScaleBlocksMatchTheRenderer(t *testing.T) {
 		require.NoError(t, err)
 		data, err := os.ReadFile(p.path)
 		require.NoError(t, err)
-		updated, err := replaceBlock(string(data), b)
+		updated, err := replaceBlockMarked(string(data), b, beginFmt, endFmt, ".")
 		require.NoError(t, err)
 		assert.Equal(t, string(data), updated,
 			"%s: committed proto-scale block is stale — run `go run ./internal/docgen`", p.path)
@@ -122,11 +122,11 @@ func TestCommittedProtoScaleBlocksMatchTheRenderer(t *testing.T) {
 // every run and people would start ignoring the check.
 func TestReplaceBlockIsIdempotent(t *testing.T) {
 	const doc = "intro\n\n<!-- BEGIN GENERATED: x -->\nstale content\n<!-- END GENERATED: x -->\n\noutro\n"
-	b := block{"x", func() string { return "fresh\n" }}
+	b := block{"x", func(string) string { return "fresh\n" }}
 
-	once, err := replaceBlock(doc, b)
+	once, err := replaceBlockMarked(doc, b, beginFmt, endFmt, ".")
 	require.NoError(t, err)
-	twice, err := replaceBlock(once, b)
+	twice, err := replaceBlockMarked(once, b, beginFmt, endFmt, ".")
 	require.NoError(t, err)
 
 	assert.Equal(t, once, twice)
@@ -140,16 +140,16 @@ func TestReplaceBlockIsIdempotent(t *testing.T) {
 // finding its anchor is the same failure it was built to prevent, wearing a
 // disguise.
 func TestReplaceBlockRejectsMissingMarkers(t *testing.T) {
-	b := block{"x", func() string { return "fresh\n" }}
+	b := block{"x", func(string) string { return "fresh\n" }}
 
-	_, err := replaceBlock("no markers here\n", b)
+	_, err := replaceBlockMarked("no markers here\n", b, beginFmt, endFmt, ".")
 	require.Error(t, err, "missing BEGIN must be an error")
 
-	_, err = replaceBlock("<!-- BEGIN GENERATED: x -->\nbody\n", b)
+	_, err = replaceBlockMarked("<!-- BEGIN GENERATED: x -->\nbody\n", b, beginFmt, endFmt, ".")
 	require.Error(t, err, "missing END must be an error")
 
 	// A block whose END precedes its BEGIN is malformed, not "empty".
-	_, err = replaceBlock("<!-- END GENERATED: x -->\n<!-- BEGIN GENERATED: x -->\n", b)
+	_, err = replaceBlockMarked("<!-- END GENERATED: x -->\n<!-- BEGIN GENERATED: x -->\n", b, beginFmt, endFmt, ".")
 	require.Error(t, err)
 }
 
@@ -157,7 +157,7 @@ func TestReplaceBlockRejectsMissingMarkers(t *testing.T) {
 // to runstatus without documentation renders the placeholder, and this test
 // turns that into a failure instead of a quietly unhelpful table row.
 func TestRunStatusTableCoversEveryStatus(t *testing.T) {
-	table := renderRunStatus()
+	table := renderRunStatus(".")
 	for _, s := range runstatus.All {
 		assert.Contains(t, table, "`"+s+"`", "status %q missing from the generated table", s)
 		assert.NotContains(t, statusMeaning(s), "缺少说明",
@@ -171,7 +171,7 @@ func TestRunStatusTableCoversEveryStatus(t *testing.T) {
 // restored, and a clean rollback cannot be rolled back again.
 func TestRunStatusTableStatesTheDoubleUndoRule(t *testing.T) {
 	row := func(status string) string {
-		for _, line := range strings.Split(renderRunStatus(), "\n") {
+		for _, line := range strings.Split(renderRunStatus("."), "\n") {
 			if strings.HasPrefix(line, "| `"+status+"`") {
 				return line
 			}
@@ -193,7 +193,7 @@ func TestRunStatusTableStatesTheDoubleUndoRule(t *testing.T) {
 // TestBatchStrategyTableMatchesTheSingleList keeps the generated table and the
 // parser/generator vocabulary mechanically identical.
 func TestBatchStrategyTableMatchesTheSingleList(t *testing.T) {
-	table := renderBatchStrategy()
+	table := renderBatchStrategy(".")
 	for _, s := range dsl.BatchStrategies {
 		assert.Contains(t, table, "`"+s+"`")
 		assert.NotContains(t, batchSemantics(s), "缺少说明",
@@ -208,7 +208,7 @@ func TestBatchStrategyTableMatchesTheSingleList(t *testing.T) {
 // before generation: the emergency timeout, and the fact that standard does
 // NOT reject on timeout.
 func TestApprovalTableReflectsTheCode(t *testing.T) {
-	table := renderApprovalLevels()
+	table := renderApprovalLevels(".")
 	mgr := approval.NewLevelManager()
 
 	for _, level := range []string{approval.LevelStandard, approval.LevelHigh, approval.LevelEmergency} {

@@ -287,23 +287,32 @@ func markdownToHTML(md string) string {
 }
 
 // inlineMarkdown applies the inline formatting the document uses: bold and
-// code spans. The input is already HTML-escaped, so the only tags this adds
-// are the two it owns.
+// code spans. Text outside code spans is already HTML-escaped by Markdown;
+// code-span values are raw SQL and must be escaped here, at the tag boundary.
 func inlineMarkdown(s string) string {
 	// Code spans first: their contents must not be re-scanned for bold.
 	var codeParts []string
 	rest := s
 	for {
-		start := strings.Index(rest, "`")
+		start := strings.IndexByte(rest, '`')
 		if start < 0 {
 			break
 		}
-		end := strings.Index(rest[start+1:], "`")
-		if end < 0 {
+		openEnd := start + 1
+		for openEnd < len(rest) && rest[openEnd] == '`' {
+			openEnd++
+		}
+		width := openEnd - start
+		closeAt := closingBacktickRun(rest, openEnd, width)
+		if closeAt < 0 {
 			break
 		}
-		content := rest[start+1 : start+1+end]
-		rest = rest[:start] + "\x00CODE" + strconv.Itoa(len(codeParts)) + "\x00" + rest[start+1+end+1:]
+		end := closeAt
+		content := rest[openEnd:end]
+		if len(content) >= 2 && content[0] == ' ' && content[len(content)-1] == ' ' && strings.TrimSpace(content) != "" {
+			content = content[1 : len(content)-1]
+		}
+		rest = rest[:start] + "\x00CODE" + strconv.Itoa(len(codeParts)) + "\x00" + rest[end+width:]
 		codeParts = append(codeParts, content)
 	}
 
@@ -316,9 +325,27 @@ func inlineMarkdown(s string) string {
 	rest = alternateBold(rest)
 
 	for i, code := range codeParts {
-		rest = strings.Replace(rest, "\x00CODE"+strconv.Itoa(i)+"\x00", "<code>"+code+"</code>", 1)
+		rest = strings.Replace(rest, "\x00CODE"+strconv.Itoa(i)+"\x00", "<code>"+html.EscapeString(code)+"</code>", 1)
 	}
 	return rest
+}
+
+func closingBacktickRun(s string, start, width int) int {
+	for i := start; i < len(s); {
+		if s[i] != '`' {
+			i++
+			continue
+		}
+		end := i + 1
+		for end < len(s) && s[end] == '`' {
+			end++
+		}
+		if end-i == width {
+			return i
+		}
+		i = end
+	}
+	return -1
 }
 
 // alternateBold turns pairs of `**` into <strong>…</strong>.

@@ -387,6 +387,44 @@ BEGIN
 END;
 
 -- ---------------------------------------------------------------------------
+-- StartChange (v12): durable asynchronous-execution idempotency keys.
+-- Replaying a key after a restart returns the existing run, never a second apply.
+CREATE TABLE IF NOT EXISTS change_idempotency (
+    change_id       TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    request_fingerprint TEXT NOT NULL,
+    created_at      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (change_id, idempotency_key),
+    FOREIGN KEY (change_id) REFERENCES runs(id) ON DELETE CASCADE
+);
+
+-- ai_proposal_acceptances (v13): durable intake identity for an AI proposal
+-- revision. The reservation intentionally has no foreign key to runs: it is
+-- inserted BEFORE the reserved Change so two concurrent submissions cannot
+-- both create one. A crash between the two inserts leaves a resumable
+-- reservation whose change_id the retry uses; it never leaves two Changes.
+-- Lifecycle state is still read from runs and approvals, not from this row.
+CREATE TABLE IF NOT EXISTS ai_proposal_acceptances (
+    tenant_id        TEXT NOT NULL,
+    proposal_id      TEXT NOT NULL,
+    revision         INTEGER NOT NULL,
+    idempotency_key  TEXT NOT NULL,
+    proposal_digest  TEXT NOT NULL,
+    proposal_payload TEXT NOT NULL,
+    change_id        TEXT NOT NULL,
+    state            TEXT NOT NULL,
+    approval_state   TEXT NOT NULL,
+    plan_hash        TEXT NOT NULL DEFAULT '',
+    errors_json      TEXT NOT NULL DEFAULT '[]',
+    lease_owner      TEXT NOT NULL DEFAULT '',
+    lease_until      DATETIME,
+    received_at      DATETIME NOT NULL,
+    updated_at       DATETIME NOT NULL,
+    PRIMARY KEY (tenant_id, proposal_id, revision),
+    UNIQUE (tenant_id, idempotency_key)
+);
+
+-- ---------------------------------------------------------------------------
 -- Agent registry (v8): the LEVEE agents that have registered with the master.
 --
 -- Persisted because the registry was a map inside whichever process built it
@@ -428,3 +466,47 @@ CREATE TABLE IF NOT EXISTS agents (
 );
 
 CREATE INDEX IF NOT EXISTS idx_agents_status ON agents (status);
+
+-- ai_proposal_manifests (v14): the governance snapshot one AI proposal revision
+-- entered execution with. ADR-009 section 2.3 forbids the model from deciding
+-- approval tier, approvers, target scope, permissions, batches or budget, and
+-- contracts/ai-change/v1 section 6.2 binds those deterministic outputs into a
+-- single object carrying manifest_digest so that execution can check manifest
+-- expiry, approval validity and evidence policy in one step.
+--
+-- This is not a second approval state machine: approvals still live in
+-- runs/approvals. The row answers only "what did the governance chain look
+-- like when this revision was reserved for execution". Changing any of the
+-- four digests (target/workflow/rollback/evidence) changes manifest_digest, so
+-- the contract's "editing targets/commands/rollback/key evidence invalidates
+-- the old approval" is carried by plan_hash plus this snapshot together.
+--
+-- One row per (tenant, proposal, revision): a second write with different
+-- content is refused rather than overwriting, because an overwritten digest
+-- would be a false statement. approvers_json / target_hosts_json hold JSON
+-- arrays so "AI cannot choose approvers" is checkable per item (e.g. refusing
+-- a service:-prefixed approver) rather than only as one opaque string.
+CREATE TABLE IF NOT EXISTS ai_proposal_manifests (
+    tenant_id             TEXT    NOT NULL,
+    proposal_id           TEXT    NOT NULL,
+    revision              INTEGER NOT NULL,
+    change_id             TEXT    NOT NULL,
+    plan_hash             TEXT    NOT NULL,
+    manifest_digest       TEXT    NOT NULL,
+    target_digest         TEXT    NOT NULL DEFAULT '',
+    workflow_digest       TEXT    NOT NULL DEFAULT '',
+    rollback_digest       TEXT    NOT NULL DEFAULT '',
+    evidence_digest       TEXT    NOT NULL DEFAULT '',
+    policy_risk_level     TEXT    NOT NULL,
+    approval_tier         TEXT    NOT NULL,
+    min_approvers         INTEGER NOT NULL,
+    approvers_json        TEXT    NOT NULL DEFAULT '[]',   -- JSON []string, human approvers only
+    target_hosts_json     TEXT    NOT NULL DEFAULT '[]',   -- JSON []string, resolved targets
+    exclude_initiator     INTEGER NOT NULL DEFAULT 0,      -- 0/1, booleans are ints here
+    manifest_expires_at   DATETIME NOT NULL,               -- expiry bound for this snapshot
+    credential_refs_json  TEXT    NOT NULL DEFAULT '[]',   -- JSON, opaque refs only, never material
+    updated_at            DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (tenant_id, proposal_id, revision)
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_manifests_change ON ai_proposal_manifests (tenant_id, change_id);

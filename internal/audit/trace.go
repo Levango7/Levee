@@ -59,7 +59,7 @@ type TraceRecorder struct {
 
 // TraceRecord is the input parameter for recording one audit trace entry. The
 // recorder fills in the persistent fields (ID, Timestamp) and serialises
-// Input/Output/Metadata into the Detail JSON column of state.Trace.
+// Input/Output/Metadata/Error into the Detail JSON column of state.Trace.
 type TraceRecord struct {
 	RunID    string            // associated run id
 	Event    string            // event type, see Event* constants
@@ -93,10 +93,11 @@ func NewTraceRecorder(store state.Store) (*TraceRecorder, error) {
 }
 
 // Record persists one trace entry. It generates a unique id, redacts sensitive
-// fields in Input/Output, serialises the detail payload to JSON and inserts
-// the resulting state.Trace. It then seals the run's hash chain over the record
-// just written, so the chain covers a run while it is still running rather than
-// only once it settles. The returned *state.Trace is the row that was written.
+// fields and embedded assignments in Input/Output/Metadata/Error, serialises
+// the detail payload to JSON and inserts the resulting state.Trace. It then
+// seals the run's hash chain over the record just written, so the chain covers
+// a run while it is still running rather than only once it settles. The
+// returned *state.Trace is the row that was written.
 //
 // Record does not set PrevHash/CurrHash itself; the chain columns are written by
 // the seal that follows the insert, because a row's position in the chain is
@@ -241,8 +242,9 @@ func (r *TraceRecorder) ListByRun(ctx context.Context, runID string) ([]*state.T
 }
 
 // buildDetail serialises the TraceRecord into the JSON string stored in
-// state.Trace.Detail. Sensitive fields in Input/Output/Metadata are redacted
-// before serialisation so credentials never reach the trace chain.
+// state.Trace.Detail. Sensitive fields and embedded assignments in Input,
+// Output, Metadata and Error are redacted before serialisation so credentials
+// never reach the trace chain.
 func buildDetail(record TraceRecord) (string, error) {
 	d := traceDetail{
 		Target:   record.Target,
@@ -252,7 +254,7 @@ func buildDetail(record TraceRecord) (string, error) {
 		Metadata: RedactStringMap(record.Metadata),
 	}
 	if record.Error != nil {
-		d.Error = record.Error.Error()
+		d.Error = redactEmbeddedString(record.Error.Error())
 	}
 
 	buf, err := json.Marshal(d)

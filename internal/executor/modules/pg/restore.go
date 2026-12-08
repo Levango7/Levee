@@ -14,6 +14,9 @@ import (
 )
 
 func (m *Module) schemaRestore(ctx context.Context, input executor.ModuleInput) (*executor.ModuleOutput, error) {
+	if rawSet, ok := stringOk(input.Args, "snapshots"); ok && strings.TrimSpace(rawSet) != "" {
+		return m.schemaRestoreSet(ctx, input, rawSet)
+	}
 	tableArg, err := stringArg(input.Args, "table")
 	if err != nil {
 		return nil, fmt.Errorf("pg.schema_restore: %w", err)
@@ -25,6 +28,9 @@ func (m *Module) schemaRestore(ctx context.Context, input executor.ModuleInput) 
 	raw, err := stringArg(input.Args, "snapshot")
 	if err != nil {
 		return nil, fmt.Errorf("pg.schema_restore: %w", err)
+	}
+	if isFullSnapshotManifest(raw) {
+		return m.schemaRestoreFullSet(ctx, input, []string{raw})
 	}
 	manifest, err := decodeSchemaSnapshot(raw, tableArg)
 	if err != nil {

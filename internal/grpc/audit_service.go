@@ -50,6 +50,29 @@ func NewAuditService(store state.Store) *AuditService {
 // trip while walking results for one GetAuditLog response.
 const auditStorePageSize = 1000
 
+const maxAuditIDLength = 128
+
+// validateAuditID accepts the portable ID envelope rather than requiring the
+// current run-<16 hex> generator shape: persisted audit rows can carry other
+// prefixed IDs. It rejects path, SQL, control-character and oversized input.
+func validateAuditID(field, id string) error {
+	if id == "" || len(id) > maxAuditIDLength {
+		return status.Errorf(codes.InvalidArgument, "invalid %s", field)
+	}
+	isAlphaNum := func(b byte) bool {
+		return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
+	}
+	if !isAlphaNum(id[0]) {
+		return status.Errorf(codes.InvalidArgument, "invalid %s", field)
+	}
+	for i := 1; i < len(id); i++ {
+		if b := id[i]; !isAlphaNum(b) && b != '-' && b != '_' && b != '.' {
+			return status.Errorf(codes.InvalidArgument, "invalid %s", field)
+		}
+	}
+	return nil
+}
+
 // verifyRunPageSize is the page size used when VerifyHashChain walks all
 // runs in the store (offset stepping until a short page).
 const verifyRunPageSize = 1000
@@ -129,6 +152,16 @@ func (s *AuditService) authorizeRequestedRun(ctx context.Context, runIDs []strin
 func (s *AuditService) GetAuditLog(ctx context.Context, req *pb.GetAuditLogRequest) (*pb.GetAuditLogResponse, error) {
 	if req == nil {
 		req = &pb.GetAuditLogRequest{}
+	}
+	if req.ChangeId != "" {
+		if err := validateAuditID("change_id", req.ChangeId); err != nil {
+			return nil, err
+		}
+	}
+	if req.RunId != "" {
+		if err := validateAuditID("run_id", req.RunId); err != nil {
+			return nil, err
+		}
 	}
 	if s.store == nil {
 		return nil, status.Error(codes.FailedPrecondition, "store not configured")
@@ -228,6 +261,16 @@ func (s *AuditService) GetAuditLog(ctx context.Context, req *pb.GetAuditLogReque
 func (s *AuditService) ListAuditTraces(ctx context.Context, req *pb.ListAuditTracesRequest) (*pb.ListAuditTracesResponse, error) {
 	if req == nil {
 		req = &pb.ListAuditTracesRequest{}
+	}
+	if req.ChangeId != "" {
+		if err := validateAuditID("change_id", req.ChangeId); err != nil {
+			return nil, err
+		}
+	}
+	for _, id := range req.RunIds {
+		if err := validateAuditID("run_ids", id); err != nil {
+			return nil, err
+		}
 	}
 	if s.store == nil {
 		return nil, status.Error(codes.FailedPrecondition, "store not configured")
@@ -374,6 +417,16 @@ func (s *AuditService) VerifyHashChain(ctx context.Context, req *pb.VerifyHashCh
 	if req == nil {
 		req = &pb.VerifyHashChainRequest{}
 	}
+	if req.ChangeId != "" {
+		if err := validateAuditID("change_id", req.ChangeId); err != nil {
+			return nil, err
+		}
+	}
+	if req.RunId != "" {
+		if err := validateAuditID("run_id", req.RunId); err != nil {
+			return nil, err
+		}
+	}
 	if s.store == nil {
 		return nil, status.Error(codes.FailedPrecondition, "store not configured")
 	}
@@ -481,6 +534,16 @@ func (s *AuditService) GetRunReport(ctx context.Context, req *pb.GetRunReportReq
 	}
 	if req.ChangeId == "" && req.RunId == "" {
 		return nil, status.Error(codes.InvalidArgument, "change_id or run_id is required")
+	}
+	if req.ChangeId != "" {
+		if err := validateAuditID("change_id", req.ChangeId); err != nil {
+			return nil, err
+		}
+	}
+	if req.RunId != "" {
+		if err := validateAuditID("run_id", req.RunId); err != nil {
+			return nil, err
+		}
 	}
 	if s.store == nil {
 		return nil, status.Error(codes.FailedPrecondition, "store not configured")

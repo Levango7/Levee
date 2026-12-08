@@ -311,9 +311,9 @@ type SSHConfig struct {
 	// historical behaviour. A non-empty value is honoured verbatim and fails
 	// closed when the credential cannot serve it.
 	AuthMethod string `json:"auth_method"       mapstructure:"auth_method"` // "" | key | password | key+password | password+key
-	// KeyPath is expanded and validated here, but it is not forwarded to the
-	// SSH transport: the resolved credential's KeyPath governs authentication
-	// (see D-9 in docs/blocked-items.md).
+	// KeyPath is the fallback private-key path. The resolved credential's
+	// KeyPath always wins; this value is used only when the credential carries
+	// no key and key authentication is requested or inferred.
 	KeyPath         string `json:"key_path"          mapstructure:"key_path"`
 	KnownHosts      string `json:"known_hosts"       mapstructure:"known_hosts"`
 	StrictHostCheck bool   `json:"strict_host_check" mapstructure:"strict_host_check"`
@@ -323,7 +323,10 @@ type SSHConfig struct {
 	// channel's own semantics, now reachable from the config instead of only
 	// from code.
 	ConnectTimeout time.Duration `json:"connect_timeout"   mapstructure:"connect_timeout"`
-	PoolSize       int           `json:"pool_size"         mapstructure:"pool_size"`
+	// PoolSize is the fallback per-target concurrency cap for direct
+	// ssh.NewPool callers. Zero is unset; an explicit PoolConfig.MaxPerTarget
+	// wins. The production serve path currently creates no SSH pool.
+	PoolSize int `json:"pool_size"         mapstructure:"pool_size"`
 	// BecomeMethod enables privilege escalation for Exec: "" (default,
 	// disabled) or "sudo". Any other value fails closed at Exec time.
 	BecomeMethod string `json:"become_method" mapstructure:"become_method"`
@@ -360,8 +363,6 @@ type ApprovalConfig struct {
 
 // AuditConfig controls the tamper-evident audit subsystem.
 type AuditConfig struct {
-	HashChain     bool   `json:"hash_chain"     mapstructure:"hash_chain"`
-	WormStorage   bool   `json:"worm_storage"   mapstructure:"worm_storage"`
 	RetentionDays int    `json:"retention_days" mapstructure:"retention_days"`
 	ExportFormat  string `json:"export_format"  mapstructure:"export_format"`
 	// DigestMode selects the audit hash family for NEW rows: sha256 (default)
@@ -404,9 +405,7 @@ type StateConfig struct {
 
 // LockConfig tunes the distributed mutex used for target-level mutual exclusion.
 type LockConfig struct {
-	TTL           time.Duration `json:"ttl"            mapstructure:"ttl"`
-	RetryInterval time.Duration `json:"retry_interval" mapstructure:"retry_interval"`
-	MaxRetry      int           `json:"max_retry"      mapstructure:"max_retry"`
+	TTL time.Duration `json:"ttl" mapstructure:"ttl"`
 }
 
 // CredentialConfig selects the credential encryption algorithm. The storage
@@ -880,8 +879,8 @@ func Validate(cfg *Config) error { //nolint:gocyclo // inherently complex: valid
 	// timeout, positive = the override. All three are the channel's own
 	// semantics, so nothing to validate here — the channel is the authority.
 
-	if cfg.Channel.SSH.PoolSize <= 0 {
-		problems = append(problems, "channel.ssh.pool_size must be > 0")
+	if cfg.Channel.SSH.PoolSize < 0 {
+		problems = append(problems, "channel.ssh.pool_size must be 0 (unset) or > 0")
 	}
 	switch strings.ToLower(strings.TrimSpace(cfg.Channel.SSH.BecomeMethod)) {
 	case "", "sudo":
@@ -943,12 +942,6 @@ func Validate(cfg *Config) error { //nolint:gocyclo // inherently complex: valid
 	// Lock
 	if cfg.Lock.TTL <= 0 {
 		problems = append(problems, "lock.ttl must be > 0")
-	}
-	if cfg.Lock.RetryInterval <= 0 {
-		problems = append(problems, "lock.retry_interval must be > 0")
-	}
-	if cfg.Lock.MaxRetry < 0 {
-		problems = append(problems, "lock.max_retry must be >= 0")
 	}
 
 	// Credential
@@ -1077,7 +1070,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("channel.ssh.known_hosts", "~/.ssh/known_hosts")
 	v.SetDefault("channel.ssh.strict_host_check", true)
 	v.SetDefault("channel.ssh.connect_timeout", 0)
-	v.SetDefault("channel.ssh.pool_size", 10)
+	v.SetDefault("channel.ssh.pool_size", 0)
 
 	// Channel.WinRM — "unset" (0/"") keeps the channel's historical defaults
 	// (port 5985/5986 by HTTPS, transport negotiate, TCP timeout 30s, pool 3).
@@ -1094,8 +1087,6 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("approval.expiry_sweep_interval", "1m")
 
 	// Audit
-	v.SetDefault("audit.hash_chain", true)
-	v.SetDefault("audit.worm_storage", true)
 	v.SetDefault("audit.retention_days", 90)
 	v.SetDefault("audit.export_format", "json")
 	v.SetDefault("audit.digest_mode", "sha256")
@@ -1111,9 +1102,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("state.sqlite_synchronous", "normal")
 
 	// Lock
-	v.SetDefault("lock.ttl", "1h")
-	v.SetDefault("lock.retry_interval", "5s")
-	v.SetDefault("lock.max_retry", 10)
+	v.SetDefault("lock.ttl", "5m")
 
 	// Credential
 	v.SetDefault("credential.encryption", "aes256-gcm")
@@ -1273,9 +1262,8 @@ func allKeys() []string {
 		"channel.winrm.connect_timeout", "channel.winrm.pool_size",
 		"approval.standard_timeout", "approval.high_timeout",
 		"approval.emergency_supplement",
-		"audit.hash_chain", "audit.worm_storage",
 		"audit.retention_days", "audit.export_format", "audit.digest_mode",
-		"lock.ttl", "lock.retry_interval", "lock.max_retry",
+		"lock.ttl",
 		"credential.encryption",
 		"notify.webhook.enabled", "notify.webhook.url",
 		"notify.webhook.timeout", "notify.webhook.retry",

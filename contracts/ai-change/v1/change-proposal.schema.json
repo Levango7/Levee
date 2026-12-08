@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Levango7/Levee/contracts/ai-change/v1/change-proposal.schema.json",
+  "title": "AI Change Proposal v1",
+  "description": "A model-assisted proposal submitted to LEVEE. It is evidence for a decision, never an authorization or an executable plan.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "proposal_id",
+    "revision",
+    "tenant_id",
+    "source",
+    "intent",
+    "target_scope",
+    "evidence",
+    "inference",
+    "proposed_change",
+    "risk_hints",
+    "routing_context",
+    "expires_at",
+    "idempotency_key"
+  ],
+  "properties": {
+    "schema_version": { "$ref": "common.schema.json#/$defs/schema_version" },
+    "proposal_id": { "$ref": "common.schema.json#/$defs/resource_id" },
+    "revision": { "type": "integer", "minimum": 1 },
+    "previous_proposal_id": { "$ref": "common.schema.json#/$defs/resource_id" },
+    "tenant_id": { "$ref": "common.schema.json#/$defs/tenant_id" },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["system", "created_at", "requested_by"],
+      "properties": {
+        "system": { "type": "string", "enum": ["opsmesh", "levee"] },
+        "alert_id": { "$ref": "common.schema.json#/$defs/resource_id" },
+        "incident_id": { "$ref": "common.schema.json#/$defs/resource_id" },
+        "created_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+        "requested_by": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["principal_id", "principal_type"],
+          "properties": {
+            "principal_id": { "$ref": "common.schema.json#/$defs/resource_id" },
+            "principal_type": { "type": "string", "enum": ["human", "service", "system"] },
+            "display_name": { "type": "string", "maxLength": 256 }
+          }
+        }
+      }
+    },
+    "intent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["summary", "change_class"],
+      "properties": {
+        "summary": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "change_class": {
+          "type": "string",
+          "enum": ["database", "host", "network", "service", "configuration", "other"]
+        }
+      }
+    },
+    "target_scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["environment", "targets"],
+      "properties": {
+        "environment": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "targets": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1000,
+          "items": { "$ref": "common.schema.json#/$defs/target" }
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": { "$ref": "common.schema.json#/$defs/evidence_ref" }
+    },
+    "inference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "diagnosis",
+        "assumptions",
+        "model",
+        "confidence_source",
+        "model_confidence",
+        "generated_at"
+      ],
+      "properties": {
+        "diagnosis": { "type": "string", "minLength": 1, "maxLength": 8000 },
+        "assumptions": {
+          "type": "array",
+          "maxItems": 50,
+          "items": { "type": "string", "minLength": 1, "maxLength": 2000 }
+        },
+        "model": { "$ref": "common.schema.json#/$defs/model_info" },
+        "confidence_source": { "$ref": "common.schema.json#/$defs/confidence_source" },
+        "model_confidence": {
+          "type": ["number", "null"],
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Model-reported value. Null unless a calibrated source is explicitly available."
+        },
+        "generated_at": { "$ref": "common.schema.json#/$defs/timestamp" }
+      }
+    },
+    "proposed_change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workflow_draft", "rollback_draft"],
+      "properties": {
+        "workflow_draft": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 262144,
+          "description": "Candidate LEVEELang document. It must be compiled and validated by LEVEE before execution."
+        },
+        "rollback_draft": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 262144
+        },
+        "action_template_refs": {
+          "type": "array",
+          "maxItems": 64,
+          "items": { "$ref": "common.schema.json#/$defs/resource_id" }
+        },
+        "credential_refs": {
+          "type": "array",
+          "maxItems": 64,
+          "items": { "$ref": "common.schema.json#/$defs/resource_id" },
+          "description": "Opaque IDs of the credentials this change needs, resolved against LEVEE's credential store at intake. References only: credential material stays out of the proposal (ErrProposalSecret)."
+        },
+        "dry_run_ref": { "$ref": "common.schema.json#/$defs/resource_id" }
+      }
+    },
+    "risk_hints": {
+      "type": "array",
+      "maxItems": 50,
+      "items": { "$ref": "common.schema.json#/$defs/risk_hint" }
+    },
+    "routing_context": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["route", "risk_floor", "policy_version", "reason_codes"],
+      "properties": {
+        "route": {
+          "type": "string",
+          "enum": ["opsmesh_local", "levee"],
+          "description": "OpsMesh-local proposals remain in OpsMesh. Only route=levee is accepted by the LEVEE endpoint."
+        },
+        "risk_floor": { "type": "string", "enum": ["low", "medium", "high"] },
+        "policy_version": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reason_codes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        }
+      }
+    },
+    "expires_at": { "$ref": "common.schema.json#/$defs/timestamp" },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._:-]+$"
+    }
+  }
+}

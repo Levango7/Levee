@@ -21,6 +21,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -46,7 +47,8 @@ type chatOpsCallbackRoute struct {
 // disabled), and the identity tables are assembled per platform because a
 // user id is only unique within its platform.
 func wireChatOpsDecisions(mgr *chatops.BotManager, cfg config.ChatOpsConfig,
-	appr *approval.Service, changeSvc *grpc.ChangeService) {
+	appr *approval.Service, changeSvc *grpc.ChangeService,
+	admit func(context.Context, string) (context.Context, error)) {
 	if mgr == nil {
 		return
 	}
@@ -69,7 +71,7 @@ func wireChatOpsDecisions(mgr *chatops.BotManager, cfg config.ChatOpsConfig,
 		}
 	}
 
-	decisions := chatopsbridge.NewDecisionRouter(appr, changeSvc, chatopsbridge.MapIdentity(tables))
+	decisions := chatopsbridge.NewDecisionRouter(appr, changeSvc, chatopsbridge.MapIdentity(tables)).WithAdmission(admit)
 	for verb, handler := range decisions.Handlers() {
 		mgr.Router().Register(verb, handler)
 	}
@@ -120,7 +122,7 @@ func wireServeChatOpsInbound(gw *grpc.Gateway, mgr *chatops.BotManager, cfg conf
 	if mgr == nil {
 		return nil
 	}
-	wireChatOpsDecisions(mgr, cfg, appr, changeSvc)
+	wireChatOpsDecisions(mgr, cfg, appr, changeSvc, gw.AdmitPublicRun)
 	routes, err := chatOpsCallbackRoutes(mgr, cfg)
 	if err != nil {
 		return err

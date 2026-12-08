@@ -41,6 +41,6 @@
 
 ## 5. 后续边界
 
-- PostgreSQL 的 `pg.schema_snapshot` 仍是 information_schema/pg_catalog 内省结果，不能直接复用 MySQL 的 SHOW CREATE 路径。2026-11-25 已新增独立的 `pg.schema_snapshot_ddl` / `pg.schema_restore` 与版本化 pg_dump 格式，支持自包含表、SERIAL、约束、索引和自引用外键；仍不允许覆盖现存表，跨表依赖、IDENTITY、分区与行数据不在范围内。详见 `docs/pg-schema-restore-2026-11.md`。
-- 行数据恢复需要独立的数据备份格式、冲突处理、部分恢复与一致性验证，不在本切片。
-- MySQL 已有真实单实例回放证据，但 MySQL 主从切换、生产集群和故障域验收仍未做；`mysql.pt_osc` / `mysql.replica_switch` 不因本切片被视为已验收。
+- PostgreSQL 的 `pg.schema_snapshot` 仍是 information_schema/pg_catalog 内省结果，不能直接复用 MySQL 的 SHOW CREATE 路径。后续已有独立的 `pg.schema_snapshot_ddl/full` / `pg.schema_restore` 与版本化 pg_dump 格式，支持表组、plain IDENTITY、整表行基线和受限纯 DML 恢复；分区、混合 DDL+DML 与表外副作用仍拒绝。详见 `docs/pg-schema-restore-2026-11.md`。
+- MySQL 行数据恢复需要独立的数据备份格式、冲突处理、部分恢复与一致性验证，不在本切片。
+- MySQL schema 与 GTID 副本改指向均有真实实验证据，但生产集群和故障域验收仍未做；`mysql.pt_osc` 不因这些切片被视为已验收。切换证据见 `docs/mysql-replica-switch-2026-11.md`。
