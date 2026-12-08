@@ -980,16 +980,16 @@ const (
 	// production reader. Rows written before this change keep their spelling -
 	// the audit chain is append-only and is never rewritten - so a query for
 	// historical retries must still accept `retry-host`.
-	AuditActionCreate           = "create"
-	AuditActionClone            = "clone"
-	AuditActionApprove          = "approve"
-	AuditActionReject           = "reject"
-	AuditActionCancel           = "cancel"
-	AuditActionRetry            = "retry"
-	AuditActionRetryHost        = "retry_host"
-	AuditActionRetryHostLegacy  = "retry-host" // pre-2026-10; never written again
-	AuditActionRollback         = "rollback"
-	AuditActionArchive          = "archive"
+	AuditActionCreate          = "create"
+	AuditActionClone           = "clone"
+	AuditActionApprove         = "approve"
+	AuditActionReject          = "reject"
+	AuditActionCancel          = "cancel"
+	AuditActionRetry           = "retry"
+	AuditActionRetryHost       = "retry_host"
+	AuditActionRetryHostLegacy = "retry-host" // pre-2026-10; never written again
+	AuditActionRollback        = "rollback"
+	AuditActionArchive         = "archive"
 	// AuditActionRetentionArchive records one retention sweep: the
 	// number of audit rows exported to the append-only archive and the
 	// archive path. It is a records-management action, not a deletion —
