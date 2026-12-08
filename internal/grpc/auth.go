@@ -116,6 +116,11 @@ const (
 	credentialSourceSession = "session"
 	credentialSourceOIDC    = "oidc"
 	credentialSourceAssumed = "asserted"
+	// credentialSourceMTLS marks an identity proven by a verified client
+	// certificate and its service/tenant claim. It is deliberately distinct
+	// from "static" so a bearer token that happens to spell the service
+	// subject can never be mistaken for a certificate-backed caller.
+	credentialSourceMTLS = "mtls"
 )
 
 // Resolve authenticates a presented bearer token and returns the resolved

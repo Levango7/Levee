@@ -28,6 +28,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -96,6 +97,9 @@ var (
 	serveOptTLSCert string
 	serveOptTLSKey  string
 	serveOptToken   string
+	// serveOptHTTPClientCA enables HTTPS on the REST gateway with optional
+	// verified client certificates. Empty keeps the gateway plaintext.
+	serveOptHTTPClientCA string
 	// serveOptHTTPAddr is the REST gateway listen address, separate from
 	// the gRPC --addr so both listeners can run side by side.
 	serveOptHTTPAddr string
@@ -207,6 +211,7 @@ func newServeCmd() *cobra.Command {
 	cmd.Flags().StringVar(&serveOptHTTPAddr, "http-addr", ":8080", "REST gateway listen address")
 	cmd.Flags().StringVar(&serveOptTLSCert, "tls-cert", "", "TLS certificate path (optional)")
 	cmd.Flags().StringVar(&serveOptTLSKey, "tls-key", "", "TLS key path (optional)")
+	cmd.Flags().StringVar(&serveOptHTTPClientCA, "http-client-ca", "", "CA bundle for REST gateway client certificates (optional; enables HTTPS on --http-addr using --tls-cert/--tls-key and verifies client certs when presented)")
 	cmd.Flags().StringVar(&serveOptToken, "token", "", "Bearer token required from clients (empty = no auth)")
 	cmd.Flags().BoolVar(&serveOptInsecure, "insecure", false, "Allow running without --token and with wildcard CORS (development only)")
 	cmd.Flags().StringSliceVar(&serveOptCORSOrigins, "cors-origin", nil, "Allowed CORS origins for the REST gateway (repeatable)")
@@ -973,6 +978,10 @@ func runServe(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	gwTLSCfg, err := gatewayTLSConfig(tlsCfg, serveOptHTTPClientCA)
+	if err != nil {
+		return err
+	}
 
 	serverOpts = append(serverOpts, grpc.WithTenantGuard(tenantGuard))
 
@@ -1055,6 +1064,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		TenantGuard:   tenantGuard,
 		MetricsPublic: serveOptMetricsPublic,
 		RateLimiter:   rateLimiter,
+		TLSConfig:     gwTLSCfg,
 	}, svcStore, svcs.gateSvc, clusterMgr)
 	// The REST-only endpoints (/system/batch-status, /system/change-trend, ...)
 	// are dispatched by the gateway itself, not by a service, so the policy
@@ -2255,6 +2265,34 @@ func loadTLSConfig(certPath, keyPath string) (*tls.Config, error) {
 		return nil, fmt.Errorf("load x509 key pair: %w", err)
 	}
 	return &tls.Config{Certificates: []tls.Certificate{cert}}, nil
+}
+
+// gatewayTLSConfig enables HTTPS on the REST gateway when --http-client-ca is
+// set. The gateway uses the same server certificate as the gRPC listener but
+// requests (and verifies, when presented) a client certificate against the
+// supplied CA. VerifyClientCertIfGiven is deliberate: the browser UI has no
+// client certificate and must keep working, while the AI-proposal intake can
+// present one and be authenticated by its claim.
+func gatewayTLSConfig(base *tls.Config, clientCAFile string) (*tls.Config, error) {
+	if strings.TrimSpace(clientCAFile) == "" {
+		return nil, nil
+	}
+	if base == nil {
+		return nil, errors.New("--http-client-ca requires --tls-cert and --tls-key")
+	}
+	pemBytes, err := os.ReadFile(clientCAFile)
+	if err != nil {
+		return nil, fmt.Errorf("read http client CA: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pemBytes) {
+		return nil, fmt.Errorf("http client CA %q contains no certificates", clientCAFile)
+	}
+	cfg := base.Clone()
+	cfg.ClientCAs = pool
+	cfg.ClientAuth = tls.VerifyClientCertIfGiven
+	cfg.MinVersion = tls.VersionTLS12
+	return cfg, nil
 }
 
 // compile-time guard: ensure the pb package is referenced so that future

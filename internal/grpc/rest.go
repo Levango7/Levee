@@ -11,6 +11,7 @@ package grpc
 import (
 	"context"
 	crand "crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -118,6 +119,12 @@ type ServeGatewayConfig struct {
 	// coordination off it would tell an operator that a deliberate single node
 	// is half a cluster.
 	ClusterEnabled bool
+	// TLSConfig, when non-nil, makes the REST gateway serve HTTPS with this
+	// configuration. It is a clone of the server certificate config plus the
+	// client CA and VerifyClientCertIfGiven, so an intake client can present a
+	// certificate while browser clients without one still reach the same port.
+	// nil keeps the historical plaintext behaviour (TLS at a sidecar).
+	TLSConfig *tls.Config
 }
 
 // ServeGateway starts an HTTP server on cfg.Addr that proxies /api/v1/*
@@ -384,6 +391,9 @@ func (gw *Gateway) Start(ctx context.Context) error {
 	ln, err := net.Listen("tcp", gw.cfg.Addr)
 	if err != nil {
 		return fmt.Errorf("gateway: listen %s: %w", gw.cfg.Addr, err)
+	}
+	if gw.cfg.TLSConfig != nil {
+		ln = tls.NewListener(ln, gw.cfg.TLSConfig)
 	}
 	go func() { _ = gw.serveOn(ln, ctx) }()
 	return nil
@@ -3667,6 +3677,25 @@ func (gw *Gateway) authMiddleware(h http.Handler) http.Handler {
 		Sessions: gw.cfg.Sessions,
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// mTLS intake credential: a verified client certificate is a complete
+		// identity for the AI-proposal intake. It is checked before the
+		// bearer/demo fallbacks so a certificate the caller DID present cannot
+		// silently degrade into anonymous/demo access. Other paths ignore
+		// client certificates and keep their existing credential model.
+		if isAIProposalIntakePath(r.URL.Path) {
+			if id, present, err := mtlsIdentityFromRequest(r); present {
+				if err != nil {
+					writeJSONError(w, http.StatusForbidden, err.Error())
+					return
+				}
+				r = r.WithContext(withResolvedIdentity(r.Context(), id))
+				if !gw.cfg.TenantGuard.checkHTTP(w, r) {
+					return
+				}
+				h.ServeHTTP(w, r)
+				return
+			}
+		}
 		if !tokens.Enabled() {
 			// Auth disabled: let the request through. With no credential
 			// configured the deployment has declared it has no identity
