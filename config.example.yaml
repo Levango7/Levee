@@ -31,7 +31,7 @@
 # server —— 服务运行参数（对应 ServerConfig）
 # -----------------------------------------------------------------------------
 server:
-  # 数据目录（SQLite 数据库、审计日志等落盘位置）。必填。 默认: ~/.levee/data
+  # 数据目录（SQLite 数据库、审计归档等落盘位置）。 默认: ~/.levee/data；显式置空会校验失败。
   data_dir: ~/.levee/data
   # 日志级别（**旧别名**）: debug | info | warn | warning | error（大小写与空格不敏感）。
   # 仅在下面的 log.level 未显式设置时生效；log.level 始终优先。 默认: info
@@ -179,8 +179,8 @@ audit:
 # lock —— 目标级互斥的分布式锁调优（对应 LockConfig）
 # -----------------------------------------------------------------------------
 lock:
-  # 锁 TTL（> 0，Go duration）。 默认: 1h
-  ttl: 1h
+  # 锁 TTL（> 0，Go duration）。 默认: 5m
+  ttl: 5m
 
 # -----------------------------------------------------------------------------
 # credential —— 凭据存储与加密参数（对应 CredentialConfig）
@@ -316,6 +316,20 @@ verify:
 inventory:
   # 对清单内目标做可达性巡检的周期（秒）。0 表示禁用巡检。 默认: 0
   patrol_interval_seconds: 0
+
+# -----------------------------------------------------------------------------
+# tracing —— OpenTelemetry 链路追踪（对应 TracingConfig）
+# 默认关闭；开启后 serve 生成/传播 trace_id，并按 exporter 导出 span。
+# 注意：exporter=otlp 目前没有可用导出器，构造会失败并降级为 noop（WARN）；
+# endpoint 仅为未来 OTLP 预留，当前被忽略——设置它不产生任何效果。
+# -----------------------------------------------------------------------------
+tracing:
+  # 开关。 默认: false
+  enabled: false
+  # 导出目标: stdout | otlp | none（空等价 none）。 默认: ""
+  exporter: ""
+  # OTLP collector 地址（当前被忽略，仅预留）。 默认: ""
+  endpoint: ""
 
 # -----------------------------------------------------------------------------
 # auth —— API 认证（静态令牌由 --token / --auth-token / LEVEE_TOKEN 提供，

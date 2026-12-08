@@ -2344,7 +2344,7 @@ levee web [--port <p>] [--addr <a>] [--api <url>] [--dev] [--dev-server <url>]
 levee web
 
 命令示例：指定端口并代理到后端
-levee web --port 8080 --api http://localhost:9090
+levee web --addr :8081 --api http://localhost:8080
 
 命令示例：开发模式
 levee web --dev
@@ -2367,7 +2367,7 @@ levee serve [--addr <a>] [--http-addr <a>] [--tls-cert <c>] [--tls-key <k>] [--t
 | 选项 | 默认值 | 说明 |
 |------|--------|------|
 | `--addr` | `:9090` | 监听地址 |
-| `--http-addr` | `:8080` | REST 网关 / Web UI 监听地址 |
+| `--http-addr` | `:8080` | REST 网关监听地址 |
 | `--tls-cert` | | TLS 证书路径（可选，省略则明文） |
 | `--tls-key` | | TLS 私钥路径（可选） |
 | `--token` | | 要求客户端提供的 Bearer token（见下方安全门禁；可用 `LEVEE_TOKEN` 环境变量代替） |
@@ -3648,6 +3648,7 @@ levee backup [--output <path>] [--verify-only] [--pg-dsn <dsn>]
 **说明**
 
 - 备份同时生成 `.sha256` 校验和 sidecar 文件
+- 备份只覆盖数据库（SQLite / PostgreSQL）；serve 的审计归档 `<dataDir>/audit-archive/audit-archive.jsonl` 是独立文件，**不在**备份内，需另行留存
 - `--verify-only` 对已有备份执行完整性复检
 - PostgreSQL 备份在单一连接的 `REPEATABLE READ READ ONLY` 快照事务内完成全部读取，并持有与 schema 迁移相同的 advisory lock——备份内部一致且绝不跨越迁移中点；表按外键依赖拓扑序（父表在前）写出
 

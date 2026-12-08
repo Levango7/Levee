@@ -53,7 +53,7 @@ LEVEE_BIN=./levee ./deploy/lab/bootstrap.sh \
 
 ```sh
 curl -sf http://192.168.56.10:8080/healthz
-ssh root@192.168.56.10 /usr/local/bin/levee doctor
+ssh root@192.168.56.10 /usr/local/bin/levee system doctor
 ```
 
 重复执行 bootstrap 是安全的（更新二进制、不覆盖既有配置）。
@@ -65,7 +65,7 @@ ssh root@192.168.56.10 /usr/local/bin/levee doctor
 ```sh
 levee -c /etc/levee/config.yaml target import --file inventory.example.yaml
 levee -c /etc/levee/config.yaml target list
-levee -c /etc/levee/config.yaml doctor
+levee -c /etc/levee/config.yaml system doctor
 ```
 
 导入幂等（按 address upsert）；labels 是演练工作流查询选择的依据。
