@@ -14,8 +14,8 @@
 | 编号 | 市场常见条款 | 本仓可引用证据 | 诚实缺口（必须同时给出） |
 | --- | --- | --- | --- |
 | M-01 | 鲲鹏/飞腾 CPU＋麒麟/统信 UOS；达梦/金仓等国产 DB | `docs/platform-support-matrix.md` §1/§2：麒麟 V10 SP3 / V11、统信 UOS Server 20 / V25、UOS 桌面 V25 × amd64 全链路走通（虚拟机）；金仓 V9 PG 模式可用 | **物理裸机、ARM 真机未验证**；达梦/openGauss 实测不兼容；桌面 V25 的两条限定见上 |
-| M-02 | 审计留存 ≥6 个月、防篡改、可导出 | `docs/platform-support-matrix.md` §1：审计链 WORM＋哈希链＋`audit verify/export`；各 OS 取证均 `valid=true`；SM3 迁移设计见 `docs/audit-chain-mode-migration-design.md`（设计完成、代码未动） | 留存期声明与容量策略未核查；`LEVEE_AUDIT_HMAC_KEY` 未设时摘要为无口令 SHA-256（tamper-evident，**非 tamper-proof**）；审计链**尚未支持 SM3** |
-| M-03 | 双因素、三权分立、最小权限 | `auth.oidc`/`auth.github`、RBAC/ABAC/tenant、发起/审批/管理角色 | MFA 双因素未核查；无真实 IdP 联调 |
+| M-02 | 审计留存 ≥6 个月、防篡改、可导出 | `docs/platform-support-matrix.md` §1：审计链 WORM＋哈希链＋`audit verify/export`；各 OS 取证均 `valid=true`；`audit.retention_days` 默认 180 天，serve 侧归档 sweep（`audit.retention_sweep_interval` 默认 1h）把超龄行导出到 `<dataDir>/audit-archive/audit-archive.jsonl`，活表行永不删除；SM3 摘要模式**已实现**（2026-11-23，见 `docs/audit-chain-mode-migration-design.md` §10） | 归档文件是本地 JSONL：容量/生命周期/异地保存/对象存储 WORM 未做；归档 sweep 与逐 run 的 `audit export <run-id>` 是两条路径；`LEVEE_AUDIT_HMAC_KEY` 未设时摘要为无口令 SHA-256（tamper-evident，**非 tamper-proof**） |
+| M-03 | 双因素、三权分立、最小权限 | `auth.oidc`/`auth.github`、RBAC/ABAC/tenant、发起/审批/管理角色 | **双因素未实现**：路线定为 OIDC IdP 侧多因子（`auth.oidc` 已落地），不自持 TOTP；真实 IdP 联调未做（A-2 资源） |
 | M-04 | 国密 SM2/SM3/SM4、密评 | `internal/gmcrypto` 提供 SM3（GM/T 0004）与 SM4（GM/T 0002）纯 Go 包装 + 自检；凭据可选 `credential.encryption: sm4-gcm`；审计链 `audit.digest_mode: sm3`（哈希值前缀，历史链可验）；默认仍为 sha256/aes256-gcm | **仅算法级增量，不等于密评**：TLCP/国密 TLS、SM2 签名、硬件密码模块/国密 RNG、密评报告均**未做**；命中即专项立项 |
 | M-05 | 4A、操作录像回放 | 账号/审批/审计链具备 | LEVEE 是变更治理、非堡垒机；**无会话录像**（无代理设计），须讲清边界 |
 | M-06 | 对接 ITSM/CMDB/监控/工单、开放 API | gRPC/REST/ChatOps 已备，`docs/levee-api.md` | webhook HMAC 签名（E-2）与结构化导出仍按需；API 对接说明待整理 |
