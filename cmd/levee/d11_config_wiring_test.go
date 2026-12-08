@@ -64,16 +64,18 @@ func TestD11EncryptionIsWired(t *testing.T) {
 // reach the audit subsystem today, each with the reason and what
 // actually governs the behaviour instead.
 //
-// Why three and not one: a reflection-based sweep over AuditConfig
-// found that hash_chain, worm_storage AND retention_days are all
-// validated at load time (a bad value fails the boot with a named
-// message), defaulted, and LEVEE_* env-bound — yet none is ever read
+// Why one now: a reflection-based sweep over AuditConfig found that
+// hash_chain, worm_storage AND retention_days were all validated at
+// load time, defaulted, and LEVEE_* env-bound — yet none was read
 // by production code. The audit subsystem is unconditionally ON:
-// the hash chain is built by internal/audit.HashChainBuilder and the
-// WORM guarantees are enforced by storage-layer triggers
-// (internal/state/migrate.go worm_prevent_*), regardless of what the
-// operator sets here. retention_days is the same shape: nothing ages
-// or purges audit rows on a timer.
+// the hash chain is built by internal/audit.HashChainBuilder and
+// the WORM guarantees are enforced by storage-layer triggers
+// (internal/state/migrate.go worm_prevent_*). hash_chain and
+// worm_storage were deleted as misleading knobs (the guarantees
+// cannot be turned off, and a disable knob would violate tender
+// M-02 防篡改). retention_days stays registered: it is the declared
+// retention surface for tender M-02 (审计留存 ≥6 个月), but no
+// purge consumer exists yet — deleting it would hide the gap.
 //
 // Wiring them (making the knobs actually toggle the guarantees) or
 // deleting them is a PRODUCT decision, not an engineering one: it
@@ -88,8 +90,6 @@ func TestD11EncryptionIsWired(t *testing.T) {
 // Keys are the selector the wiring check looks for, i.e.
 // `Audit.<Field>`.
 var knownUnwiredAuditConfig = map[string]string{
-	"Audit.HashChain":     "the hash chain is built unconditionally (internal/audit.HashChainBuilder); audit.hash_chain is never consulted",
-	"Audit.WormStorage":   "WORM is enforced by storage triggers (internal/state/migrate.go worm_prevent_*); audit.worm_storage is never consulted",
 	"Audit.RetentionDays": "no retention/purge consumer exists; audit.retention_days is validated, defaulted and env-bound but never read",
 }
 
@@ -157,10 +157,13 @@ func TestKnownUnwiredAuditConfigEntriesStillExist(t *testing.T) {
 
 // TestAuditConfigInventoryIsNotEmpty keeps the probe from passing
 // vacuously: an empty selector list would make every assertion above
-// trivially true.
+// trivially true. AuditConfig now carries three fields
+// (retention_days / export_format / digest_mode); hash_chain and
+// worm_storage were deleted as misleading knobs (the guarantees are
+// unconditional and cannot be turned off).
 func TestAuditConfigInventoryIsNotEmpty(t *testing.T) {
 	selectors := auditConfigSelectors(t)
-	assert.GreaterOrEqual(t, len(selectors), 5,
+	assert.GreaterOrEqual(t, len(selectors), 3,
 		"the audit config inventory shrank — the probe no longer covers the "+
 			"fields it is supposed to police")
 }

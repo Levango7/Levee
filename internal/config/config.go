@@ -363,8 +363,6 @@ type ApprovalConfig struct {
 
 // AuditConfig controls the tamper-evident audit subsystem.
 type AuditConfig struct {
-	HashChain     bool   `json:"hash_chain"     mapstructure:"hash_chain"`
-	WormStorage   bool   `json:"worm_storage"   mapstructure:"worm_storage"`
 	RetentionDays int    `json:"retention_days" mapstructure:"retention_days"`
 	ExportFormat  string `json:"export_format"  mapstructure:"export_format"`
 	// DigestMode selects the audit hash family for NEW rows: sha256 (default)
@@ -1089,8 +1087,6 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("approval.expiry_sweep_interval", "1m")
 
 	// Audit
-	v.SetDefault("audit.hash_chain", true)
-	v.SetDefault("audit.worm_storage", true)
 	v.SetDefault("audit.retention_days", 90)
 	v.SetDefault("audit.export_format", "json")
 	v.SetDefault("audit.digest_mode", "sha256")
@@ -1106,7 +1102,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("state.sqlite_synchronous", "normal")
 
 	// Lock
-	v.SetDefault("lock.ttl", "1h")
+	v.SetDefault("lock.ttl", "5m")
 
 	// Credential
 	v.SetDefault("credential.encryption", "aes256-gcm")
@@ -1266,7 +1262,6 @@ func allKeys() []string {
 		"channel.winrm.connect_timeout", "channel.winrm.pool_size",
 		"approval.standard_timeout", "approval.high_timeout",
 		"approval.emergency_supplement",
-		"audit.hash_chain", "audit.worm_storage",
 		"audit.retention_days", "audit.export_format", "audit.digest_mode",
 		"lock.ttl",
 		"credential.encryption",

@@ -5,12 +5,12 @@ package main
 //
 // Why this guard exists: the `lock.*` config section is validated at
 // load time — a bad value fails the boot with a named message —
-// which reads exactly like a setting that does something. It does
-// not. Measured on 2026-12-05: of the three fields, none reaches
-// the lock manager. internal/lock hardcodes DefaultTTL = 1h
-// (lock.go:49) and NewLockManager builds its manager from that
-// constant (lock.go:415-419); SetTTL exists (lock.go:427) but has
-// no production caller.
+// which reads exactly like a setting that does something. It did
+// not. Measured on 2026-12-05: of the three fields, none reached
+// the lock manager. Since then lock.ttl has been wired
+// (buildEngineServeOptions passes cfg.Lock.TTL to
+// wiring.WithLockTTL) and lock.retry_interval / lock.max_retry
+// were deleted as dead (no consumer, no retry loop to attach).
 //
 // A knob that validates but does nothing is the worst shape a
 // setting can have: the operator gets a boot-time error when they
@@ -52,9 +52,10 @@ import (
 //
 // Keys are the selector the wiring check looks for, i.e.
 // `Lock.<Field>`.
-var knownUnwiredLockConfig = map[string]string{
-	"Lock.TTL": "internal/lock hardcodes DefaultTTL = 1h (lock.go:49) and NewLockManager builds from that constant; lock.ttl is never consulted",
-}
+// knownUnwiredLockConfig is empty: lock.ttl is now wired. The
+// registry stays in place so any future lock-config field is
+// policed (wired, or registered here with a reason).
+var knownUnwiredLockConfig = map[string]string{}
 
 // lockConfigSelectors enumerates every field of LockConfig by
 // reflection, so a field added to the config struct shows up here
