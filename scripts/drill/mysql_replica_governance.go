@@ -39,6 +39,13 @@ type labConfig struct {
 
 func env(name string) string { return strings.TrimSpace(os.Getenv(name)) }
 
+func tailText(s string, limit int) string {
+	if len(s) <= limit {
+		return s
+	}
+	return s[len(s)-limit:]
+}
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "replica governance lab failed: %v\n", err)
@@ -146,6 +153,18 @@ func run() error {
 		return err
 	}
 	if run.Status != runstatus.StatusCompleted {
+		steps, listErr := store.ListSteps(ctx, state.StepFilter{RunID: run.ID, Limit: 100})
+		if listErr != nil {
+			fmt.Fprintf(os.Stderr, "list steps for failed run: %v\n", listErr)
+		}
+		for _, step := range steps {
+			if step == nil {
+				continue
+			}
+			fmt.Fprintf(os.Stderr, "step %s action=%s host=%s status=%s exit=%v duration_ms=%d\nstdout: %s\nstderr: %s\n",
+				step.StepName, step.Action, step.Host, step.Status, step.ExitCode, step.DurationMs,
+				tailText(step.Stdout, 2000), tailText(step.Stderr, 2000))
+		}
 		return fmt.Errorf("run settled as %s", run.Status)
 	}
 	if err := checkResolution(ctx, cfg, created.GetId()); err != nil {
