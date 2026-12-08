@@ -297,6 +297,10 @@ type AuditFilter struct {
 	Offset int
 	// TenantID restricts results to one owning tenant (see RunFilter).
 	TenantID string
+	// Before restricts results to rows whose timestamp is strictly
+	// older than Before (timestamp < Before). The zero value disables
+	// the predicate. Used by the audit retention sweeper.
+	Before time.Time
 }
 
 // AuditCursor is a position in the global audit chain order — the total order
@@ -976,16 +980,21 @@ const (
 	// production reader. Rows written before this change keep their spelling -
 	// the audit chain is append-only and is never rewritten - so a query for
 	// historical retries must still accept `retry-host`.
-	AuditActionCreate           = "create"
-	AuditActionClone            = "clone"
-	AuditActionApprove          = "approve"
-	AuditActionReject           = "reject"
-	AuditActionCancel           = "cancel"
-	AuditActionRetry            = "retry"
-	AuditActionRetryHost        = "retry_host"
-	AuditActionRetryHostLegacy  = "retry-host" // pre-2026-10; never written again
-	AuditActionRollback         = "rollback"
-	AuditActionArchive          = "archive"
+	AuditActionCreate          = "create"
+	AuditActionClone           = "clone"
+	AuditActionApprove         = "approve"
+	AuditActionReject          = "reject"
+	AuditActionCancel          = "cancel"
+	AuditActionRetry           = "retry"
+	AuditActionRetryHost       = "retry_host"
+	AuditActionRetryHostLegacy = "retry-host" // pre-2026-10; never written again
+	AuditActionRollback        = "rollback"
+	AuditActionArchive         = "archive"
+	// AuditActionRetentionArchive records one retention sweep: the
+	// number of audit rows exported to the append-only archive and the
+	// archive path. It is a records-management action, not a deletion —
+	// live audit rows are never removed (WORM + hash chain).
+	AuditActionRetentionArchive = "retention_archive"
 	AuditActionLock             = "lock"
 	AuditActionGateVerify       = "gate_verify"
 	AuditActionApprovalKickoff  = "approval_kickoff"

@@ -76,7 +76,8 @@ approval:
 
 # 审计配置
 audit:
-  retention_days: 90                # 审计保留天数
+  retention_days: 180               # 审计保留下限天数（活表不删，超期行导出到追加式归档）
+  retention_sweep_interval: 1h      # 留存清扫周期（0/负数禁用）
   export_format: json               # 导出格式
   digest_mode: sha256               # 摘要算法: sha256 | sm3（默认 sha256，历史链不受影响）
 

@@ -1674,6 +1674,10 @@ func (s *PGStore) ListAudits(ctx context.Context, filter AuditFilter) ([]*Audit,
 		clauses = append(clauses, "target = $%d")
 		args = append(args, filter.Target)
 	}
+	if !filter.Before.IsZero() {
+		clauses = append(clauses, "timestamp < $%d")
+		args = append(args, filter.Before)
+	}
 	// Tenant predicate. Appended LAST so the placeholder numbering matches the
 	// append order regardless of which optional filters were set.
 	if filter.TenantID != "" {

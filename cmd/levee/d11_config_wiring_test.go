@@ -89,9 +89,12 @@ func TestD11EncryptionIsWired(t *testing.T) {
 //
 // Keys are the selector the wiring check looks for, i.e.
 // `Audit.<Field>`.
-var knownUnwiredAuditConfig = map[string]string{
-	"Audit.RetentionDays": "no retention/purge consumer exists; audit.retention_days is validated, defaulted and env-bound but never read",
-}
+// knownUnwiredAuditConfig is empty: audit.retention_days is now
+// wired (the retention sweeper in internal/audit/retention.go
+// consumes it) and hash_chain / worm_storage were deleted as
+// no-ops. The registry stays in place so any future audit-config
+// field is policed (wired, or registered here with a reason).
+var knownUnwiredAuditConfig = map[string]string{}
 
 // auditConfigSelectors enumerates every field of AuditConfig by
 // reflection, so a field added to the config struct shows up here

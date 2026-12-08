@@ -1722,6 +1722,20 @@ func buildServeServices(ctx context.Context, store state.Store, runEvents *wirin
 		})
 	go expirySweeper.Run(ctx)
 
+	// Audit retention sweep: audit.retention_days was a declared
+	// but unconsumed knob (d11). The sweeper exports audit rows
+	// older than the floor to an append-only JSONL archive under
+	// <dataDir>/audit-archive/ and records a retention_archive
+	// action. It never deletes live rows: the audit table is WORM
+	// and hash-chained, and the tender's M-02 requirement is a
+	// retention FLOOR (>= 6 months) that retaining every row
+	// satisfies. The interval comes from audit.retention_sweep_interval
+	// (<= 0 disables the sweep entirely).
+	retentionSweeper := audit.NewRetentionSweeper(store,
+		filepath.Join(cfg.Server.DataDir, "audit-archive", "audit-archive.jsonl"),
+		cfg.Audit.RetentionDays, cfg.Audit.RetentionSweepInterval)
+	go retentionSweeper.Run(ctx)
+
 	// The three-tier approval timeouts become the kickoff record's real
 	// expiry: standard → standard_timeout, high → high_timeout, emergency →
 	// emergency_supplement (the config comments' documented semantics, now

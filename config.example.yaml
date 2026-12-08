@@ -162,8 +162,12 @@ approval:
 # audit —— 防篡改审计子系统（对应 AuditConfig）
 # -----------------------------------------------------------------------------
 audit:
-  # 审计记录保留天数（> 0）。 默认: 90
-  retention_days: 90
+  # 审计记录保留下限天数（> 0）。超过该天数的审计行被导出到追加式归档
+  # （<dataDir>/audit-archive/audit-archive.jsonl），活表行永不删除
+  # （WORM + 全局哈希链）。招标 M-02 要求留存 >= 6 个月，默认 180。
+  retention_days: 180
+  # 留存清扫周期（Go duration，>= 0）。0 或负数禁用清扫（仅声明、不归档）。
+  retention_sweep_interval: 1h
   # 审计导出格式: json | csv。 默认: json
   export_format: json
   # 新记录的摘要算法: sha256 | sm3（GM/T 0004-2012）。 默认: sha256

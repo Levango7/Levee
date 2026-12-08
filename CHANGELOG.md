@@ -16,6 +16,15 @@
 - `executor.connect_timeout` / `executor.exec_timeout` **保留登记**：两者要包装 dial 与模块执行的 ctx，会改变默认超时行为（connect 10s 会收紧现无显式超时/SSH 30s；exec 300s 会放宽 shell 步骤 30s），属行为变更，单独成批（批 2）验证，不与本批混。
 - `batch.PoolTuningConfig` 不接：其为死代码（零生产消费方，注释自称被 Controller/ConcurrencyManager 消费不实），且 6 字段与 7 个 executor knob 无一一对应；本批按 knob 语义直接接线，PoolTuningConfig 保持原样（清理属另立项）。
 - 守卫同步：`executor_config_wiring_test.go` 的 `knownUnwiredExecutorConfig` 移除已接 6 条（DefaultConcurrency/MaxConcurrency/RateLimit 及三层），保留 ConnectTimeout/ExecTimeout 两条登记。
+### 修复（配置 knob 裁决：接 audit.retention_days，留存归档清扫）
+
+- `audit.retention_days` **接线**：新增 `internal/audit/retention.go` 的 `RetentionSweeper`，serve 按 approval expiry sweeper 同形接入（`audit.retention_sweep_interval` 默认 1h，<=0 禁用）。每次清扫把 `timestamp` 早于 `now - retention_days` 的审计行**导出**到追加式 JSONL 归档（`<dataDir>/audit-archive/audit-archive.jsonl`），并写一条 `retention_archive` 审计动作留痕（含导出行数与归档路径）。**活表行永不删除**：audit 表是 WORM（`worm_prevent_audit_delete` 中止 DELETE）且行挂在全局哈希链上，删行会断 `audit verify`；招标 M-02 要的是留存下限（≥6 个月），全量保留天然满足。
+- `audit.retention_days` 默认 90 → **180 天**，对齐招标 M-02「审计留存 ≥6 个月」（90 天会低于下限）。
+- 新增 `audit.retention_sweep_interval` knob（默认 1h，0/负数禁用清扫）。
+- `state.AuditFilter` 新增 `Before` 谓词（`timestamp < Before`，SQLite 与 PostgreSQL 同形），`ListAudits` 服务端过滤，避免全表读入后 Go 端筛。
+- 归档幂等：清扫器按审计行 ID 去重，重启后从既有归档文件回填去重集，不重复导出。
+- 守卫同步：`d11_config_wiring_test.go` 的 `knownUnwiredAuditConfig` 移除 `Audit.RetentionDays`（现被生产消费）。
+
 
 ### 修复（配置 knob 裁决：接 lock.ttl + 删 audit.hash_chain/worm_storage）
 
