@@ -678,6 +678,35 @@ func buildServeDriftScheduler(cfg *config.Config, notif notify.Notifier) (*drift
 	return s, nil
 }
 
+// startServeDriftScheduler starts the resident drift scheduler when the config
+// enables it and jobs exist, and returns a stop function for the caller to
+// defer. A nil stop function means there is nothing to stop. The empty-job
+// warning belongs here: an enabled schedule with zero jobs is a property of the
+// scheduler's disk state, not a step of the serve flow.
+func startServeDriftScheduler(ctx context.Context, cfg *config.Config, notifier notify.Notifier) (func(), error) {
+	driftSched, err := buildServeDriftScheduler(cfg, notifier)
+	if err != nil {
+		return nil, err
+	}
+	if driftSched == nil {
+		return nil, nil
+	}
+	jobs := driftSched.ListJobs()
+	if len(jobs) == 0 {
+		log.Warn("drift.schedule is enabled but no job files exist under <dataDir>/drift/jobs; scheduler stays stopped (create jobs with `levee drift schedule add`)")
+		return nil, nil
+	}
+	if err := driftSched.Start(ctx); err != nil {
+		return nil, fmt.Errorf("drift scheduler: start: %w", err)
+	}
+	// Stop reports whether the loop was still running; a shutdown race here
+	// would be logged by the scheduler itself, and there is no recovery a
+	// failed boot could attempt — the error is deliberately dropped, not
+	// swallowed blindly (errcheck-clean).
+	log.Info("drift scheduler enabled", "jobs", len(jobs), "notifier", notifier != nil)
+	return func() { _ = driftSched.Stop() }, nil
+}
+
 // driftNotifier adapts the serving NotificationManager to the single-channel
 // notify.Notifier the drift detector expects: every drift alert fans out to
 // whatever channels notify.webhook (or future sections) registered, async so
@@ -939,27 +968,12 @@ func runServe(cmd *cobra.Command, args []string) error {
 	//     engine's grader uses (hand-back in serveServices) — when no
 	//     channel is enabled the reports still land on disk where the CLI
 	//     reads them, and the boot says the limit.
-	driftSched, err := buildServeDriftScheduler(cfg, driftNotifier(svcs.notifyMgr))
+	stopDrift, err := startServeDriftScheduler(ctx, cfg, driftNotifier(svcs.notifyMgr))
 	if err != nil {
 		return err
 	}
-	if driftSched != nil {
-		jobs := driftSched.ListJobs()
-		if len(jobs) == 0 {
-			log.Warn("drift.schedule is enabled but no job files exist under <dataDir>/drift/jobs; scheduler stays stopped (create jobs with `levee drift schedule add`)")
-			driftSched = nil
-		} else {
-			if err := driftSched.Start(ctx); err != nil {
-				return fmt.Errorf("drift scheduler: start: %w", err)
-			}
-			// Stop reports whether the loop was still running; a shutdown
-			// race here would be logged by the scheduler itself, and there
-			// is no recovery a failed boot could attempt — the error is
-			// deliberately dropped, not swallowed blindly (errcheck-clean).
-			defer func() { _ = driftSched.Stop() }()
-			log.Info("drift scheduler enabled", "jobs", len(jobs),
-				"notifier", svcs.notifyMgr != nil)
-		}
+	if stopDrift != nil {
+		defer stopDrift()
 	}
 
 	// 3b. Cross-node dispatch (design-cluster-dispatch.md). In cluster mode
@@ -982,18 +996,9 @@ func runServe(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	gwTLSCfg, err := gatewayTLSConfig(tlsCfg, serveOptHTTPClientCA)
+	gwTLSCfg, err := buildServeGatewayTLS(tlsCfg, serveOptHTTPClientCA, serveOptHTTPClientTrustDomain, serveOptInsecure)
 	if err != nil {
 		return err
-	}
-	if serveOptHTTPClientCA != "" && strings.TrimSpace(serveOptHTTPClientTrustDomain) == "" {
-		return errors.New("--http-client-ca requires a non-empty --http-client-trust-domain")
-	}
-	if tlsCfg != nil && gwTLSCfg == nil {
-		log.Warn("REST gateway is plaintext although --tls-cert/--tls-key are set; pass --http-client-ca to serve HTTPS on --http-addr, or terminate TLS at a sidecar")
-	}
-	if gwTLSCfg != nil && serveOptInsecure {
-		log.Warn("mTLS certificate-only lab: --insecure leaves every non-intake REST endpoint unauthenticated; use it only on an isolated host")
 	}
 
 	serverOpts = append(serverOpts, grpc.WithTenantGuard(tenantGuard))
@@ -1069,10 +1074,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 	// With tenancy disabled the run/store uses the default tenant; a
 	// certificate naming any other tenant would key a proposal acceptance the
 	// run does not share. Restrict the claim to the default tenant in that mode.
-	mtlsAllowedTenant := ""
-	if gwTLSCfg != nil && !cfg.Tenant.Enabled {
-		mtlsAllowedTenant = state.DefaultTenantID
-	}
+	mtlsAllowedTenant := serveMTLSAllowedTenant(gwTLSCfg, cfg.Tenant.Enabled)
 	gw := newServeGateway(grpc.ServeGatewayConfig{
 		Addr:              serveOptHTTPAddr,
 		CORSOrigins:       serveOptCORSOrigins,
@@ -2319,6 +2321,37 @@ func gatewayTLSConfig(base *tls.Config, clientCAFile string) (*tls.Config, error
 	cfg.ClientAuth = tls.VerifyClientCertIfGiven
 	cfg.MinVersion = tls.VersionTLS12
 	return cfg, nil
+}
+
+// buildServeGatewayTLS derives the REST gateway TLS config from the server
+// certificate and optional client CA, and enforces the mTLS option invariants.
+// A nil config means the gateway stays plaintext (and says why when the server
+// certificate exists but no client CA does).
+func buildServeGatewayTLS(base *tls.Config, clientCAFile, trustDomain string, insecure bool) (*tls.Config, error) {
+	gwTLSCfg, err := gatewayTLSConfig(base, clientCAFile)
+	if err != nil {
+		return nil, err
+	}
+	if clientCAFile != "" && strings.TrimSpace(trustDomain) == "" {
+		return nil, errors.New("--http-client-ca requires a non-empty --http-client-trust-domain")
+	}
+	if base != nil && gwTLSCfg == nil {
+		log.Warn("REST gateway is plaintext although --tls-cert/--tls-key are set; pass --http-client-ca to serve HTTPS on --http-addr, or terminate TLS at a sidecar")
+	}
+	if gwTLSCfg != nil && insecure {
+		log.Warn("mTLS certificate-only lab: --insecure leaves every non-intake REST endpoint unauthenticated; use it only on an isolated host")
+	}
+	return gwTLSCfg, nil
+}
+
+// serveMTLSAllowedTenant narrows certificate claims to the default tenant when
+// tenancy is disabled: the rest of the process keys everything to that tenant,
+// so a certificate naming another tenant would address state no request shares.
+func serveMTLSAllowedTenant(gwTLSCfg *tls.Config, tenancyEnabled bool) string {
+	if gwTLSCfg != nil && !tenancyEnabled {
+		return state.DefaultTenantID
+	}
+	return ""
 }
 
 // compile-time guard: ensure the pb package is referenced so that future
