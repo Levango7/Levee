@@ -16,6 +16,11 @@
 
 - 删除 5 个带 `//nolint:unused` 投机预留注释、零消费的非导出符号：`cmd_secret.go` 的 `openCredentialStore`（"预留未来 CLI 子命令"）、`reasoning.go` 的 `reasoningTemperature`（"预留温度调优"）、`sandbox_platform.go` 的 `runtimeOS`（"测试桩用"但已无测试桩它）、`web/server.go` 的 `isAPIPath`（"对称 helper"）、`aws_provider.go` 的 `AWSProvider.mu`（"预留并发轮换"）。本仓纪律（D-11/死旋钮）是死代码现在删、git 历史保留、出现具体需求时带证据加回 —— 投机预留正是该纪律要消除的形状。删除后 `staticcheck U1000` 全仓归零。
 
+### 修复（browser-check 截图从未上传）
+
+- `browser-check` 的截图上传步骤自 `e447336`（2026-10-23）上线起**一张也没传上去过**：上传 `path` 是点目录 `web/.browser-shots`，而 `actions/upload-artifact` v7 的 `include-hidden-files` 默认 `false`，整个目录被排除在选取之外。实测 run `48063675179`（2026-12-08，chrome on windows-latest）的上传日志是 `include-hidden-files: false` → `No files were found with the provided path: web/.browser-shots. No artifacts will be uploaded.`，而同一份日志里 `browser-check.mjs` 已经打印了 `screenshot: .browser-shots/settle-timeout_changes_run_1004.png`——文件在盘上，只是没被选中。步骤仍报 success，因为 `if-no-files-found: ignore` 把「一个文件都没选中」当作正常情况。
+- 修法：上传步骤显式加 `include-hidden-files: true`（目录名保留点前缀，证据不出现在 `git status` 里）。新增 `scripts/test_ci_browser_shots.py` 钉三条——`--shots` 仍被传、`SHOT_DIR`（相对 job 的 `working-directory: web`）解析后与上传 `path` 指向同一目录、`path` 含点段时 `include-hidden-files` 必须为 `true`；并加入 CI 的 suite 点名列表。两项变异（开关改回 `false`、`SHOT_DIR` 改成 `browser-shots`）各自被单独抓红。
+- 影响面：`docs/repro-probes.md` 的 A/B 两模式定性都依赖这张图；11-28..12-03 那 5 天的 windows-only 排查是在没有视觉证据的情况下做的。
 
 ### 修复（删除测试内死辅助函数）
 
