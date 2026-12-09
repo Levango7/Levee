@@ -61,7 +61,7 @@ jobs:
           failures=""
           python -m unittest discover -s scripts -p 'test_*.py' -v 2>&1 | tee /tmp/py.log \
             || failures="unittest"
-          for suite in test_require_ci_release test_check_release_versions test_ci_aggregate test_release_workflow_budget test_changelog_structure test_release_gate_step test_landing_shape_step test_check_codeql_action_lockstep test_doc_anchors test_roadmap_status test_blocked_items; do
+          for suite in test_require_ci_release test_check_release_versions test_ci_aggregate test_release_workflow_budget test_changelog_structure test_release_gate_step test_landing_shape_step test_check_codeql_action_lockstep test_doc_anchors test_roadmap_status test_blocked_items test_ci_browser_shots; do
             grep -q "$suite" /tmp/py.log \
               || { echo "::error::discovery collected nothing for $suite (renamed or deleted?)"; failures="$failures missing:$suite"; }
           done
@@ -944,6 +944,21 @@ jobs:
         with:
           name: browser-shots-${{ matrix.browser }}-${{ matrix.os }}
           path: web/.browser-shots
+          # `path` 是一个点目录，而 upload-artifact v7 的 `include-hidden-files`
+          # 默认 `false`——于是整个目录被当成「不存在」。实测 run 48063675179
+          # （2026-12-08，chrome on windows-latest）的上传步骤日志：
+          #   include-hidden-files: false
+          #   No files were found with the provided path: web/.browser-shots.
+          #   No artifacts will be uploaded.
+          # 而同一份日志里 browser-check.mjs 已经打印了
+          # `screenshot: .browser-shots/settle-timeout_changes_run_1004.png`——
+          # 文件在盘上，只是没被选中。步骤仍报 success，因为
+          # `if-no-files-found: ignore` 把「一个文件都没选中」当作正常情况。
+          # 也就是说 e447336（2026-10-23）加的这套机制，到 12-08 为止一张截图
+          # 都没传上去过；那 5 天 windows-only 排查一直在没有视觉证据的情况下做。
+          # 目录名保留（点目录让证据不出现在 `git status` 里），所以必须显式打开
+          # 这个开关：依赖默认值等于依赖它明天不变。
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 14
 
