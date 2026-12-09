@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 修复（删除投机预留的死符号）
+
+- 删除 5 个带 `//nolint:unused` 投机预留注释、零消费的非导出符号：`cmd_secret.go` 的 `openCredentialStore`（"预留未来 CLI 子命令"）、`reasoning.go` 的 `reasoningTemperature`（"预留温度调优"）、`sandbox_platform.go` 的 `runtimeOS`（"测试桩用"但已无测试桩它）、`web/server.go` 的 `isAPIPath`（"对称 helper"）、`aws_provider.go` 的 `AWSProvider.mu`（"预留并发轮换"）。本仓纪律（D-11/死旋钮）是死代码现在删、git 历史保留、出现具体需求时带证据加回 —— 投机预留正是该纪律要消除的形状。删除后 `staticcheck U1000` 全仓归零。
+
+
 ### 修复（删除测试内死辅助函数）
 
 - 删除 11 个 staticcheck U1000 证实零消费的测试辅助符号：`cli_reference_flags_test.go` 的 `docFlagRE`、`cmd_e2e_helpers_test.go` 的 `containsAll`、`controller_test.go` 的 `errorOnStep`、`web_hub_test.go` 的 `recvRaw`、`file_test.go` 的 `execCount`、`change_service_approval_kickoff_test.go` 的 `kickoffMeta`+`encodeKickoffMeta`、`rest_steps_test.go` 的 `startBatchStatusHarness`+`notNil`、`gate_test.go` 的 `mu` 字段、`exec_channel_free_test.go` 的 `off` 字段。均为移除测试后遗留的死辅助，无行为影响。

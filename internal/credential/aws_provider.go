@@ -146,10 +146,6 @@ type AWSProvider struct {
 
 	// store is the envelope store; defaults to an in-memory map.
 	store EnvelopeStore
-
-	// mu is reserved for future concurrent credential rotation.
-	//nolint:unused // reserved for future use
-	mu sync.RWMutex
 }
 
 // cachedDataKey holds a plaintext data key and its expiry.
