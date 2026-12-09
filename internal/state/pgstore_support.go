@@ -506,6 +506,11 @@ func pgMigrate(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return fmt.Errorf("state: read pg schema version: %w", err)
 	}
+	supported := maxSupportedSchemaVersion(pgMigrations, pgCurrentSchemaVersion)
+	if applied > supported {
+		return fmt.Errorf("%w: postgres v%d > supported v%d; upgrade LEVEE or restore a backup taken at v%d or older",
+			errSchemaTooNew, applied, supported, supported)
+	}
 	// Mirrors Migrate: no fast path needed, the step loop is the no-op when
 	// no step has a version above `applied`.
 

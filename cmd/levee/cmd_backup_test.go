@@ -130,11 +130,13 @@ func TestPrintBackupHuman(t *testing.T) {
 		"target":             "/data/levee.db",
 		"pre_restore_backup": "/data/levee.db.pre-restore",
 		"verified":           true,
+		"scope":              "database-only",
+		"scope_note":         "templates/ and audit-archive/ are not included",
 	})
 	out := buf.String()
 	for _, want := range []string{
 		"backup ok", "sqlite", "/data/levee.db", "abc123", "8192",
-		"pre-restore", "verified",
+		"pre-restore", "verified", "database-only", "templates/",
 	} {
 		assert.Contains(t, out, want)
 	}
@@ -150,6 +152,8 @@ func TestBackupPayloadSourceIsPrintable(t *testing.T) {
 	payload := backupPayload("backup", pg, "/tmp/levee-backup.sql")
 	assert.Equal(t, "postgres@db.internal:5432/levee", payload["source"])
 	assert.NotContains(t, payload["source"], "s3cr3t")
+	assert.Equal(t, "database-only", payload["scope"])
+	assert.Contains(t, payload["scope_note"], "templates/")
 
 	var buf bytes.Buffer
 	printBackupHuman(&buf, payload)
@@ -204,6 +208,8 @@ func TestBackupRestoreEndToEnd(t *testing.T) {
 	assert.True(t, strings.HasPrefix(backupPath, filepath.Join(dir, "levee-backup-")), backupPath)
 	assert.True(t, strings.HasSuffix(backupPath, ".db"), backupPath)
 	assert.Equal(t, "backup", data["action"])
+	assert.Equal(t, "database-only", data["scope"], "the result must not imply the whole deployment was copied")
+	assert.NotEmpty(t, data["scope_note"])
 	assert.NotEmpty(t, data["sha256"])
 	assert.NotEmpty(t, data["size_bytes"])
 
