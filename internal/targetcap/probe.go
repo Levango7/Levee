@@ -140,7 +140,7 @@ func buildActions(ctx context.Context, ch channel.Channel, r *Report) []Action {
 	add(userStatus, userReason, "user.add", "user.remove", "user.modify")
 
 	mysqlStatus, mysqlReason := toolStatus(r.Tools["mysql"] != "", "mysql client not detected", "mysql client detected")
-	add(mysqlStatus, mysqlReason, "mysql.query", "mysql.schema_snapshot", "mysql.schema_restore", "mysql.preflight")
+	add(mysqlStatus, mysqlReason, "mysql.query", "mysql.schema_snapshot", "mysql.schema_restore", "mysql.schema_undo", "mysql.preflight")
 	oscStatus, oscReason := toolStatus(r.Tools["pt-online-schema-change"] != "", "pt-online-schema-change not detected", "pt-online-schema-change detected")
 	add(oscStatus, oscReason, "mysql.pt_osc")
 	add(Unknown, "replica_switch requires a live replica topology; this probe cannot validate it", "mysql.replica_switch")

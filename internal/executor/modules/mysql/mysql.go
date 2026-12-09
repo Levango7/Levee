@@ -40,9 +40,14 @@
 //     BEFORE the step that alters those tables: it is the only record of what
 //     the table looked like, and a DDL that cannot be read back (the frozen
 //     grammar does not expose ALTER bodies — plan-time SR-08) cannot be
-//     inverted without it. Read-only: Changed is always false. It does NOT
-//     generate an undo; see docs/blocked-items.md D-5 for that half and why
-//     the snapshot had to come first.
+//     inverted without it. Read-only: Changed is always false.
+//
+//   - schema_undo: diff the before and after CREATE TABLE snapshots
+//     (args["before"] / args["after"]) and return the ALTER statements
+//     that revert after back to before (D-5). Pure computation, no
+//     database, Changed=false. Fail-closed: foreign-key changes,
+//     table-option changes, column reordering and anything the strict
+//     parser cannot read are refused, never guessed.
 //
 // Credential handling: the module reads args["user"] (default "root").
 // Authentication itself comes from the TARGET's own client configuration
@@ -85,7 +90,7 @@ func (Module) Name() string { return "mysql" }
 
 // Actions returns the supported action verbs.
 func (Module) Actions() []string {
-	return []string{"query", "pt_osc", "replica_switch", "schema_snapshot", "schema_restore", "preflight"}
+	return []string{"query", "pt_osc", "replica_switch", "schema_snapshot", "schema_restore", "schema_undo", "preflight"}
 }
 
 // Idempotent reports whether the module declares itself idempotent. Only
@@ -112,6 +117,8 @@ func (m *Module) Execute(ctx context.Context, action string, input executor.Modu
 		return m.schemaSnapshot(ctx, input)
 	case "schema_restore":
 		return m.schemaRestore(ctx, input)
+	case "schema_undo":
+		return m.schemaUndo(input)
 	case "preflight":
 		return m.preflight(ctx, input)
 	default:

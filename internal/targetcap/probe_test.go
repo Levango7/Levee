@@ -74,9 +74,9 @@ func TestProbeReportsObservedCapabilitiesWithoutMutating(t *testing.T) {
 	assert.Equal(t, Unknown, byName["mysql.replica_switch"].Status)
 	assert.Equal(t, Unsupported, byName["user.add"].Status)
 	assert.Equal(t, 20, report.Summary.Supported)
-	assert.Equal(t, 8, report.Summary.Unsupported)
+	assert.Equal(t, 9, report.Summary.Unsupported)
 	assert.Equal(t, 1, report.Summary.Unknown)
-	assert.Len(t, report.Actions, 29)
+	assert.Len(t, report.Actions, 30)
 
 	for _, command := range ch.execs {
 		for _, forbidden := range []string{"apk add", "apk del", "apk upgrade", "DROP ", "systemctl start", "service "} {
