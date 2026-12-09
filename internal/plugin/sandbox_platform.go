@@ -10,7 +10,6 @@ package plugin
 import (
 	"os"
 	"os/exec"
-	"runtime"
 )
 
 // applyResourceLimits is a no-op stub on platforms that do not implement
@@ -52,13 +51,6 @@ func AppendHostEnv(env []string) []string {
 	out = append(out, host...)
 	return out
 }
-
-// runtimeOS is a tiny indirection so that tests can stub runtime.GOOS
-// when exercising the platform dispatch logic. It is read once at
-// package init time.
-//
-//nolint:unused // stubbed in tests via package init
-var runtimeOS = runtime.GOOS
 
 // _ ensures exec is referenced even when the platform files do not use
 // it directly, keeping the import stable across build tags.

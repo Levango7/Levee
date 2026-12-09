@@ -126,31 +126,6 @@ func masterPassword() (string, error) {
 	return pw, nil
 }
 
-// openCredentialStore creates a CredentialStore from the state store and
-// master password.
-//
-//nolint:unused // internal API reserved for future CLI subcommand
-func openCredentialStore(ctx context.Context) (*credential.CredentialStore, error) {
-	store, err := openStore(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	mp, err := masterPassword()
-	if err != nil {
-		_ = store.Close()
-		return nil, fmt.Errorf("get master password: %w", err)
-	}
-
-	cs, err := credential.NewCredentialStore(store, mp)
-	if err != nil {
-		_ = store.Close()
-		return nil, fmt.Errorf("create credential store: %w", err)
-	}
-
-	return cs, nil
-}
-
 // credStoreWithCleanup opens a credential store and returns both the store
 // and the underlying state store so the caller can close both.
 func credStoreWithCleanup(ctx context.Context) (*credential.CredentialStore, state.Store, error) {

@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"strings"
 	"time"
 )
 
@@ -169,13 +168,4 @@ func (s *WebUIServer) Start(ctx context.Context) error {
 // tests and the CLI to surface in startup logs.
 func (s *WebUIServer) DevProxyEnabled() bool {
 	return s.cfg.DevMode
-}
-
-// isAPIPath is a small helper kept for symmetry with the SPA handler's path
-// classification. It returns true for paths that should never be served by
-// the embedded SPA.
-//
-//nolint:unused // symmetry helper, kept for future API path gating
-func isAPIPath(path string) bool {
-	return strings.HasPrefix(path, "/api/")
 }
