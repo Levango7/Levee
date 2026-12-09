@@ -61,7 +61,7 @@ jobs:
           failures=""
           python -m unittest discover -s scripts -p 'test_*.py' -v 2>&1 | tee /tmp/py.log \
             || failures="unittest"
-          for suite in test_require_ci_release test_check_release_versions test_ci_aggregate test_release_workflow_budget test_changelog_structure test_release_gate_step test_landing_shape_step test_check_codeql_action_lockstep test_doc_anchors test_roadmap_status test_blocked_items test_ci_browser_shots; do
+          for suite in test_require_ci_release test_check_release_versions test_ci_aggregate test_release_workflow_budget test_changelog_structure test_release_gate_step test_landing_shape_step test_check_codeql_action_lockstep test_doc_anchors test_roadmap_status test_blocked_items test_ci_browser_shots test_check_doc_declarations; do
             grep -q "$suite" /tmp/py.log \
               || { echo "::error::discovery collected nothing for $suite (renamed or deleted?)"; failures="$failures missing:$suite"; }
           done
@@ -76,6 +76,14 @@ jobs:
         # dependabot.yml's groups stop the next split; this step pins the
         # result, so a hand edit cannot reintroduce it.
         run: python scripts/check_codeql_action_lockstep.py
+      - name: doc declarations (literal claims + hand-written counts)
+        # The 2026-12-08 declaration audit found operator-facing claims that no
+        # gate owned: a `levee doctor` command that does not exist, `levee serve`
+        # documented as serving the embedded Web UI, and prose counts (20 SQL
+        # rules / 29 probed actions / 19 k8s policies) that only a one-off script
+        # had ever compared with the code. This checker pins the repaired
+        # literals and recomputes each count from its machine source.
+        run: python scripts/check_doc_declarations.py
       - name: landing shape (master stays linear)
         # CONTRIBUTING.md §5.4: PRs land with `gh pr merge --rebase`, so a commit
         # on master must have exactly one parent. Only the push-to-master case can

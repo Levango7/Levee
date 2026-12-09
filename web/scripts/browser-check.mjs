@@ -315,6 +315,15 @@ async function settleDiagnosis(page) {
         states: [...document.querySelectorAll('.state__title')].map((e) => (e.textContent || '').trim()),
         rows: document.querySelectorAll('.el-table__row').length,
         url: location.pathname + location.search,
+        // The screenshot is the best record of a view that never mounted, but
+        // artifacts can be missing (hidden-dir upload filters, cancelled
+        // runs). A short text excerpt travels in the log itself, so "blank
+        // page" and "back at the login form" are distinguishable without one.
+        readyState: document.readyState,
+        body: (() => {
+          const el = document.querySelector('#app') || document.body
+          return (((el && el.innerText) || '') + '').replace(/\s+/g, ' ').trim().slice(0, 200)
+        })(),
       }
     })
   } catch (err) {
@@ -333,6 +342,8 @@ async function settleDiagnosis(page) {
     `h1=${JSON.stringify(d.title)}${d.selector ? ' (<' + d.selector + '>)' : ''}`,
     `state titles=${JSON.stringify(d.states)}`,
     `rows=${d.rows}`,
+    `readyState=${d.readyState}`,
+    `body=${JSON.stringify(d.body)}`,
   ].join('; ')
   return { summary, errors: page._errors || [] }
 }
