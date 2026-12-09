@@ -269,6 +269,12 @@ func backupPayload(action string, mgr *backup.Manager, backupPath string) map[st
 	payload := map[string]any{
 		"action": action,
 		"driver": mgr.Driver(),
+		// The artifact is the database, not the whole deployment. Saying so in
+		// every result document keeps "backup ok" from reading as "everything
+		// is recoverable": templates, audit-archive and other data_dir files
+		// are file-based and must be preserved separately.
+		"scope":      "database-only",
+		"scope_note": "templates/, audit-archive/ and other data_dir files are not included",
 		// SafeSource, not Source: for a PostgreSQL backup Source() is the DSN,
 		// and this document is printed on stdout and handed to `--json`
 		// consumers, so the connection password used to travel with it.
@@ -308,6 +314,12 @@ func printBackupHuman(w io.Writer, payload map[string]any) {
 	fmt.Fprintf(w, "  driver:      %v\n", payload["driver"])
 	fmt.Fprintf(w, "  source:      %v\n", payload["source"])
 	fmt.Fprintf(w, "  backup_path: %v\n", payload["backup_path"])
+	if v, ok := payload["scope"]; ok {
+		fmt.Fprintf(w, "  scope:       %v\n", v)
+	}
+	if v, ok := payload["scope_note"]; ok {
+		fmt.Fprintf(w, "  note:        %v\n", v)
+	}
 	if v, ok := payload["verified"]; ok {
 		fmt.Fprintf(w, "  verified:    %v\n", v)
 	}

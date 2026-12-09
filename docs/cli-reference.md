@@ -3648,7 +3648,11 @@ levee backup [--output <path>] [--verify-only] [--pg-dsn <dsn>]
 **说明**
 
 - 备份同时生成 `.sha256` 校验和 sidecar 文件
-- 备份只覆盖数据库（SQLite / PostgreSQL）；serve 的审计归档 `<dataDir>/audit-archive/audit-archive.jsonl` 是独立文件，**不在**备份内，需另行留存
+- 备份只覆盖数据库（SQLite / PostgreSQL）。以下文件型状态**不在**备份内，必须单独留存：
+  - 模板库 `<dataDir 的父目录>/templates/*.json`（`levee template` / `levee new` 的存储）。恢复到新目录后 `template list` 为空，`levee new <name>` 会报 template not found
+  - serve 的审计归档 `<dataDir>/audit-archive/audit-archive.jsonl`
+  - `<dataDir>` 下的策略/角色/权限 YAML、`drift/` 基线与快照、`plugins/` 与插件注册库、`push.json` / `push_devices.json`、`feedback.json` 等
+- 备份/恢复结果文档固定带 `scope: database-only` 与 `scope_note`，避免把「backup ok」误读成整个部署可恢复
 - `--verify-only` 对已有备份执行完整性复检
 - PostgreSQL 备份在单一连接的 `REPEATABLE READ READ ONLY` 快照事务内完成全部读取，并持有与 schema 迁移相同的 advisory lock——备份内部一致且绝不跨越迁移中点；表按外键依赖拓扑序（父表在前）写出
 
@@ -3687,6 +3691,7 @@ levee restore --input <path> [--yes] [--pg-dsn <dsn>] [--allow-destructive-resto
 **说明**
 
 - 恢复会用备份覆盖当前数据，默认需交互输入 `yes` 确认；`--json` 非交互模式下必须显式传 `--yes`
+- 恢复只替换数据库；模板库、审计归档和 `<dataDir>` 文件型状态不会被恢复或回滚，恢复前需自行保留并与数据库备份对齐
 - SQLite 恢复前自动在数据库旁写入 `<db>.pre-restore` 安全快照，误恢复可据此回退
 - 校验失败时不做任何替换
 - PostgreSQL 恢复主路径面向**空库**：恢复前自动重放迁移建齐当前 schema，再按目标库实时外键依赖重排回放（v1.13 及更早的字母序旧备份同样可恢复）；`schema_version` 行不回放，schema 版本始终由迁移器决定

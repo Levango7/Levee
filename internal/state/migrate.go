@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	_ "embed" // required for go:embed
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -27,6 +28,27 @@ const baseSchemaVersion = 1
 // baseSchemaVersion when the list is empty), and schema.sql must be kept in
 // sync so that a fresh database built from it lands on this version.
 const currentSchemaVersion = 14
+
+// errSchemaTooNew is returned when the database was migrated by a newer
+// binary. Opening it read-write would let this binary write through a schema
+// it does not understand, so every caller (CLI, serve, backup restore target)
+// fails closed instead. The only supported recoveries are upgrading this
+// binary or restoring a backup taken at a version this binary knows.
+var errSchemaTooNew = errors.New("state: database schema is newer than this binary supports")
+
+// maxSupportedSchemaVersion returns the highest schema version this binary
+// can open. At runtime that is currentSchemaVersion; tests temporarily inject
+// steps above it to exercise the migration mechanism, and those tests must
+// still be able to reopen the database they just advanced.
+func maxSupportedSchemaVersion(steps []migrationStep, current int) int {
+	maxVersion := current
+	for _, step := range steps {
+		if step.version > maxVersion {
+			maxVersion = step.version
+		}
+	}
+	return maxVersion
+}
 
 // migrationStep is one forward schema upgrade, identified by the version it
 // brings the database TO. stmts are plain single DDL/DML statements executed
@@ -499,6 +521,11 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 	applied, err := appliedSchemaVersion(ctx, db)
 	if err != nil {
 		return fmt.Errorf("state: read schema version: %w", err)
+	}
+	supported := maxSupportedSchemaVersion(migrations, currentSchemaVersion)
+	if applied > supported {
+		return fmt.Errorf("%w: sqlite v%d > supported v%d; upgrade LEVEE or restore a backup taken at v%d or older",
+			errSchemaTooNew, applied, supported, supported)
 	}
 	// No separate "already current" fast path is needed: an up-to-date
 	// database simply has no steps with a higher version, so the step loop

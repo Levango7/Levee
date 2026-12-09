@@ -6,6 +6,8 @@ package state
 
 import (
 	"context"
+	"fmt"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -103,6 +105,47 @@ func TestMigrate_FakeSteps_AppliedIncrementallyAndExactlyOnce(t *testing.T) {
 	assert.Equal(t, next+1, v)
 }
 
+// TestMigrate_RefusesSchemaNewerThanBinary pins the fail-closed guard. A
+// v1.26.1 binary used to open a v13 database and report doctor healthy; that
+// is exactly the downgrade shape this guard rejects. The row is above every
+// step in the real table, so no migration can claim it.
+func TestMigrate_RefusesSchemaNewerThanBinary(t *testing.T) {
+	store := newTestStore(t)
+	ctx := context.Background()
+
+	newer := currentSchemaVersion + 1
+	_, err := store.DB().ExecContext(ctx,
+		`INSERT INTO schema_version (version) VALUES (?)`, newer)
+	require.NoError(t, err)
+
+	err = Migrate(ctx, store.DB())
+	require.ErrorIs(t, err, errSchemaTooNew)
+	assert.Contains(t, err.Error(),
+		fmt.Sprintf("sqlite v%d > supported v%d", newer, currentSchemaVersion))
+	assert.Contains(t, err.Error(), "restore a backup taken at",
+		"the error must tell the operator how to recover")
+}
+
+// TestNewSQLiteStore_RefusesSchemaNewerThanBinary is the store-entry-point
+// half: callers do not invoke Migrate directly, so the guard must abort the
+// open (and therefore `levee doctor`, `serve`, and every CLI command) rather
+// than only the migration helper.
+func TestNewSQLiteStore_RefusesSchemaNewerThanBinary(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "levee.db")
+
+	store, err := NewSQLiteStore(ctx, dbPath)
+	require.NoError(t, err)
+	newer := currentSchemaVersion + 1
+	_, err = store.DB().ExecContext(ctx,
+		`INSERT INTO schema_version (version) VALUES (?)`, newer)
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+
+	_, err = NewSQLiteStore(ctx, dbPath)
+	require.ErrorIs(t, err, errSchemaTooNew)
+}
+
 func TestMigrate_FailedStep_IsAtomicAndNotRecorded(t *testing.T) {
 	store := newTestStore(t)
 	ctx := context.Background()
@@ -189,4 +232,31 @@ func TestPGMigrate_FakeStep(t *testing.T) {
 
 	// Idempotent re-run.
 	require.NoError(t, pgMigrate(ctx, store.DB()))
+}
+
+// TestPGMigrate_RefusesSchemaNewerThanBinary is the PostgreSQL half of
+// TestMigrate_RefusesSchemaNewerThanBinary. Rows above the current version
+// are removed in a cleanup registered after the store close so the delete
+// runs first (cleanups are LIFO) and the shared test database is not left
+// with a version that would make later NewPGStore calls skip real steps.
+func TestPGMigrate_RefusesSchemaNewerThanBinary(t *testing.T) {
+	store, cleanup := newPGTestStore(t)
+	t.Cleanup(cleanup)
+	ctx := context.Background()
+
+	newer := pgCurrentSchemaVersion + 1
+	_, err := store.DB().ExecContext(ctx,
+		`INSERT INTO schema_version (version) VALUES ($1)`, newer)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if _, err := store.DB().ExecContext(ctx,
+			`DELETE FROM schema_version WHERE version > $1`, pgCurrentSchemaVersion); err != nil {
+			t.Errorf("cleanup schema_version: %v", err)
+		}
+	})
+
+	err = pgMigrate(ctx, store.DB())
+	require.ErrorIs(t, err, errSchemaTooNew)
+	assert.Contains(t, err.Error(),
+		fmt.Sprintf("postgres v%d > supported v%d", newer, pgCurrentSchemaVersion))
 }

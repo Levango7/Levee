@@ -266,7 +266,13 @@ levee backup --pg-dsn "$LEVEE_PG_DSN" --output /backup/levee-$(date +%F).sql
 levee backup --output /backup/levee-2026-08-28.db --verify-only
 ```
 
-> `levee backup` 只覆盖数据库本身；serve 的审计留存清扫会把超龄审计行追加写入 `<dataDir>/audit-archive/audit-archive.jsonl`，该文件**不在**数据库备份内，需单独纳入备份与异地留存（归档语义见 §5.6 与 `config.example.yaml` 的 `audit.retention_*`）。
+> `levee backup` 只覆盖数据库本身，**不是**整个部署的备份；结果文档会带 `scope: database-only` 明示这一点。以下文件型状态都不在数据库备份内，需与数据库备份一起单独归档并异地留存：
+>
+> - 模板库：默认 `~/.levee/templates/*.json`（`<dataDir>` 的父目录下）。恢复到新目录后若模板库缺失，`template list` 为空、`levee new <name>` 会报 template not found；
+> - serve 的审计归档 `<dataDir>/audit-archive/audit-archive.jsonl`（归档语义见 §5.6 与 `config.example.yaml` 的 `audit.retention_*`）；
+> - `<dataDir>` 下的策略/角色/权限 YAML、`drift/` 基线与快照、`plugins/` 与插件注册库、`push.json` / `push_devices.json`、`feedback.json` 等。
+>
+> `push.json` 等文件可能含凭据，归档需按密钥同等保护。
 
 建议用 cron 周期备份并把产物异地留存。恢复见第 11 节升级流程与 cli-reference。
 
@@ -294,7 +300,8 @@ LEVEE 为单二进制，升级即“备份 → 替换 → 验证”。推荐流�
 **库结构（schema）自动迁移**：第 5 步重启时，`levee serve` 会把库结构前推到当前版本，无需人工执行 SQL。机制与边界：
 
 - 版本号记在 `schema_version` 表里，SQLite 与 PostgreSQL **各自独立递增**（两条梯子可以不同长，因为有的步骤是方言专属的）；
-- **只前进、不后退**：回退二进制不会回退库结构，因此升级前第 2 步的备份就是唯一的回退手段；
+- **只前进、不后退**：新二进制会把库迁到更高版本；从含本守卫的版本起，二进制遇到更高版本的库会**拒绝打开**（`database schema is newer than this binary supports`），不再静默运行在陌生 schema 上（更早的已发布二进制没有这条检查）。因此回退必须先恢复升级前第 2 步的备份，再换回旧二进制；
+- **多节点共享 PostgreSQL**：迁移由第一个打开新版本二进制的节点执行，完成后的库版本高于旧节点支持版本，旧节点会被守卫拒绝打开。滚动升级必须**先把所有节点替换到新版本**，再让任一节点执行迁移；不能按「先升一个节点、旧节点继续服务」的常规顺序走；
 - 每个迁移步骤跑在**自己的事务**里，失败即整体回滚且**不写版本号**，下次启动重试同一版本；
 - PostgreSQL 侧先取一把 advisory lock，多个节点同时升级不会互相踩 DDL；
 - 例：v7（PostgreSQL）把 `cluster_nodes` 收敛到统一 DDL——去掉早期 state 侧建表遗留的 `UNIQUE (address)`（节点身份是 `id`，同一监听地址换新 `id` 重注册是接管动作的正常形状，留着它会让接管失败于 `SQLSTATE 23505`），并给早期 cluster 侧建表补上 `capabilities` 列。两条语句都幂等。
