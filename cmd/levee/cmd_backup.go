@@ -274,7 +274,7 @@ func backupPayload(action string, mgr *backup.Manager, backupPath string) map[st
 		// is recoverable": templates, audit-archive and other data_dir files
 		// are file-based and must be preserved separately.
 		"scope":      "database-only",
-		"scope_note": "templates/, audit-archive/ and other data_dir files are not included",
+		"scope_note": "templates/ (next to the data dir), audit-archive/ and other data_dir files are not included",
 		// SafeSource, not Source: for a PostgreSQL backup Source() is the DSN,
 		// and this document is printed on stdout and handed to `--json`
 		// consumers, so the connection password used to travel with it.

@@ -34,7 +34,7 @@
 | 跳版升级 v1.23.0/v1.25.0→rc.1（SQLite） | **success**（WSL2 用户态，非裸机） | v1.23 库 **v9**→v13、v1.25 库 v10→v13，旧数据/审计不变；两库 RC 分别续写 `run-d3d3d1268f6937a0` / `run-e2ee9baf979a35cd`，entriesVerified=6 valid；**仅 SQLite** |
 | PG 升级 v1.26.1→rc.1 | **success**（postgres:16.16 单容器，非 HA） | PG v10→v13（14→17 表，含 `calendar_windows`/`change_idempotency`/`ai_proposal_acceptances`）；旧 runs/audit 不变、审计 `valid`；RC 续写 `run-c4d9c9b8d8880ed3`，entriesVerified=6 |
 | 备份/恢复演练（SQLite） | **数据库链路 success；文件型状态边界已显式化** | v1.26.1 v10 库（`run-7f6be7b538ad111b`）备份 `6c405f64…` → rc.1 恢复为 v13（16 表），runs/audit 计数不变且 `audit valid`；rc.1 再备份 `e0ba5e6a…` → 恢复到新目录二次通过。**恢复不含模板库**：新目录 `template list` 为空、`new baremetal-drill` 报 template not found；本批把该边界写进 `levee backup` 结果与文档，并新增前向 schema 守卫（此后二进制不再静默接受更新库；已发布的旧二进制无法回溯修补） |
-| 前向 schema 守卫（SQLite） | **success**（真实二进制） | 把库 `schema_version` 置为 15 后，`levee list` 退出 1、`doctor` 的 database 项 FAIL，错误为 `sqlite v15 > supported v14`；`restore` 回 v14 备份后 `list` 退出 0、版本回到 14。PostgreSQL 侧由 `TestPGMigrate_RefusesSchemaNewerThanBinary` 覆盖（`LEVEE_PG_TEST_DSN` 存在时执行） |
+| 前向 schema 守卫（SQLite，本分支构建，未随 rc.1 发布） | **success**（真实二进制） | 把库 `schema_version` 置为 15 后，`levee list` 退出 1、`doctor` 的 database 项 FAIL，错误为 `sqlite v15 > supported v14`；`restore` 回 v14 备份后 `list` 退出 0、版本回到 14。另用 v15 备份执行 `restore`：退出 1、目标库 sha256 前后不变、随后 `list` 正常。PostgreSQL 侧由 `TestPGMigrate_RefusesSchemaNewerThanBinary` 与 `TestNewPGStore_RefusesSchemaNewerThanBinary` 覆盖（`LEVEE_PG_TEST_DSN` 存在时执行） |
 
 注：Repro Probe 的基线早于上述收口批，但三批与 #493 均未改动 `scripts/browser-check-probe.sh` / `browser-check.mjs` / `mock-gateway.mjs`；Kylin 复跑是 WSL2 用户态证据，不是 A-4 裸机安装。备份/恢复演练只证明数据库链路：`templates/`、`audit-archive/` 与 `<dataDir>` 文件型状态不在 `levee backup` 内，必须单独留存（见 cli-reference §28.1）。
 
