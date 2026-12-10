@@ -64,6 +64,11 @@ type TenantPurgeReport struct {
 	// Change they point at was purged (or never existed). Acceptances for held
 	// runs stay: they are the idempotency record for that still-present Change.
 	AcceptancesRemoved int
+	// ManifestsRemoved counts AI governance snapshots deleted with the same
+	// lifecycle rule as acceptances. They have no FK to runs, so without this
+	// explicit delete the snapshots (hostnames, credential refs, approval
+	// terms) would survive a tenant deletion indefinitely.
+	ManifestsRemoved int
 	// RunsHeldTrace counts terminal runs left because they carry trace rows:
 	// purging them would delete evidence.
 	RunsHeldTrace int
@@ -76,7 +81,7 @@ type TenantPurgeReport struct {
 // say "this tenant's data is entirely evidence-backed" rather than suggesting a
 // cleanup happened.
 func (r TenantPurgeReport) NothingRemoved() bool {
-	return r.RunsRemoved == 0 && r.ApprovalsRemoved == 0 && r.AssignmentsRemoved == 0 && r.AcceptancesRemoved == 0
+	return r.RunsRemoved == 0 && r.ApprovalsRemoved == 0 && r.AssignmentsRemoved == 0 && r.AcceptancesRemoved == 0 && r.ManifestsRemoved == 0
 }
 
 // PurgeTenantData deletes the removable rows of a deleted tenant. `store` may be
@@ -170,6 +175,23 @@ func PurgeTenantData(ctx context.Context, store Store, tenantID string) (TenantP
 		return rep, fmt.Errorf("state: tenant purge acceptance count: %w", err)
 	}
 	rep.AcceptancesRemoved = int(acceptances)
+
+	// Governance snapshots share the acceptance rule: purge them with the
+	// Change, but keep the snapshot while its run is held as evidence. The
+	// table has no FK to runs, so this is the only deletion site.
+	manArgs := append([]any{tenantID}, args...)
+	manRes, err := tx.ExecContext(ctx, bind(postgres,
+		"DELETE FROM ai_proposal_manifests WHERE tenant_id = ? AND ("+
+			"change_id IN (SELECT id FROM runs WHERE "+pred+") OR "+
+			"NOT EXISTS (SELECT 1 FROM runs WHERE runs.id = ai_proposal_manifests.change_id))"), manArgs...)
+	if err != nil {
+		return rep, fmt.Errorf("state: tenant purge manifests: %w", err)
+	}
+	manifests, err := manRes.RowsAffected()
+	if err != nil {
+		return rep, fmt.Errorf("state: tenant purge manifest count: %w", err)
+	}
+	rep.ManifestsRemoved = int(manifests)
 
 	if purgeable == 0 {
 		if err := tx.Commit(); err != nil {

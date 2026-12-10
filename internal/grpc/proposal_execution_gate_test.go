@@ -145,6 +145,13 @@ func TestGateIntakePersistsManifestForChange(t *testing.T) {
 func TestApplyGate_NoManifestPassesThrough(t *testing.T) {
 	svc, store, changeID := gateChangeService(t)
 	dropManifests(t, store)
+	// A manual/pre-upgrade Change has neither a manifest nor the AI risk-floor
+	// marker. Clearing the marker keeps this test about the manual path; the
+	// AI-origin-without-manifest case has its own refusal test.
+	run, err := store.GetRun(context.Background(), changeID)
+	require.NoError(t, err)
+	run.Params = ""
+	require.NoError(t, store.UpdateRun(context.Background(), run))
 	setRunStatus(t, store, changeID, runstatus.StatusApproved)
 
 	resp, err := svc.ApplyChange(context.Background(), gateApplyReq(changeID))

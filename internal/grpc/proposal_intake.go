@@ -446,11 +446,17 @@ func (s *ChangeService) bindPendingApprovalsToManifest(ctx context.Context, chan
 		if serr != nil {
 			return fmt.Errorf("encode approval %q: %w", row.ID, serr)
 		}
-		// Preserve the revision the CAS/update writer expects; UpdateApproval
-		// bumps it itself.
+		// CAS on the revision we read: a concurrent approve/reject in the bind
+		// window must not be overwritten back to pending (that would erase a
+		// veto or a partial approval). A lost CAS is surfaced as needs_repair;
+		// the chain stays unbound and the gate fails closed until re-intake.
 		sa.Revision = row.Revision
-		if uerr := s.store.UpdateApproval(ctx, sa); uerr != nil {
+		ok, uerr := s.store.UpdateApprovalIfPending(ctx, sa)
+		if uerr != nil {
 			return fmt.Errorf("bind approval %q: %w", row.ID, uerr)
+		}
+		if !ok {
+			return fmt.Errorf("approval %q changed while binding the governance snapshot; retry intake", row.ID)
 		}
 	}
 	return nil
