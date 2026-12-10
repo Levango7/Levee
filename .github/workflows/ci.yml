@@ -61,7 +61,7 @@ jobs:
           failures=""
           python -m unittest discover -s scripts -p 'test_*.py' -v 2>&1 | tee /tmp/py.log \
             || failures="unittest"
-          for suite in test_require_ci_release test_check_release_versions test_ci_aggregate test_release_workflow_budget test_changelog_structure test_release_gate_step test_landing_shape_step test_check_codeql_action_lockstep test_doc_anchors test_roadmap_status test_blocked_items test_ci_browser_shots test_check_doc_declarations; do
+          for suite in test_require_ci_release test_check_release_versions test_ci_aggregate test_release_workflow_budget test_changelog_structure test_release_gate_step test_landing_shape_step test_check_codeql_action_lockstep test_doc_anchors test_roadmap_status test_blocked_items test_ci_browser_shots test_check_doc_declarations test_ci_docgen_gate; do
             grep -q "$suite" /tmp/py.log \
               || { echo "::error::discovery collected nothing for $suite (renamed or deleted?)"; failures="$failures missing:$suite"; }
           done
@@ -542,7 +542,7 @@ jobs:
         # docs/leveelang-spec.md and web/src/types/vocabulary.ts. Checking only
         # the spec let the other three drift with CI green — on 8a0e6855 the
         # README claimed 132226 internal lines while the generator measured
-        # 133990 (1764 stale). The `-check` step below cannot catch it either:
+        # 134505 (2279 stale). The `-check` step below cannot catch it either:
         # it runs after the step above has already rewritten the files it
         # compares against, so it always agrees. No path filter here on
         # purpose — a new generated target must be covered without editing
