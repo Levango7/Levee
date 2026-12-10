@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 文档（AI 提案投递 mTLS 证书签发/轮换 runbook）
+
+- 新增 `docs/runbooks/mtls-certificate-issuance-rotation.md`：覆盖身份契约（URI SAN `spiffe://<trust-domain>/tenant/<id>/service/opsmesh`、租户以证书为准、单租户限制）、生产 CSR/签发要求、LEVEE 与 OpsMesh 配置、联调与负例、客户端/服务端/CA 三类轮换顺序、撤销手段与失败对照。明确当前无热加载、无 CRL/OCSP，撤销依赖短期证书与 CA 轮换。
+- 新增 `scripts/mtls/gen-lab-certs.sh`：仅实验室用的自签名 CA + 服务端证书 + 客户端证书生成器，拒绝非空输出目录与非法 trust domain/tenant，私钥 `umask 077`；生成后可用 `openssl x509/verify` 复核 SAN、EKU 与证书链。
+
 ### 修复（D-5 第二刀：undo 自动接入 rollback）
 
 - snapshot 策略的 mysql DDL 步现在**同时捕获 before 与 after**：`Snapshotter` 接口新增 `CaptureAfterForStep`，引擎在步执行成功后立即捕获 after 快照（相位判别 `phase: after`，与 before 分记录存储，避免 restore 误取更新者）。after 捕获为 best-effort——失败只 WARN，不中断已变更的 run（before 仍支持整表重建）。

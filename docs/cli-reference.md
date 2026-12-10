@@ -2371,7 +2371,7 @@ levee serve [--addr <a>] [--http-addr <a>] [--tls-cert <c>] [--tls-key <k>] [--h
 | `--tls-cert` | | TLS 证书路径（可选，省略则明文） |
 | `--tls-key` | | TLS 私钥路径（可选） |
 | `--http-client-ca` | | REST gateway 客户端证书 CA bundle（可选；设置后 `--http-addr` 以 `--tls-cert/--tls-key` 提供 HTTPS，并校验客户端证书。AI proposal intake 可用 URI SAN `spiffe://<trust-domain>/tenant/<id>/service/opsmesh` 认证，无证书请求仍走原有 Bearer/JWT 路径；非 intake API 仍需 Bearer token，证书模式只作补充） |
-| `--http-client-trust-domain` | `levee` | 客户端证书 URI SAN 必须匹配的 SPIFFE trust domain（与 `--http-client-ca` 配合） |
+| `--http-client-trust-domain` | `levee` | 客户端证书 URI SAN 必须匹配的 SPIFFE trust domain（与 `--http-client-ca` 配合）；签发/轮换流程见 `docs/runbooks/mtls-certificate-issuance-rotation.md` |
 | `--token` | | 要求客户端提供的 Bearer token（见下方安全门禁；可用 `LEVEE_TOKEN` 环境变量代替） |
 | `--auth-token` | | 命名 Bearer token，格式 `name=secret`，可重复传入；`name` 成为认证后的操作主体（见下方多令牌身份） |
 | `--metrics-public` | `false` | 允许未鉴权访问 `/metrics`（默认：启用任一 token 后 `/metrics` 也要求 Bearer 鉴权） |
