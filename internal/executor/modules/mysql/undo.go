@@ -207,7 +207,6 @@ func columnMap(spec *sqlparser.TableSpec) orderedColumns {
 	return m
 }
 
-
 func indexMap(spec *sqlparser.TableSpec) orderedIndexes {
 	m := orderedIndexes{defs: map[string]*sqlparser.IndexDefinition{}}
 	for _, idx := range spec.Indexes {
@@ -227,8 +226,6 @@ type orderedIndexes struct {
 	names []string
 	defs  map[string]*sqlparser.IndexDefinition
 }
-
-func indexOrder(m orderedIndexes) []string { return m.names }
 
 // assertSharedOrder refuses a reordering of the columns shared by both
 // snapshots: MySQL has no portable ALTER that restores a column's

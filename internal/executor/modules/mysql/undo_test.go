@@ -63,7 +63,7 @@ func TestGenerateUndoNoChangeIsEmpty(t *testing.T) {
 }
 
 func TestGenerateUndoDifferentTablesRefused(t *testing.T) {
-	after := strings.Replace(undoAfter, "`t`", "`u`", -1)
+	after := strings.ReplaceAll(undoAfter, "`t`", "`u`")
 	_, err := GenerateUndo(undoBefore, after)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "different tables")
