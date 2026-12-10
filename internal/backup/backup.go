@@ -247,6 +247,19 @@ func (m *Manager) RestoreSQLite(ctx context.Context, backupPath string) error {
 		return err
 	}
 
+	// Refuse a backup written by a newer binary before replacing a working
+	// database. Without this check the command would report "restore ok" and
+	// only the next store open would fail closed, leaving the deployment
+	// unusable until the operator found the pre-restore snapshot.
+	applied, err := sqliteSchemaVersion(ctx, tmpPath)
+	if err != nil {
+		return err
+	}
+	if supported := state.SupportedSQLiteSchemaVersion(); applied > supported {
+		return fmt.Errorf("%w: sqlite backup v%d > supported v%d; refusing to replace the live database; upgrade LEVEE or use a backup taken at v%d or older",
+			state.ErrSchemaTooNew, applied, supported, supported)
+	}
+
 	// A leftover WAL/journal from the previous database instance would be
 	// replayed on top of the restored snapshot and silently corrupt it.
 	removeSQLiteSidecars(m.dbPath)
@@ -255,6 +268,28 @@ func (m *Manager) RestoreSQLite(ctx context.Context, backupPath string) error {
 		return fmt.Errorf("backup: replace database file: %w (is the database still open?)", err)
 	}
 	return nil
+}
+
+// sqliteSchemaVersion reads the schema version recorded in a SQLite database
+// without migrating it. A database with no schema_version table is version 0:
+// the small fixtures used by this package's restore tests predate LEVEE's
+// migration ledger and must remain restorable.
+func sqliteSchemaVersion(ctx context.Context, dbPath string) (int, error) {
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return 0, fmt.Errorf("backup: open sqlite backup: %w", err)
+	}
+	defer func() { _ = db.Close() }()
+
+	var version int
+	err = db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_version`).Scan(&version)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "no such table") {
+			return 0, nil
+		}
+		return 0, fmt.Errorf("backup: read sqlite backup schema version: %w", err)
+	}
+	return version, nil
 }
 
 // copyFileContents copies src (an open file positionable from the start) into

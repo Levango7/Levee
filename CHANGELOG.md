@@ -18,6 +18,11 @@
 - 快照语义按拍板升格为**可还原基准**（D-5 决策①）；本刀先做 MySQL 侧（决策②），PG 侧待基准决策后另做。
 - 同步：`mysql.Actions()`、`Execute` 分发、`internal/dsl` 动作签名、`internal/targetcap` 探针登记、能力计数测试（29→30）。
 
+### 修复（备份边界与前向 schema 守卫）
+
+- `levee backup` / `restore` 结果文档新增 `scope: database-only` 与 `scope_note`，明确 templates、audit-archive 与 data_dir 文件型状态不在数据库备份内。
+- `state.Migrate` / `pgMigrate` 对高于本二进制支持版本的库 fail closed；SQLite restore 在替换前预检备份 `schema_version`，拒绝更新版本的备份。
+- 文档补充 PostgreSQL 回退必须恢复到新建空库、多节点共享 PostgreSQL 升级需停掉旧节点后整体替换；PG dump 包含 `schema_version`，但 restore 不回放这些行。
 
 ### 修复（删除投机预留的死符号）
 

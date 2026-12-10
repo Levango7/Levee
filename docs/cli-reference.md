@@ -3694,9 +3694,10 @@ levee restore --input <path> [--yes] [--pg-dsn <dsn>] [--allow-destructive-resto
 
 - 恢复会用备份覆盖当前数据，默认需交互输入 `yes` 确认；`--json` 非交互模式下必须显式传 `--yes`
 - 恢复只替换数据库；模板库、审计归档和 `<dataDir>` 文件型状态不会被恢复或回滚，恢复前需自行保留并与数据库备份对齐
-- SQLite 恢复前自动在数据库旁写入 `<db>.pre-restore` 安全快照，误恢复可据此回退
+- SQLite 恢复前自动在数据库旁写入 `<db>.pre-restore` 安全快照，误恢复可据此回退；替换前还会读取备份的 `schema_version`，高于本二进制支持版本时拒绝替换
 - 校验失败时不做任何替换
 - PostgreSQL 恢复主路径面向**空库**：恢复前自动重放迁移建齐当前 schema，再按目标库实时外键依赖重排回放（v1.13 及更早的字母序旧备份同样可恢复）；`schema_version` 行不回放，schema 版本始终由迁移器决定
+- 目标库的 schema 版本高于本二进制支持版本时，恢复前的迁移重放会 fail closed；回退到旧版本请恢复到**新建空库**（步骤见 deployment.md §11）。PG dump 包含 `schema_version` 表及其行，但 `levee restore` 不回放这些行；恢复后的版本由目标二进制迁移器决定（手工用 `psql` 回放 dump 时需自行排除）
 - PostgreSQL 目标库仍有数据时主路径**拒绝**并列出持数表；仅 `--allow-destructive-restore` 会在单事务内临时挂起用户触发器（含 trace 的 WORM 守卫，需表属主权限，外键约束保持生效）完成回放，提交前重新启用并校验 WORM 触发器在位，任何失败整体回滚
 
 **示例**

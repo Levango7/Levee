@@ -16,6 +16,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/nexus/levee/internal/state"
 )
 
 // --- SQLite test helpers -----------------------------------------------------
@@ -163,6 +165,45 @@ func TestBackupSQLiteRestoreIntoFreshTarget(t *testing.T) {
 	dst := NewManagerSQLite(freshPath)
 	require.NoError(t, dst.RestoreSQLite(ctx, backupPath))
 	assert.Equal(t, "alpha", queryItemName(t, freshPath, "a"))
+}
+
+func TestRestoreSQLiteRefusesBackupNewerThanBinary(t *testing.T) {
+	ctx := context.Background()
+
+	// Build a valid backup whose migration ledger is above this binary.
+	srcPath := newTestSQLiteDB(t)
+	src, err := sql.Open("sqlite", srcPath)
+	require.NoError(t, err)
+	_, err = src.Exec(`CREATE TABLE schema_version (version INTEGER PRIMARY KEY)`)
+	require.NoError(t, err)
+	_, err = src.Exec(`INSERT INTO schema_version(version) VALUES (?)`,
+		state.SupportedSQLiteSchemaVersion()+1)
+	require.NoError(t, err)
+	require.NoError(t, src.Close())
+	require.NoError(t, WriteChecksumFile(srcPath))
+
+	// The live target must survive the refusal byte-for-byte. Hash the file
+	// itself, not only one row: a future change that deletes sidecars or
+	// rewrites the header before returning the error must fail this test too.
+	dstPath := newTestSQLiteDB(t)
+	dst, err := sql.Open("sqlite", dstPath)
+	require.NoError(t, err)
+	_, err = dst.Exec(`UPDATE items SET name = 'target-only' WHERE id = 'a'`)
+	require.NoError(t, err)
+	require.NoError(t, dst.Close())
+	beforeHash, err := FileSHA256(dstPath)
+	require.NoError(t, err)
+
+	m := NewManagerSQLite(dstPath)
+	err = m.RestoreSQLite(ctx, srcPath)
+	require.ErrorIs(t, err, state.ErrSchemaTooNew)
+	assert.Contains(t, err.Error(), "refusing to replace")
+	afterHash, err := FileSHA256(dstPath)
+	require.NoError(t, err)
+	assert.Equal(t, beforeHash, afterHash,
+		"a refused restore must not touch the live database file")
+	assert.Equal(t, "target-only", queryItemName(t, dstPath, "a"),
+		"a newer backup must not replace the live database")
 }
 
 func TestBackupSQLiteQuoteInPath(t *testing.T) {

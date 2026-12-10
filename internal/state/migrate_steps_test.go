@@ -119,7 +119,7 @@ func TestMigrate_RefusesSchemaNewerThanBinary(t *testing.T) {
 	require.NoError(t, err)
 
 	err = Migrate(ctx, store.DB())
-	require.ErrorIs(t, err, errSchemaTooNew)
+	require.ErrorIs(t, err, ErrSchemaTooNew)
 	assert.Contains(t, err.Error(),
 		fmt.Sprintf("sqlite v%d > supported v%d", newer, currentSchemaVersion))
 	assert.Contains(t, err.Error(), "restore a backup taken at",
@@ -143,7 +143,7 @@ func TestNewSQLiteStore_RefusesSchemaNewerThanBinary(t *testing.T) {
 	require.NoError(t, store.Close())
 
 	_, err = NewSQLiteStore(ctx, dbPath)
-	require.ErrorIs(t, err, errSchemaTooNew)
+	require.ErrorIs(t, err, ErrSchemaTooNew)
 }
 
 func TestMigrate_FailedStep_IsAtomicAndNotRecorded(t *testing.T) {
@@ -239,6 +239,8 @@ func TestPGMigrate_FakeStep(t *testing.T) {
 // are removed in a cleanup registered after the store close so the delete
 // runs first (cleanups are LIFO) and the shared test database is not left
 // with a version that would make later NewPGStore calls skip real steps.
+// This test and its NewPGStore sibling must never call t.Parallel: they
+// temporarily raise MAX(version) in the package's shared database.
 func TestPGMigrate_RefusesSchemaNewerThanBinary(t *testing.T) {
 	store, cleanup := newPGTestStore(t)
 	t.Cleanup(cleanup)
@@ -256,7 +258,31 @@ func TestPGMigrate_RefusesSchemaNewerThanBinary(t *testing.T) {
 	})
 
 	err = pgMigrate(ctx, store.DB())
-	require.ErrorIs(t, err, errSchemaTooNew)
+	require.ErrorIs(t, err, ErrSchemaTooNew)
 	assert.Contains(t, err.Error(),
 		fmt.Sprintf("postgres v%d > supported v%d", newer, pgCurrentSchemaVersion))
+	assert.Contains(t, err.Error(), "fresh PostgreSQL database",
+		"the PG recovery hint must not send the operator back to an in-place restore")
+}
+
+// TestNewPGStore_RefusesSchemaNewerThanBinary is the PG store-entry-point
+// half, mirroring TestNewSQLiteStore_RefusesSchemaNewerThanBinary.
+func TestNewPGStore_RefusesSchemaNewerThanBinary(t *testing.T) {
+	store, cleanup := newPGTestStore(t)
+	t.Cleanup(cleanup)
+	ctx := context.Background()
+
+	newer := pgCurrentSchemaVersion + 1
+	_, err := store.DB().ExecContext(ctx,
+		`INSERT INTO schema_version (version) VALUES ($1)`, newer)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if _, err := store.DB().ExecContext(ctx,
+			`DELETE FROM schema_version WHERE version > $1`, pgCurrentSchemaVersion); err != nil {
+			t.Errorf("cleanup schema_version: %v", err)
+		}
+	})
+
+	_, err = NewPGStore(ctx, pgTestDSN(), PGPoolConfig{MaxOpenConns: 1})
+	require.ErrorIs(t, err, ErrSchemaTooNew)
 }

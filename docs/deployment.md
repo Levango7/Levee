@@ -300,13 +300,15 @@ LEVEE 为单二进制，升级即“备份 → 替换 → 验证”。推荐流�
 **库结构（schema）自动迁移**：第 5 步重启时，`levee serve` 会把库结构前推到当前版本，无需人工执行 SQL。机制与边界：
 
 - 版本号记在 `schema_version` 表里，SQLite 与 PostgreSQL **各自独立递增**（两条梯子可以不同长，因为有的步骤是方言专属的）；
-- **只前进、不后退**：新二进制会把库迁到更高版本；从含本守卫的版本起，二进制遇到更高版本的库会**拒绝打开**（`database schema is newer than this binary supports`），不再静默运行在陌生 schema 上（更早的已发布二进制没有这条检查）。因此回退必须先恢复升级前第 2 步的备份，再换回旧二进制；
-- **多节点共享 PostgreSQL**：迁移由第一个打开新版本二进制的节点执行，完成后的库版本高于旧节点支持版本，旧节点会被守卫拒绝打开。滚动升级必须**先把所有节点替换到新版本**，再让任一节点执行迁移；不能按「先升一个节点、旧节点继续服务」的常规顺序走；
+- **只前进、不后退**：新二进制会把库迁到更高版本；从含本守卫的版本起，二进制遇到更高版本的库会**拒绝打开**（`database schema is newer than this binary supports`），不再静默运行在陌生 schema 上（更早的已发布二进制没有这条检查）。因此回退必须先恢复升级前第 2 步的备份，再换回旧二进制（SQLite / PostgreSQL 的具体路径见下方「回滚」）；
+- **多节点共享 PostgreSQL**：迁移发生在第一个新版本节点启动、打开共享库时（`NewPGStore` 调用 `pgMigrate`，advisory lock 串行化），不存在「替换完再单独执行迁移」的步骤。安全顺序是：**停掉所有旧节点 → 原地替换二进制 → 启动**；不要保留旧进程继续服务。守卫只在节点重新打开库时生效，不会清退运行中的旧进程；从更早的已发布版本升级时，旧二进制也没有这条检查。混合版本窗口必须避免，不能依赖守卫兜底；
 - 每个迁移步骤跑在**自己的事务**里，失败即整体回滚且**不写版本号**，下次启动重试同一版本；
 - PostgreSQL 侧先取一把 advisory lock，多个节点同时升级不会互相踩 DDL；
 - 例：v7（PostgreSQL）把 `cluster_nodes` 收敛到统一 DDL——去掉早期 state 侧建表遗留的 `UNIQUE (address)`（节点身份是 `id`，同一监听地址换新 `id` 重注册是接管动作的正常形状，留着它会让接管失败于 `SQLSTATE 23505`），并给早期 cluster 侧建表补上 `capabilities` 列。两条语句都幂等。
 
-**回滚**：若新版本异常，用升级前备份恢复后回退二进制：
+**回滚**：若新版本异常，用升级前备份恢复后回退二进制。SQLite 与 PostgreSQL 的恢复路径不同：
+
+SQLite（单机/文件库）：
 
 ```bash
 systemctl stop levee
@@ -315,7 +317,13 @@ levee restore --input /backup/pre-upgrade-<date>.db --yes
 systemctl start levee
 ```
 
-> SQLite 恢复会自动先写 `<db>.pre-restore` 安全快照，误恢复可据此再次回退；恢复前会校验 SHA-256 与 `integrity_check`，校验失败不做任何替换。
+PostgreSQL（集群/共享库）：
+
+1. 停掉所有节点；
+2. 用**旧版本二进制**把升级前备份恢复到**新建空库**：`levee restore --input /backup/pre-upgrade-<date>.sql --pg-dsn <new-dsn> --yes`。不要恢复到已升级的库：restore 会先在目标库重放迁移，目标版本更高时会 fail closed；PG dump 会写出 `schema_version` 表及其行，但 `levee restore` 明确不回放这些行；恢复后的版本始终由目标二进制迁移器决定，手工用 `psql` 回放 dump 时也必须自行排除 `schema_version`；
+3. 把配置 `database.dsn` / `--pg-dsn` 指向新库，启动旧版本二进制；确认后再下线旧库。
+
+> SQLite 恢复会自动先写 `<db>.pre-restore` 安全快照，误恢复可据此再次回退；恢复前会校验 SHA-256 与 `integrity_check`，校验失败不做任何替换。SQLite restore 还会在替换前读取备份的 `schema_version`，高于本二进制支持版本时拒绝替换。
 
 **跨版本注意事项**：升级前阅读 [CHANGELOG.md](../CHANGELOG.md) 对应版本的 “变更/安全” 段落，确认是否有旗标默认值或行为变化（例如本版本 `/metrics` 默认鉴权、REST 方法校验收紧）。
 

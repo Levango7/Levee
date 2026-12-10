@@ -29,17 +29,26 @@ const baseSchemaVersion = 1
 // sync so that a fresh database built from it lands on this version.
 const currentSchemaVersion = 14
 
-// errSchemaTooNew is returned when the database was migrated by a newer
+// ErrSchemaTooNew is returned when the database was migrated by a newer
 // binary. Opening it read-write would let this binary write through a schema
 // it does not understand, so every caller (CLI, serve, backup restore target)
 // fails closed instead. The only supported recoveries are upgrading this
 // binary or restoring a backup taken at a version this binary knows.
-var errSchemaTooNew = errors.New("state: database schema is newer than this binary supports")
+var ErrSchemaTooNew = errors.New("state: database schema is newer than this binary supports")
+
+// SupportedSQLiteSchemaVersion returns the schema version this binary writes
+// when it migrates a SQLite database. Callers that inspect a file without
+// opening a Store (the restore preflight) use this to reject a backup written
+// by a newer binary before replacing a live database.
+func SupportedSQLiteSchemaVersion() int { return currentSchemaVersion }
 
 // maxSupportedSchemaVersion returns the highest schema version this binary
 // can open. At runtime that is currentSchemaVersion; tests temporarily inject
 // steps above it to exercise the migration mechanism, and those tests must
-// still be able to reopen the database they just advanced.
+// still be able to reopen the database they just advanced. The production
+// invariant — the top step equals `current` — is pinned by
+// TestMigrationsTable_Shape, so a drifting step table cannot silently widen
+// what the guard accepts.
 func maxSupportedSchemaVersion(steps []migrationStep, current int) int {
 	maxVersion := current
 	for _, step := range steps {
@@ -525,7 +534,7 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 	supported := maxSupportedSchemaVersion(migrations, currentSchemaVersion)
 	if applied > supported {
 		return fmt.Errorf("%w: sqlite v%d > supported v%d; upgrade LEVEE or restore a backup taken at v%d or older",
-			errSchemaTooNew, applied, supported, supported)
+			ErrSchemaTooNew, applied, supported, supported)
 	}
 	// No separate "already current" fast path is needed: an up-to-date
 	// database simply has no steps with a higher version, so the step loop
