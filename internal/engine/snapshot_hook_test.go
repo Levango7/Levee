@@ -33,6 +33,14 @@ func (r *captureRecorder) CaptureForStep(_ context.Context, runID, target string
 	return nil
 }
 
+func (r *captureRecorder) CaptureAfterForStep(_ context.Context, runID, target string, step plan.PlanStep) error {
+	if r.fail {
+		return errors.New("after-capture boom")
+	}
+	r.calls = append(r.calls, "after-capture:"+target+":"+step.Name)
+	return nil
+}
+
 func (r *captureRecorder) RestoreForStep(_ context.Context, runID, target string, step plan.PlanStep) error {
 	return nil
 }
@@ -76,6 +84,16 @@ func orderedExec(rec *captureRecorder, base func(ctx context.Context, target str
 
 func noopExec(_ context.Context, _ string, _ dsl.Step) error { return nil }
 
+// failingExec returns an executor that fails only for the named step.
+func failingExec(name string) func(ctx context.Context, target string, step dsl.Step) error {
+	return func(_ context.Context, _ string, step dsl.Step) error {
+		if step.Name == name {
+			return errors.New("step boom")
+		}
+		return nil
+	}
+}
+
 func TestCaptureRunsBeforeExecutionAndFiltersSnapshotSteps(t *testing.T) {
 	rec := &captureRecorder{}
 	exec := orderedExec(rec, noopExec)
@@ -87,11 +105,29 @@ func TestCaptureRunsBeforeExecutionAndFiltersSnapshotSteps(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, PhaseCompleted, res.Phase)
 
-	// Only the snapshot step was captured, and capture preceded execution.
-	require.Len(t, rec.calls, 3, "calls: %v", rec.calls)
+	// Only the snapshot step was captured (before AND after),
+	// and capture preceded execution.
+	require.Len(t, rec.calls, 4, "calls: %v", rec.calls)
 	assert.Equal(t, "capture:web1:snap-step", rec.calls[0])
 	assert.Equal(t, "exec:web1:snap-step", rec.calls[1])
-	assert.Equal(t, "exec:web1:undo-step", rec.calls[2])
+	assert.Equal(t, "after-capture:web1:snap-step", rec.calls[2],
+		"the post-apply capture must fire immediately after the step succeeds")
+	assert.Equal(t, "exec:web1:undo-step", rec.calls[3])
+}
+
+func TestAfterCaptureFiresOnlyForSnapshotStepsAndOnlyOnSuccess(t *testing.T) {
+	// A failing snapshot step must not produce an after-capture.
+	rec := &captureRecorder{}
+	exec := orderedExec(rec, failingExec("snap-step"))
+
+	runner := newTestClosureRunner(t, newTestStore(t))
+	runner.SetSnapshotter(rec)
+
+	res, err := runner.Run(context.Background(), snapPlan(), exec)
+	require.NoError(t, err)
+	assert.NotEqual(t, PhaseCompleted, res.Phase, "a failing step does not complete the run")
+	assert.NotContains(t, rec.calls, "after-capture:web1:snap-step",
+		"a failed step has no post-state to capture")
 }
 
 func TestCaptureFailureAbortsBeforeAnyMutation(t *testing.T) {
@@ -132,7 +168,7 @@ func TestSetSnapshotterAttachesPostConstruction(t *testing.T) {
 	res, err := runner.Run(context.Background(), snapPlan(), exec)
 	require.NoError(t, err)
 	require.Equal(t, PhaseCompleted, res.Phase)
-	require.Len(t, rec.calls, 3)
+	require.Len(t, rec.calls, 4)
 	assert.Equal(t, "capture:web1:snap-step", rec.calls[0])
 }
 

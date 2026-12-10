@@ -64,6 +64,11 @@ func (m *Module) schemaUndo(input executor.ModuleInput) (*executor.ModuleOutput,
 // are empty when the two definitions are identical. before and after
 // must each be exactly one CREATE TABLE statement for the same table.
 func GenerateUndo(before, after string) ([]string, error) {
+	// The inputs are SHOW CREATE TABLE output (possibly carrying
+	// the table-name prefix and mysql tab-separated escapes);
+	// normalize them the same way schema_restore does.
+	before = normalizeSnapshotDDL(before)
+	after = normalizeSnapshotDDL(after)
 	beforeSpec, beforeTable, beforeHadFK, err := parseSnapshot(before)
 	if err != nil {
 		return nil, fmt.Errorf("mysql.schema_undo: before snapshot: %w", err)

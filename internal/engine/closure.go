@@ -643,7 +643,7 @@ func (cr *ClosureRunner) Run(ctx context.Context, p *plan.Plan, execFn rollback.
 	// from an executor the cluster just invalidated — the exact remote
 	// double-write fencing exists to prevent. We track which batches
 	// were actually executed so rollback only reverses applied work.
-	batchExecFn := adaptExecFunc(execFn)
+	batchExecFn := cr.withAfterCapture(adaptExecFunc(execFn), result.RunID)
 	var triggerRollback bool
 	var rollbackReason string
 	var fencedOut bool
@@ -921,6 +921,32 @@ func adaptExecFunc(execFn rollback.ExecuteFunc) batch.ExecuteFunc {
 			Gate:     step.Gate,
 		}
 		return execFn(ctx, target, ds)
+	}
+}
+
+// withAfterCapture wraps an execution function so that, after a
+// snapshot-strategy step succeeds, the post-change definition is
+// captured. This pairs each step's before-state (captured
+// pre-apply) with its post-execution state so a rollback can
+// revert an in-place mysql DDL change instead of only rebuilding
+// a table that no longer exists. Best-effort: a capture failure
+// is logged, never fatal — the before-state still enables
+// whole-table restore, and failing here would abort a run that
+// already mutated the target. A nil snapshotter (or a nil
+// execFn) passes the inner function through unchanged.
+func (cr *ClosureRunner) withAfterCapture(inner batch.ExecuteFunc, runID string) batch.ExecuteFunc {
+	if cr.snapshotter == nil || inner == nil {
+		return inner
+	}
+	return func(ctx context.Context, b plan.Batch, target string, step plan.PlanStep) error {
+		err := inner(ctx, b, target, step)
+		if err == nil && isSnapshotStep(step) {
+			if aerr := cr.snapshotter.CaptureAfterForStep(ctx, runID, target, step); aerr != nil {
+				log.Warn("closure: post-apply snapshot capture failed; rollback will fall back to whole-table restore",
+					"run_id", runID, "target", target, "step", step.Name, "error", aerr)
+			}
+		}
+		return err
 	}
 }
 

@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 修复（D-5 第二刀：undo 自动接入 rollback）
+
+- snapshot 策略的 mysql DDL 步现在**同时捕获 before 与 after**：`Snapshotter` 接口新增 `CaptureAfterForStep`，引擎在步执行成功后立即捕获 after 快照（相位判别 `phase: after`，与 before 分记录存储，避免 restore 误取更新者）。after 捕获为 best-effort——失败只 WARN，不中断已变更的 run（before 仍支持整表重建）。
+- rollback 对 mysql DDL snapshot 步按表是否存在分两路：表**不存在** → 整表重建（`schema_restore`，现有行为不变）；表**存在但已变** → 用 (before, after) 对调 `mysql.schema_undo` 生成逆变换 ALTER 并执行（新）。此前"表仍存在"时 snapshot 回滚直接失败（现存表不覆盖），现在能就地还原。
+- 无 after 快照时 undo 路 fail-closed 报错（"no post-apply snapshot"），不猜。PG 侧留后。
+
+
 ### 修复（D-5 第一刀：MySQL undo 生成）
 
 - 新增 `mysql.schema_undo` 动作：输入前后两份 `SHOW CREATE TABLE` 快照（`args["before"]` / `args["after"]`），输出把 `after` 还原成 `before` 的 `ALTER TABLE` 语句（列增/删/改、索引增/删/改，含主键）。纯计算、不触库、`Changed=false`。这是 D-5「自动生成 undo 对」的第一刀：`schema_snapshot`/`schema_restore` 此前只支持整表重建，本刀补上逐项逆变换。

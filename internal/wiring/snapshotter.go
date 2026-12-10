@@ -30,6 +30,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/nexus/levee/internal/channel"
@@ -85,7 +86,8 @@ func (s *remoteSnapshotter) CaptureForStep(ctx context.Context, runID, target st
 	// The manager creates the record (and its directory); the contents
 	// are then filled from the remote side via the payload API.
 	snap, err := s.mgr.CreateSnapshot(ctx, s.key, target, nil, s.kind, map[string]any{
-		"step": step.Name,
+		"step":  step.Name,
+		"phase": "before",
 	})
 	if err != nil {
 		return fmt.Errorf("create snapshot record for step %q on %q: %w", step.Name, target, err)
@@ -163,6 +165,53 @@ func (s *remoteSnapshotter) CaptureForStep(ctx context.Context, runID, target st
 	return nil
 }
 
+// CaptureAfterForStep records the post-execution definition of the
+// tables a mysql DDL snapshot-strategy step touched, so a rollback
+// can revert the change in place (mysql.schema_undo) instead of only
+// rebuilding a table that no longer exists. It is best-effort: a
+// failure is returned to the caller, which logs it and continues —
+// the before-state still enables whole-table restore.
+//
+// It is a no-op for steps that are not mysql DDL snapshot steps,
+// mirroring CaptureForStep's selectivity.
+func (s *remoteSnapshotter) CaptureAfterForStep(ctx context.Context, runID, target string, step plan.PlanStep) error {
+	if step.Rollback == nil || step.Rollback.Strategy != "snapshot" {
+		return nil
+	}
+	if step.Module != "mysql" || step.Action != "query" {
+		return nil
+	}
+	ch, targetDesc, err := s.rx.channelFor(ctx, target)
+	if err != nil {
+		return fmt.Errorf("channel for post-apply schema snapshot of %q: %w", target, err)
+	}
+	schemaPayloads, err := s.captureMySQLSchema(ctx, ch, targetDesc, step)
+	if err != nil {
+		return err
+	}
+	if len(schemaPayloads) == 0 {
+		return nil
+	}
+	snap, err := s.mgr.CreateSnapshot(ctx, s.key, target, nil, s.kind, map[string]any{
+		"step":  step.Name,
+		"phase": "after",
+	})
+	if err != nil {
+		return fmt.Errorf("create after-snapshot record for step %q on %q: %w", step.Name, target, err)
+	}
+	if err := rollback.WriteSnapshotPayloads(snap.Path, schemaPayloads); err != nil {
+		return fmt.Errorf("store after-snapshot payload for step %q on %q: %w", step.Name, target, err)
+	}
+	log.Info("post-apply schema snapshot captured",
+		"run_id", runID,
+		"change_id", s.key,
+		"target", target,
+		"step", step.Name,
+		"tables", len(schemaPayloads),
+		"snapshot_id", snap.ID)
+	return nil
+}
+
 // RestoreForStep pushes the captured files back to the target. Lookup goes
 // through the change key (see the Keying note on the struct), NOT the
 // passed runID — the manual RollbackChange path passes its own execution
@@ -174,11 +223,15 @@ func (s *remoteSnapshotter) RestoreForStep(ctx context.Context, runID, target st
 	if err != nil {
 		return fmt.Errorf("list snapshots for %q/%q: %w", s.key, target, err)
 	}
-	// Find the snapshot recorded for this step (metadata carries the
-	// step name; the latest capture wins — a re-run supersedes).
+	// Find the BEFORE snapshot recorded for this step (metadata
+	// carries the step name and capture phase; the latest
+	// before-phase capture wins — a re-run supersedes). Snapshots
+	// written before the phase discriminator existed carry no
+	// phase and are treated as before.
 	snap := latestSnapshotMatching(snaps, func(candidate *rollback.Snapshot) bool {
 		name, _ := candidate.Metadata["step"].(string)
-		return name == step.Name
+		phase, _ := candidate.Metadata["phase"].(string)
+		return name == step.Name && phase != "after"
 	})
 	if snap == nil {
 		return fmt.Errorf("no snapshot recorded for step %q on %q (change %q)", step.Name, target, s.key)
@@ -237,6 +290,20 @@ func (s *remoteSnapshotter) RestoreForStep(ctx context.Context, runID, target st
 			continue
 		}
 		if table, ok := strings.CutPrefix(origPath, mysqlSchemaPayloadPrefix); ok {
+			exists, err := s.mysqlTableExists(ctx, ch, targetDesc, table)
+			if err != nil {
+				return fmt.Errorf("probe schema %q existence on %q: %w", table, target, err)
+			}
+			if exists {
+				// The table is still present — the change altered it in
+				// place. Revert it with the generated undo (mysql.schema_undo)
+				// from the before/after pair, rather than refusing as a
+				// whole-table restore would.
+				if err := s.undoMySQLSchema(ctx, ch, targetDesc, step, table, content); err != nil {
+					return fmt.Errorf("undo schema %q on %q: %w", table, target, err)
+				}
+				continue
+			}
 			args := cloneStepArgs(step.Args)
 			args["table"] = table
 			args["snapshot"] = content
@@ -263,6 +330,132 @@ func (s *remoteSnapshotter) RestoreForStep(ctx context.Context, runID, target st
 		"files", len(payloads),
 		"snapshot_id", snap.ID)
 	return nil
+}
+
+// mysqlTableExists probes information_schema for the table. The
+// probe is read-only; a non-zero count means the table is still
+// present (the change altered it in place), which selects the
+// in-place undo path over whole-table restore.
+func (s *remoteSnapshotter) mysqlTableExists(ctx context.Context, ch channel.Channel, targetDesc channel.Target, table string) (bool, error) {
+	schema, name := sqlguard.SplitQualifier(table)
+	schemaExpr := "DATABASE()"
+	if schema != "" {
+		schemaExpr = "`" + strings.ReplaceAll(schema, "`", "``") + "`"
+	}
+	// The table name arrived via sqlguard.TableList (no backticks
+	// possible); backtick-quoting is belt-and-braces.
+	probe := fmt.Sprintf("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = %s AND table_name = `%s`",
+		schemaExpr, strings.ReplaceAll(name, "`", "``"))
+	args := cloneStepArgs(map[string]any{})
+	args["sql"] = probe
+	out, err := mysql.New().Execute(ctx, "query", executor.ModuleInput{
+		Action: "query", Args: args, Target: targetDesc, Channel: ch,
+	})
+	if err != nil {
+		return false, err
+	}
+	if out.ExitCode != 0 {
+		return false, fmt.Errorf("probe failed: %s", strings.TrimSpace(out.Stderr))
+	}
+	count, err := strconv.Atoi(strings.TrimSpace(out.Stdout))
+	if err != nil {
+		return false, fmt.Errorf("probe output not a count: %q", strings.TrimSpace(out.Stdout))
+	}
+	return count > 0, nil
+}
+
+// undoMySQLSchema reverts an in-place mysql DDL change by
+// generating the reverse ALTER statements from the before/after
+// pair (mysql.schema_undo) and executing them. It is the
+// rollback path for a table that still exists; a table that no
+// longer exists is rebuilt whole by schema_restore instead.
+func (s *remoteSnapshotter) undoMySQLSchema(ctx context.Context, ch channel.Channel, targetDesc channel.Target, step plan.PlanStep, table, beforeContent string) error {
+	afterContent, err := s.loadAfterSchema(ctx, step, table)
+	if err != nil {
+		return err
+	}
+	args := cloneStepArgs(step.Args)
+	args["before"] = beforeContent
+	args["after"] = afterContent
+	out, err := mysql.New().Execute(ctx, "schema_undo", executor.ModuleInput{
+		Action: "schema_undo", Args: args, Target: targetDesc, Channel: ch,
+	})
+	if err != nil {
+		return fmt.Errorf("generate undo for %q: %w", table, err)
+	}
+	if out.ExitCode != 0 {
+		return fmt.Errorf("generate undo for %q failed: %s", table, strings.TrimSpace(out.Stderr))
+	}
+	alters := strings.TrimSpace(out.Stdout)
+	if alters == "" {
+		// Nothing to revert (the before/after pair is identical).
+		return nil
+	}
+	for _, stmt := range splitSQLStatements(alters) {
+		stmt = strings.TrimSpace(stmt)
+		if stmt == "" {
+			continue
+		}
+		qargs := cloneStepArgs(step.Args)
+		qargs["sql"] = stmt
+		qout, err := mysql.New().Execute(ctx, "query", executor.ModuleInput{
+			Action: "query", Args: qargs, Target: targetDesc, Channel: ch,
+		})
+		if err != nil {
+			return fmt.Errorf("apply undo %q for %q: %w", stmt, table, err)
+		}
+		if qout.ExitCode != 0 {
+			return fmt.Errorf("apply undo %q for %q failed: %s", stmt, table, strings.TrimSpace(qout.Stderr))
+		}
+	}
+	log.Info("mysql schema undone",
+		"change_id", s.key,
+		"target", targetDesc.Host,
+		"step", step.Name,
+		"table", table)
+	return nil
+}
+
+// loadAfterSchema reads the after-phase snapshot captured by
+// CaptureAfterForStep for the same step, and returns the stored
+// definition of table.
+func (s *remoteSnapshotter) loadAfterSchema(ctx context.Context, step plan.PlanStep, table string) (string, error) {
+	snaps, err := s.mgr.Store().List(ctx, s.key, "")
+	if err != nil {
+		return "", fmt.Errorf("list after-snapshots: %w", err)
+	}
+	snap := latestSnapshotMatching(snaps, func(candidate *rollback.Snapshot) bool {
+		name, _ := candidate.Metadata["step"].(string)
+		phase, _ := candidate.Metadata["phase"].(string)
+		return name == step.Name && phase == "after"
+	})
+	if snap == nil {
+		return "", fmt.Errorf("no post-apply snapshot for step %q — the after-state was not captured; author the undo manually", step.Name)
+	}
+	payloads, err := rollback.ReadSnapshotPayloads(snap.Path)
+	if err != nil {
+		return "", fmt.Errorf("read after-snapshot %q: %w", snap.ID, err)
+	}
+	content, ok := payloads[mysqlSchemaPayloadPrefix+table]
+	if !ok {
+		return "", fmt.Errorf("after-snapshot %q has no definition for table %q", snap.ID, table)
+	}
+	return content, nil
+}
+
+// splitSQLStatements splits generated undo output on the
+// statement terminators the generator emits (one ALTER per line,
+// each terminated with ';').
+func splitSQLStatements(text string) []string {
+	var out []string
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		out = append(out, strings.TrimSuffix(line, ";"))
+	}
+	return out
 }
 
 // latestSnapshotMatching chooses the newest capture without relying on store
