@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 安全（AI 提案审批绑定 manifest_digest + PG v14 迁移补齐）
+
+- 审批链新增 `manifest_digest` 绑定：intake 写入治理快照后，把 digest 绑定到 PlanChange 刚创建的 Pending 审批链（只填空 digest，已批准/旧 revision 的链不被追溯改写）；apply 门只统计 `approved`、且 `plan_hash` 与 `manifest_digest` 都匹配当前快照的链，并按链内去重后的 approve 人数计票。pending/rejected/expired、空 digest、旧 digest、以及快照绑定的计划已被替换的情况一律拒绝。
+- 修复 PostgreSQL 升级路径缺失 v14：`pgMigrations` 增加 `ai_proposal_manifests` 建表与索引，`pgCurrentSchemaVersion` 13→14。此前从 v13 升级的库会在没有 manifest 表的情况下声称 schema 已最新，AI 执行门禁直接不可用。
+- 验证：`internal/approval`、`internal/grpc`、`cmd/levee`、`internal/state` 全量测试通过；新增门禁用例覆盖 pending 不计票、stale/空 digest 不计票、计划漂移拒绝、intake 审批链确实携带 digest。
+
 ### 文档（AI 提案投递 mTLS 证书签发/轮换 runbook）
 
 - 新增 `docs/runbooks/mtls-certificate-issuance-rotation.md`：覆盖身份契约（URI SAN `spiffe://<trust-domain>/tenant/<id>/service/opsmesh`、租户以证书为准、单租户限制）、生产 CSR/签发要求、LEVEE 与 OpsMesh 配置、联调与负例、客户端/服务端/CA 三类轮换顺序、撤销手段与失败对照。明确当前无热加载、无 CRL/OCSP，撤销依赖短期证书与 CA 轮换。

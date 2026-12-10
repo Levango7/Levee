@@ -11,6 +11,7 @@ import (
 	"time"
 
 	aichange "github.com/nexus/levee/contracts/ai-change/v1"
+	"github.com/nexus/levee/internal/approval"
 	"github.com/nexus/levee/internal/dsl"
 	"github.com/nexus/levee/internal/grpc/pb"
 	"github.com/nexus/levee/internal/permission"
@@ -294,11 +295,37 @@ func (s *ChangeService) compileReservedProposal(ctx context.Context, store state
 		return s.finishProposalCompilation(ctx, store, rec, owner, aichange.AcceptanceNeedsRepair,
 			aichange.ApprovalNotCompiled, "", []aichange.ErrorItem{item})
 	}
+	// The governance snapshot is written before the approval chain so the
+	// chain can carry its digest. change_id + plan_hash are already persisted,
+	// which is what the contract requires for a non-forged manifest_digest;
+	// writing it after kickoff would leave the first chain unbound. Replays
+	// remain idempotent: the same revision always recomputes the same digest.
+	manifestDigest, merr := s.persistAIProposalManifest(ctx, store, rec, proposal, run, wf)
+	if merr != nil {
+		item := aichange.ErrorItem{
+			Code: "manifest_binding_failed", Retryable: false,
+			Message: truncateProposalError(merr.Error()),
+		}
+		return s.finishProposalCompilation(ctx, store, rec, owner, aichange.AcceptanceNeedsRepair,
+			aichange.ApprovalNotCompiled, planDigest, []aichange.ErrorItem{item})
+	}
+	// planChange already kicked off the chain before the manifest existed, so
+	// the freshly-created pending rows still carry an empty digest. Bind them
+	// now; approved rows from earlier revisions are deliberately left alone
+	// (they must fail the digest match, not be retroactively re-authorised).
+	if berr := s.bindPendingApprovalsToManifest(ctx, rec.ChangeID, run.PlanHash, manifestDigest); berr != nil {
+		item := aichange.ErrorItem{
+			Code: "approval_binding_failed", Retryable: false,
+			Message: truncateProposalError(berr.Error()),
+		}
+		return s.finishProposalCompilation(ctx, store, rec, owner, aichange.AcceptanceNeedsRepair,
+			aichange.ApprovalNotCompiled, planDigest, []aichange.ErrorItem{item})
+	}
 	// A crash or a failed kickoff can leave a persisted plan with no approval
 	// chain. Replaying must repair that state (or keep reporting needs_repair),
 	// never "wash" it into draft_created just because PlanHash is non-empty.
 	if len(approvals) == 0 && s.approval != nil {
-		if kerr := s.kickoffApproval(ctx, run); kerr != nil {
+		if kerr := s.kickoffApproval(ctx, run, manifestDigest); kerr != nil {
 			item := aichange.ErrorItem{
 				Code: "approval_kickoff_failed", Retryable: false,
 				Message: truncateProposalError(kerr.Error()),
@@ -319,19 +346,6 @@ func (s *ChangeService) compileReservedProposal(ctx context.Context, store state
 		return s.finishProposalCompilation(ctx, store, rec, owner, aichange.AcceptanceNeedsRepair,
 			aichange.ApprovalNotCompiled, planDigest, []aichange.ErrorItem{item})
 	}
-	// The governance snapshot is written only here, after change_id and plan_hash
-	// are both persisted. The contract layer requires manifest_digest to be
-	// accompanied by change_id + plan_hash, so writing it earlier would forge a
-	// snapshot; writing it here binds the deterministic approval decision
-	// (tier, approvers, targets, evidence) to the exact plan that was compiled.
-	if err := s.persistAIProposalManifest(ctx, store, rec, proposal, run, wf); err != nil {
-		item := aichange.ErrorItem{
-			Code: "manifest_binding_failed", Retryable: false,
-			Message: truncateProposalError(err.Error()),
-		}
-		return s.finishProposalCompilation(ctx, store, rec, owner, aichange.AcceptanceNeedsRepair,
-			aichange.ApprovalNotCompiled, planDigest, []aichange.ErrorItem{item})
-	}
 	stateName, approvalState := proposalLifecycle(run, approvals)
 	return s.finishProposalCompilation(ctx, store, rec, owner, stateName, approvalState, planDigest, nil)
 }
@@ -347,21 +361,21 @@ func (s *ChangeService) compileReservedProposal(ctx context.Context, store state
 // PlanChange, digests from the proposal and the compiled plan. Nothing is taken
 // from the model's self-reported risk or routing hints, which is ADR-009
 // 2.3(3) applied to storage.
-func (s *ChangeService) persistAIProposalManifest(ctx context.Context, store state.ProposalAcceptanceStore, rec *state.ProposalAcceptanceRecord, proposal *aichange.ChangeProposal, run *state.Run, wf *dsl.Workflow) error {
+func (s *ChangeService) persistAIProposalManifest(ctx context.Context, store state.ProposalAcceptanceStore, rec *state.ProposalAcceptanceRecord, proposal *aichange.ChangeProposal, run *state.Run, wf *dsl.Workflow) (string, error) {
 	manifestStore, ok := store.(state.AIProposalManifestStore)
 	if !ok {
-		return nil
+		return "", nil
 	}
 	// Resolve the credential dependencies before anything is written: a
 	// manifest naming a credential that does not exist would put an approval
 	// on the footing of "this change needs credential X" when X is not there.
 	credentialRefs := aiProposalCredentialRefs(proposal)
 	if err := s.verifyAIProposalCredentialRefs(ctx, rec.TenantID, credentialRefs); err != nil {
-		return err
+		return "", err
 	}
 	digests, err := aiProposalManifestDigests(proposal, run)
 	if err != nil {
-		return fmt.Errorf("compute governance snapshot digests: %w", err)
+		return "", fmt.Errorf("compute governance snapshot digests: %w", err)
 	}
 	approvers, tier, minApprovers := aiProposalApprovalTerms(wf)
 	m := &state.AIProposalManifest{
@@ -392,10 +406,54 @@ func (s *ChangeService) persistAIProposalManifest(ctx context.Context, store sta
 	// model.
 	digest, err := aiProposalManifestDigest(m)
 	if err != nil {
-		return fmt.Errorf("digest governance snapshot: %w", err)
+		return "", fmt.Errorf("digest governance snapshot: %w", err)
 	}
 	m.ManifestDigest = digest
-	return manifestStore.PutAIProposalManifest(ctx, m)
+	if err := manifestStore.PutAIProposalManifest(ctx, m); err != nil {
+		return "", err
+	}
+	return m.ManifestDigest, nil
+}
+
+// bindPendingApprovalsToManifest attaches the just-persisted digest to the
+// pending chain PlanChange created moments earlier. Only empty digests are
+// filled: a non-empty digest belongs to another revision and must keep
+// failing the gate, and an approved chain is never retroactively re-bound.
+func (s *ChangeService) bindPendingApprovalsToManifest(ctx context.Context, changeID, planHash, manifestDigest string) error {
+	if manifestDigest == "" {
+		return nil
+	}
+	rows, err := s.store.ListApprovals(ctx, state.ApprovalFilter{
+		RunID:  changeID,
+		Status: string(approval.StatusPending),
+	})
+	if err != nil {
+		return fmt.Errorf("list pending approvals: %w", err)
+	}
+	for _, row := range rows {
+		if row.PlanHash != planHash {
+			continue
+		}
+		chain, cerr := approval.ApprovalFromState(row)
+		if cerr != nil {
+			return fmt.Errorf("decode approval %q: %w", row.ID, cerr)
+		}
+		if chain.ManifestDigest != "" {
+			continue
+		}
+		chain.ManifestDigest = manifestDigest
+		sa, serr := approval.StateApproval(chain)
+		if serr != nil {
+			return fmt.Errorf("encode approval %q: %w", row.ID, serr)
+		}
+		// Preserve the revision the CAS/update writer expects; UpdateApproval
+		// bumps it itself.
+		sa.Revision = row.Revision
+		if uerr := s.store.UpdateApproval(ctx, sa); uerr != nil {
+			return fmt.Errorf("bind approval %q: %w", row.ID, uerr)
+		}
+	}
+	return nil
 }
 
 // GetAIProposalAcceptance returns the current acceptance snapshot for one

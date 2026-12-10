@@ -109,6 +109,12 @@ type Approval struct {
 	// "legacy record" (created before D-1 v2): it still settles regardless
 	// of plan, preserving behaviour for pre-migration rows.
 	PlanHash string `json:"plan_hash"`
+	// ManifestDigest binds an AI-intake approval to the governance snapshot
+	// (ApprovalManifest) it was cast under. It travels inside the chain JSON
+	// (see staterow.go); empty means "not bound", which keeps manual changes
+	// on their PlanHash-only behaviour while the AI execution gate requires
+	// an exact digest match.
+	ManifestDigest string `json:"manifest_digest,omitempty"`
 	// Initiator is the identity that authored/triggered the change being
 	// approved. It is recorded so ExcludeInitiator can be evaluated at
 	// decision time; empty means unknown (exclusion then cannot apply).
@@ -146,6 +152,10 @@ type CreateRequest struct {
 	// PlanHash is the plan artifact the new approval attests to. Leave empty
 	// to create a legacy (plan-agnostic) approval record.
 	PlanHash string
+	// ManifestDigest binds the chain to the AI governance snapshot it was
+	// created under. Leave empty for manual changes; the AI execution gate
+	// only counts approvals whose digest matches the current revision.
+	ManifestDigest string
 	// Initiator and ExcludeInitiator carry the independence requirement
 	// into the durable record. Without Initiator the exclusion has
 	// nothing to match, so the workflow author's identity must be passed
@@ -365,6 +375,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (*Approval, err
 		CreatedAt:        now,
 		ExpiresAt:        req.ExpiresAt,
 		PlanHash:         req.PlanHash,
+		ManifestDigest:   req.ManifestDigest,
 		Initiator:        req.Initiator,
 		ExcludeInitiator: req.ExcludeInitiator,
 	}

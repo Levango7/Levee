@@ -874,7 +874,7 @@ func (s *ChangeService) PlanChange(ctx context.Context, req *pb.PlanChangeReques
 			// A chain that cannot meet its own tier aborts the plan:
 			// handing back a plan whose approval is pre-satisfied by its
 			// author is worse than refusing to plan.
-			if kerr := s.kickoffApproval(ctx, run); kerr != nil {
+			if kerr := s.kickoffApproval(ctx, run, ""); kerr != nil {
 				return nil, status.Errorf(codes.FailedPrecondition, "%v", kerr)
 			}
 		}
@@ -936,7 +936,7 @@ func withoutIdentity(approvers []string, identity string) []string {
 // The exception is a governance refusal — a chain that cannot satisfy its
 // own tier returns ErrApprovalUnderprovisioned, because letting the plan
 // through would hand the caller a rubber stamp.
-func (s *ChangeService) kickoffApproval(ctx context.Context, run *state.Run) error {
+func (s *ChangeService) kickoffApproval(ctx context.Context, run *state.Run, manifestDigest string) error {
 	if s.approval == nil || run == nil || run.PlanJSON == "" {
 		return nil
 	}
@@ -1055,6 +1055,7 @@ func (s *ChangeService) kickoffApproval(ctx context.Context, run *state.Run) err
 		MinApprovers:     minApprovers,
 		ExpiresAt:        s.approvalExpiryFor(tier),
 		PlanHash:         run.PlanHash,
+		ManifestDigest:   manifestDigest,
 		Initiator:        run.Creator,
 		ExcludeInitiator: excludeInitiator,
 	})
