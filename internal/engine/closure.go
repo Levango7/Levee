@@ -644,6 +644,27 @@ func (cr *ClosureRunner) Run(ctx context.Context, p *plan.Plan, execFn rollback.
 	// double-write fencing exists to prevent. We track which batches
 	// were actually executed so rollback only reverses applied work.
 	batchExecFn := adaptExecFunc(execFn)
+	// After-capture for snapshot-strategy steps: pair each step's
+	// before-state (captured pre-apply) with its post-execution state
+	// so a rollback can revert an in-place mysql DDL change instead
+	// of only rebuilding a table that no longer exists. Best-effort:
+	// a capture failure is logged, never fatal — the before-state
+	// still enables whole-table restore, and failing here would
+	// abort a run that already mutated the target.
+	if cr.snapshotter != nil {
+		runID := result.RunID
+		inner := batchExecFn
+		batchExecFn = func(ctx context.Context, b plan.Batch, target string, step plan.PlanStep) error {
+			err := inner(ctx, b, target, step)
+			if err == nil && isSnapshotStep(step) {
+				if aerr := cr.snapshotter.CaptureAfterForStep(ctx, runID, target, step); aerr != nil {
+					log.Warn("closure: post-apply snapshot capture failed; rollback will fall back to whole-table restore",
+						"run_id", runID, "target", target, "step", step.Name, "error", aerr)
+				}
+			}
+			return err
+		}
+	}
 	var triggerRollback bool
 	var rollbackReason string
 	var fencedOut bool

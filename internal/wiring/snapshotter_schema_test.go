@@ -64,6 +64,9 @@ func (c *schemaChannel) Exec(_ context.Context, cmd string) (*channel.ExecResult
 	case strings.HasPrefix(sql, "CREATE TABLE"):
 		c.fake.exists = true
 		return &channel.ExecResult{ExitCode: 0}, nil
+	case strings.HasPrefix(sql, "ALTER TABLE"):
+		// The undo path applies generated ALTERs; record them.
+		return &channel.ExecResult{ExitCode: 0}, nil
 	default:
 		return &channel.ExecResult{ExitCode: 127, Stderr: "unexpected SQL: " + sql}, nil
 	}
@@ -122,7 +125,10 @@ func TestSnapshotterSchemaRestoreAfterDrop(t *testing.T) {
 	assert.Equal(t, 1, countExactSQL(fake, "CREATE TABLE `users`"), "exactly one recovery CREATE")
 }
 
-func TestSnapshotterSchemaRestoreRefusesExistingTable(t *testing.T) {
+func TestSnapshotterSchemaRestoreRefusesExistingTableWithoutAfterSnapshot(t *testing.T) {
+	// An existing table with no post-apply snapshot cannot be
+	// reverted in place: the after-state is unknown, so the undo
+	// generator has no baseline. Fail closed rather than guess.
 	fake := &schemaFake{exists: true, ddl: "CREATE TABLE `users` (id int)"}
 	s := newSchemaSnapshotter(t, fake)
 	step := schemaStep("DROP TABLE users")
@@ -130,8 +136,47 @@ func TestSnapshotterSchemaRestoreRefusesExistingTable(t *testing.T) {
 
 	err := s.RestoreForStep(context.Background(), "run-rollback", "web1", step)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "already exists")
+	assert.Contains(t, err.Error(), "no post-apply snapshot")
 	assert.Equal(t, 0, countExactSQL(fake, "CREATE TABLE `users`"), "no recovery overwrite is attempted")
+}
+
+func TestSnapshotterSchemaUndoInPlace(t *testing.T) {
+	// The change altered the table in place (name dropped, age
+	// added). The table still exists, so rollback must revert it
+	// with the generated undo instead of refusing.
+	before := "CREATE TABLE `users` (\n  `id` int NOT NULL,\n  `name` varchar(64) NOT NULL\n)"
+	after := "CREATE TABLE `users` (\n  `id` int NOT NULL,\n  `age` int NOT NULL\n)"
+	fake := &schemaFake{exists: true, ddl: before}
+	s := newSchemaSnapshotter(t, fake)
+	step := schemaStep("ALTER TABLE users DROP COLUMN name, ADD COLUMN age int NOT NULL")
+
+	require.NoError(t, s.CaptureForStep(context.Background(), "run-apply", "web1", step))
+	fake.ddl = after
+	require.NoError(t, s.CaptureAfterForStep(context.Background(), "run-apply", "web1", step))
+
+	require.NoError(t, s.RestoreForStep(context.Background(), "run-rollback", "web1", step))
+
+	// The generated undo drops the added column and re-adds the
+	// dropped one, applied as ALTER statements on the target.
+	assert.Equal(t, 1, countExactSQL(fake, "ALTER TABLE `users` DROP COLUMN `age`"),
+		"the added column must be dropped")
+	assert.Equal(t, 1, countExactSQL(fake, "ALTER TABLE `users` ADD COLUMN name varchar(64) not null"),
+		"the dropped column must be re-added")
+	assert.Equal(t, 0, countExactSQL(fake, "CREATE TABLE `users`"),
+		"a present table is reverted in place, not rebuilt")
+}
+
+func TestSnapshotterCaptureAfterIsNoOpForNonSnapshotSteps(t *testing.T) {
+	fake := &schemaFake{exists: true, ddl: "CREATE TABLE `users` (id int)"}
+	s := newSchemaSnapshotter(t, fake)
+	step := plan.PlanStep{
+		Name: "plain", Module: "file", Action: "copy",
+		Rollback: &dsl.RollbackSpec{Strategy: "undo-action"},
+	}
+	require.NoError(t, s.CaptureAfterForStep(context.Background(), "run-apply", "web1", step))
+	snaps, err := s.mgr.Store().List(context.Background(), "chg-schema", "web1")
+	require.NoError(t, err)
+	assert.Empty(t, snaps, "no after-snapshot for a non-snapshot-strategy step")
 }
 
 func TestSnapshotterSchemaCaptureRejectsMixedDML(t *testing.T) {
