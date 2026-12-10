@@ -27,6 +27,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/nexus/levee/internal/approval"
 	"github.com/nexus/levee/internal/grpc/pb"
 	"github.com/nexus/levee/internal/plan"
 	"github.com/nexus/levee/internal/runstatus"
@@ -79,20 +80,33 @@ func gateApplyReq(changeID string) *pb.ApplyChangeRequest {
 	return &pb.ApplyChangeRequest{ChangeId: changeID}
 }
 
-// approveRunForGate 建真实审批链并让 run 达到 approved 状态, 使门禁成为
-// 唯一的拒绝点。manifest 绑定的最小审批数由 fixture 的 approval 段决定
-// (level=high, approvers=[alice, bob] → 2)。
+// approveRunForGate 建一条已批准的审批链并让 run 达到 approved 状态，使门禁
+// 成为唯一的拒绝点。链必须绑定当前 manifest_digest + plan_hash，且链内
+// 有两个不同 approver 的 approve 决策——门禁按去重决策数计数，不是按行数。
 func approveRunForGate(t *testing.T, svc *ChangeService, store *state.SQLiteStore, changeID string) {
 	t.Helper()
-	ctx := context.Background()
-	require.NoError(t, store.CreateApproval(ctx, &state.Approval{
-		ID: "gate-approval-alice", RunID: changeID, Level: "high",
-		Approver: "alice", Status: "approved",
-	}))
-	require.NoError(t, store.CreateApproval(ctx, &state.Approval{
-		ID: "gate-approval-bob", RunID: changeID, Level: "high",
-		Approver: "bob", Status: "approved",
-	}))
+	m := manifestForChange(t, store, changeID)
+	require.NotNil(t, m, "前提: 快照已落库, 审批才能绑定 digest")
+	now := time.Now().UTC()
+	chain := &approval.Approval{
+		ID:             "gate-approval-1",
+		RunID:          changeID,
+		Level:          "high",
+		Status:         approval.StatusApproved,
+		Approvers:      []string{"alice", "bob"},
+		MinApprovers:   2,
+		CreatedAt:      now,
+		ExpiresAt:      now.Add(time.Hour),
+		PlanHash:       m.PlanHash,
+		ManifestDigest: m.ManifestDigest,
+		Decisions: []approval.Decision{
+			{Approver: "alice", Action: approval.ActionApprove, At: now},
+			{Approver: "bob", Action: approval.ActionApprove, At: now},
+		},
+	}
+	sa, err := approval.StateApproval(chain)
+	require.NoError(t, err)
+	require.NoError(t, store.CreateApproval(context.Background(), sa))
 	setRunStatus(t, store, changeID, runstatus.StatusApproved)
 }
 
@@ -131,7 +145,7 @@ func TestGateIntakePersistsManifestForChange(t *testing.T) {
 func TestApplyGate_NoManifestPassesThrough(t *testing.T) {
 	svc, store, changeID := gateChangeService(t)
 	dropManifests(t, store)
-	approveRunForGate(t, svc, store, changeID)
+	setRunStatus(t, store, changeID, runstatus.StatusApproved)
 
 	resp, err := svc.ApplyChange(context.Background(), gateApplyReq(changeID))
 	assert.NoError(t, err, "没有 manifest 的 Change 不受门禁影响")

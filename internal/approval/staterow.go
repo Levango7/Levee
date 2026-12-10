@@ -44,6 +44,7 @@ func StateApproval(a *Approval) (*state.Approval, error) {
 		Initiator:        a.Initiator,
 		ExcludeInitiator: a.ExcludeInitiator,
 		SupersededReason: a.SupersededReason,
+		ManifestDigest:   a.ManifestDigest,
 	}
 	blob, err := json.Marshal(extra)
 	if err != nil {
@@ -100,6 +101,7 @@ func ApprovalFromState(sa *state.Approval) (*Approval, error) {
 		a.Initiator = extra.Initiator
 		a.ExcludeInitiator = extra.ExcludeInitiator
 		a.SupersededReason = extra.SupersededReason
+		a.ManifestDigest = extra.ManifestDigest
 	}
 	if sa.TimeoutAt != nil && a.ExpiresAt.IsZero() {
 		a.ExpiresAt = *sa.TimeoutAt
@@ -121,6 +123,11 @@ type approvalExtra struct {
 	// replaced by a later plan of the same run. It lives inside the chain JSON
 	// because the column that carries the JSON has no room for free text.
 	SupersededReason string `json:"superseded_reason,omitempty"`
+	// ManifestDigest binds this chain to the AI governance snapshot it was
+	// created under. It lives here for the same reason as the fields above:
+	// the approvals table has no dedicated column, and extending the chain
+	// JSON keeps old rows readable (empty = not bound).
+	ManifestDigest string `json:"manifest_digest,omitempty"`
 }
 
 // MarkSuperseded records why a pending approval was replaced, inside the chain

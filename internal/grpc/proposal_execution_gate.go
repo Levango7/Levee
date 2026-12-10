@@ -13,7 +13,8 @@ package grpc
 //     非 AI 路径上的每一次 apply, 这正是回归测试暴露的问题;
 //  2. 该 change 没有 manifest 时放行 —— 范围是 AI intake, 手工变更与
 //     存量部署不受影响;
-//  3. 有 manifest 时校验未过期 + 审批人数仍满足快照绑定的最小审批数。
+//  3. 有 manifest 时校验未过期 + 审批链已批准、绑定当前 manifest_digest、
+//     且去重后的 approve 人数仍满足快照的最小审批数。
 //
 // 拒绝一律用 FailedPrecondition 且发生在状态 CAS 之前: 被拒的 apply 不改
 // 变运行态, 这与计划哈希校验、状态守卫的相对位置一致。
@@ -25,6 +26,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/nexus/levee/internal/approval"
 	"github.com/nexus/levee/internal/state"
 	"github.com/nexus/levee/internal/tenant"
 )
@@ -61,7 +63,17 @@ func (s *ChangeService) verifyAIProposalGovernance(ctx context.Context, run *sta
 	// 同一 change 可能有多个 revision 的快照; 治理绑定以最新 revision 为准。
 	m := manifests[len(manifests)-1]
 
-	// 3a. 过期即失效: 一张没有边界的快照会让"审批仍有效"无限期成立。
+	// 3a. 快照必须仍绑定当前计划: 计划在 intake 之后被重新生成/替换时,
+	// 旧快照与旧审批都不能再授权新计划。PlanHash 不等即拒绝, 让调用方
+	// 重新走 intake/revision, 而不是拿一张描述旧计划的快照放行。
+	if m.PlanHash != run.PlanHash {
+		return status.Errorf(codes.FailedPrecondition,
+			"AI proposal governance snapshot binds plan %s but the change now runs plan %s: "+
+				"plan changed after approval; re-submit the proposal revision and re-approve",
+			shortDigest(m.PlanHash), shortDigest(run.PlanHash))
+	}
+
+	// 3b. 过期即失效: 一张没有边界的快照会让"审批仍有效"无限期成立。
 	if !m.ManifestExpiresAt.After(time.Now().UTC()) {
 		return status.Errorf(codes.FailedPrecondition,
 			"AI proposal governance snapshot expired at %s: the approval bound to this "+
@@ -69,18 +81,68 @@ func (s *ChangeService) verifyAIProposalGovernance(ctx context.Context, run *sta
 			m.ManifestExpiresAt.UTC().Format(time.RFC3339))
 	}
 
-	// 3b. 审批人数不足即失效: 快照绑定了最小审批数, 现实审批链塌到该线
-	// 以下时旧审批不可复用。
-	approvals, err := s.store.ListApprovals(ctx, state.ApprovalFilter{RunID: run.ID})
+	// 3c. 审批必须"已批准 + 绑定当前 manifest_digest + 达到快照最小人数"。
+	// 只统计 approved 的 chain：pending/rejected/expired 都不是票；只统计
+	// digest 与 plan_hash 都匹配的 chain：新 revision 的 manifest 会让旧审批
+	// 自然失配，无需依赖调用方交回旧 digest。人数按 chain 内去重后的
+	// approve 决策算，而不是按 approvals 行数 —— 一条 chain 才是真实模型，
+	// 行数会把"一条两人批"误读成"两个人各一行"。
+	approvals, err := s.store.ListApprovals(ctx, state.ApprovalFilter{
+		RunID:  run.ID,
+		Status: string(approval.StatusApproved),
+	})
 	if err != nil {
 		return status.Errorf(codes.Internal, "read approvals for governance snapshot: %v", err)
 	}
-	if len(approvals) < m.MinApprovers {
+	bestApprovers := 0
+	for _, row := range approvals {
+		if row.PlanHash != m.PlanHash {
+			continue
+		}
+		chain, cerr := approval.ApprovalFromState(row)
+		if cerr != nil {
+			return status.Errorf(codes.FailedPrecondition,
+				"AI proposal approval %q has unreadable governance metadata: %v",
+				row.ID, cerr)
+		}
+		if chain.ManifestDigest != m.ManifestDigest {
+			continue
+		}
+		if n := approvedApproverCount(chain); n > bestApprovers {
+			bestApprovers = n
+		}
+	}
+	if bestApprovers < m.MinApprovers {
 		return status.Errorf(codes.FailedPrecondition,
-			"AI proposal governance snapshot requires %d approvers but only %d are "+
-				"recorded: the approval chain no longer satisfies the bound snapshot",
-			m.MinApprovers, len(approvals))
+			"AI proposal governance snapshot requires %d distinct approved approvers "+
+				"bound to manifest %s but only %d are recorded: pending or stale-digest "+
+				"approvals do not count; re-approve under the current revision",
+			m.MinApprovers, shortDigest(m.ManifestDigest), bestApprovers)
 	}
 
 	return nil
+}
+
+// approvedApproverCount counts distinct approvers with an approve decision in
+// one chain. It mirrors the approval service's quorum rule (distinct approvers,
+// not decision rows) so the gate cannot disagree with the service that settled
+// the chain.
+func approvedApproverCount(a *approval.Approval) int {
+	if a == nil {
+		return 0
+	}
+	seen := make(map[string]struct{}, len(a.Decisions))
+	for _, d := range a.Decisions {
+		if d.Action == approval.ActionApprove && d.Approver != "" {
+			seen[d.Approver] = struct{}{}
+		}
+	}
+	return len(seen)
+}
+
+func shortDigest(d string) string {
+	if len(d) <= 12 {
+		return d
+	}
+	return d[:12]
 }

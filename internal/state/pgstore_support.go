@@ -438,6 +438,39 @@ END $$`,
 				`UNIQUE (tenant_id, idempotency_key))`,
 		},
 	},
+	{
+		// AI proposal governance snapshot: the PostgreSQL twin of v14 in
+		// migrations. pgschema.sql gained this table when the manifest landed,
+		// but no forward step created it, so databases upgraded from v13 (the
+		// common production upgrade path) were left without it while
+		// pgCurrentSchemaVersion claimed the schema was current. Fresh
+		// databases get the table from pgschema.sql directly.
+		version: 14,
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS ai_proposal_manifests (` +
+				`tenant_id TEXT NOT NULL, ` +
+				`proposal_id TEXT NOT NULL, ` +
+				`revision INTEGER NOT NULL, ` +
+				`change_id TEXT NOT NULL, ` +
+				`plan_hash TEXT NOT NULL, ` +
+				`manifest_digest TEXT NOT NULL, ` +
+				`target_digest TEXT NOT NULL DEFAULT '', ` +
+				`workflow_digest TEXT NOT NULL DEFAULT '', ` +
+				`rollback_digest TEXT NOT NULL DEFAULT '', ` +
+				`evidence_digest TEXT NOT NULL DEFAULT '', ` +
+				`policy_risk_level TEXT NOT NULL, ` +
+				`approval_tier TEXT NOT NULL, ` +
+				`min_approvers INTEGER NOT NULL, ` +
+				`approvers_json TEXT NOT NULL DEFAULT '[]', ` +
+				`target_hosts_json TEXT NOT NULL DEFAULT '[]', ` +
+				`exclude_initiator SMALLINT NOT NULL DEFAULT 0, ` +
+				`manifest_expires_at TIMESTAMPTZ NOT NULL, ` +
+				`credential_refs_json TEXT NOT NULL DEFAULT '[]', ` +
+				`updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), ` +
+				`PRIMARY KEY (tenant_id, proposal_id, revision))`,
+			`CREATE INDEX IF NOT EXISTS idx_ai_manifests_change ON ai_proposal_manifests (tenant_id, change_id)`,
+		},
+	},
 }
 
 // MigratePostgres applies the embedded PostgreSQL schema (pgschema.sql) and

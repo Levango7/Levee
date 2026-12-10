@@ -24,7 +24,8 @@ func TestStateApproval_RoundTrip(t *testing.T) {
 			{Approver: "carol", Action: ActionReject, Reason: "窗口不合适", At: decided.Add(time.Second)},
 		},
 		CreatedAt: decided.Add(-time.Hour), ExpiresAt: decided.Add(time.Hour),
-		PlanHash: "plan-hash-1", Initiator: "alice", ExcludeInitiator: true,
+		PlanHash: "plan-hash-1", ManifestDigest: "manifest-digest-1",
+		Initiator: "alice", ExcludeInitiator: true,
 	}
 	sa, err := StateApproval(a)
 	require.NoError(t, err)
@@ -41,6 +42,7 @@ func TestStateApproval_RoundTrip(t *testing.T) {
 	assert.Equal(t, a.Initiator, back.Initiator)
 	assert.True(t, a.ExcludeInitiator)
 	assert.Equal(t, "plan-hash-1", back.PlanHash)
+	assert.Equal(t, "manifest-digest-1", back.ManifestDigest)
 }
 
 func TestApprovalFromState_EmptyCommentIsAnEmptyChain(t *testing.T) {
