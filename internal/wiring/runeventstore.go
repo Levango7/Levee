@@ -115,6 +115,45 @@ func (s *RunEventStore) UpdateProposalAcceptance(ctx context.Context, record *st
 
 var _ state.ProposalAcceptanceStore = (*RunEventStore)(nil)
 
+// aiProposalManifest forwards the optional governance-snapshot capability.
+// Without it this decorator hides the capability from ChangeService's type
+// assertion, the intake silently skips writing the manifest and the apply gate
+// silently skips checking it — a fail-open gap that no unit test using a raw
+// store can see. The serve path always wraps the store in this decorator.
+func (s *RunEventStore) aiProposalManifest() (state.AIProposalManifestStore, error) {
+	base, ok := s.Store.(state.AIProposalManifestStore)
+	if !ok {
+		return nil, errors.New("wiring: wrapped store does not support AI proposal manifests")
+	}
+	return base, nil
+}
+
+func (s *RunEventStore) GetAIProposalManifest(ctx context.Context, tenantID, proposalID string, revision int) (*state.AIProposalManifest, error) {
+	base, err := s.aiProposalManifest()
+	if err != nil {
+		return nil, err
+	}
+	return base.GetAIProposalManifest(ctx, tenantID, proposalID, revision)
+}
+
+func (s *RunEventStore) PutAIProposalManifest(ctx context.Context, manifest *state.AIProposalManifest) error {
+	base, err := s.aiProposalManifest()
+	if err != nil {
+		return err
+	}
+	return base.PutAIProposalManifest(ctx, manifest)
+}
+
+func (s *RunEventStore) ListAIProposalManifestsForChange(ctx context.Context, tenantID, changeID string) ([]*state.AIProposalManifest, error) {
+	base, err := s.aiProposalManifest()
+	if err != nil {
+		return nil, err
+	}
+	return base.ListAIProposalManifestsForChange(ctx, tenantID, changeID)
+}
+
+var _ state.AIProposalManifestStore = (*RunEventStore)(nil)
+
 // SetSink installs (or replaces) the transition sink. Safe to call at any
 // time; serve sets it during startup, before the listeners open, so no
 // transition can race the installation.

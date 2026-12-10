@@ -105,6 +105,22 @@ func TestApplyGatePlanDriftRefuses(t *testing.T) {
 	assert.Contains(t, err.Error(), "binds plan")
 }
 
+// TestApplyGateAIMarkerWithoutManifestRefuses: intake persists the plan before
+// the manifest and can fail afterwards (underprovisioned approval chain or a
+// credential ref that does not resolve). The run then carries the AI risk-floor
+// marker but no snapshot; treating that as a manual change would skip every
+// governance check, including the high-tier ban on auto-approval.
+func TestApplyGateAIMarkerWithoutManifestRefuses(t *testing.T) {
+	svc, store, changeID := gateChangeService(t)
+	dropManifests(t, store)
+	setRunStatus(t, store, changeID, runstatus.StatusApproved)
+
+	_, err := svc.ApplyChange(context.Background(), gateApplyReq(changeID))
+	require.Error(t, err, "AI-origin change without a snapshot must fail closed")
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	assert.Contains(t, err.Error(), "no governance snapshot")
+}
+
 // TestIntakeApprovalChainCarriesManifestDigest proves the ordering: the
 // manifest is persisted before kickoff, and the chain created by the real
 // approval service carries its digest. Without this, the gate's digest match

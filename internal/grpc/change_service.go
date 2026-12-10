@@ -2426,6 +2426,18 @@ func (s *ChangeService) RetryChange(ctx context.Context, req *pb.RetryRequest) (
 
 	oldStatus := run.Status
 
+	// Retry executes a persisted plan without going through ApplyChange's
+	// status guard, so the AI governance gate must run here too: otherwise a
+	// failed AI change could re-execute after its manifest expired, or after
+	// its plan/approval binding drifted. A replan is exempt because it does
+	// not execute the old plan; the engine hands the new plan back for a fresh
+	// approval instead.
+	if !req.GetReplan() {
+		if err := s.verifyAIProposalGovernance(ctx, run); err != nil {
+			return nil, err
+		}
+	}
+
 	if s.engine != nil && s.engine.Retry != nil {
 		if err := s.engine.Retry(ctx, req.GetChangeId(), req.GetReplan(), req.GetTargetHosts()); err != nil {
 			// A re-plan that no approved approval covers is a governance
@@ -2557,6 +2569,12 @@ func (s *ChangeService) RetryHost(ctx context.Context, req *pb.RetryHostRequest)
 		return nil, status.Errorf(codes.ResourceExhausted,
 			"host(s) %s in change %q have reached the retry limit (%d each); escalate instead of retrying",
 			strings.Join(exhausted, ", "), run.ID, retrybudget.MaxAttempts)
+	}
+
+	// Same governance gate as RetryChange: this path executes the stored plan
+	// for a host subset without passing through ApplyChange's guards.
+	if err := s.verifyAIProposalGovernance(ctx, run); err != nil {
+		return nil, err
 	}
 
 	if s.engine != nil && s.engine.Retry != nil {

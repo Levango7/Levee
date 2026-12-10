@@ -57,6 +57,16 @@ func (s *ChangeService) verifyAIProposalGovernance(ctx context.Context, run *sta
 		return status.Errorf(codes.Internal, "read AI proposal governance snapshot: %v", err)
 	}
 	if len(manifests) == 0 {
+		// "No manifest" is not proof of a manual Change: AI intake persists the
+		// plan before the manifest write, and kickoff/manifest failures leave a
+		// run carrying the AI risk-floor marker with no snapshot. Applying that
+		// would skip every governance check, including the high-tier ban on
+		// auto-approval, so the marker fails closed.
+		if aiRiskFloorFromRun(run) != "" {
+			return status.Errorf(codes.FailedPrecondition,
+				"AI-origin change has no governance snapshot: intake did not complete "+
+					"manifest/approval binding; repair the proposal acceptance before applying")
+		}
 		return nil
 	}
 
@@ -106,6 +116,12 @@ func (s *ChangeService) verifyAIProposalGovernance(ctx context.Context, run *sta
 				row.ID, cerr)
 		}
 		if chain.ManifestDigest != m.ManifestDigest {
+			continue
+		}
+		// A chain that outlived its own timeout cannot authorise execution,
+		// even if the sweeper has not marked it expired yet (the sweep can be
+		// disabled) and the manifest itself is still valid.
+		if !chain.ExpiresAt.IsZero() && !chain.ExpiresAt.After(time.Now().UTC()) {
 			continue
 		}
 		if n := approvedApproverCount(chain); n > bestApprovers {

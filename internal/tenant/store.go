@@ -50,6 +50,7 @@ type TenantStore struct {
 var _ state.Store = (*TenantStore)(nil)
 var _ state.ChangeIdempotencyStore = (*TenantStore)(nil)
 var _ state.ProposalAcceptanceStore = (*TenantStore)(nil)
+var _ state.AIProposalManifestStore = (*TenantStore)(nil)
 
 // NewTenantStore wraps base with tenant enforcement. A nil resolver is treated
 // as disabled (single-tenant), which keeps a partially constructed server from
@@ -473,6 +474,59 @@ func (s *TenantStore) UpdateProposalAcceptance(ctx context.Context, record *stat
 	}
 	record.TenantID = tid
 	return base.UpdateProposalAcceptance(ctx, record, owner)
+}
+
+// aiProposalManifestStore resolves the base capability and pins the call to the
+// request tenant, mirroring proposalAcceptanceStore. The serve path wraps the
+// store in this decorator whenever tenancy is enabled; without the forward the
+// manifest capability disappears and the gate fails open.
+func (s *TenantStore) aiProposalManifestStore(ctx context.Context) (state.AIProposalManifestStore, string, error) {
+	_, tid, err := s.scope(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	base, ok := s.base.(state.AIProposalManifestStore)
+	if !ok {
+		return nil, "", fmt.Errorf("tenant: base store does not support AI proposal manifests")
+	}
+	return base, tid, nil
+}
+
+func (s *TenantStore) GetAIProposalManifest(ctx context.Context, tenantID, proposalID string, revision int) (*state.AIProposalManifest, error) {
+	base, tid, err := s.aiProposalManifestStore(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if tenantID != "" && tenantID != tid {
+		return nil, ErrCrossTenantAccess
+	}
+	return base.GetAIProposalManifest(ctx, tid, proposalID, revision)
+}
+
+func (s *TenantStore) PutAIProposalManifest(ctx context.Context, manifest *state.AIProposalManifest) error {
+	if manifest == nil {
+		return fmt.Errorf("tenant: nil AI proposal manifest")
+	}
+	base, tid, err := s.aiProposalManifestStore(ctx)
+	if err != nil {
+		return err
+	}
+	if manifest.TenantID != "" && manifest.TenantID != tid {
+		return ErrCrossTenantAccess
+	}
+	manifest.TenantID = tid
+	return base.PutAIProposalManifest(ctx, manifest)
+}
+
+func (s *TenantStore) ListAIProposalManifestsForChange(ctx context.Context, tenantID, changeID string) ([]*state.AIProposalManifest, error) {
+	base, tid, err := s.aiProposalManifestStore(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if tenantID != "" && tenantID != tid {
+		return nil, ErrCrossTenantAccess
+	}
+	return base.ListAIProposalManifestsForChange(ctx, tid, changeID)
 }
 
 func (s *TenantStore) DeleteRun(ctx context.Context, id string) error {
