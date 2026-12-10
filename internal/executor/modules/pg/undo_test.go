@@ -62,7 +62,7 @@ func TestGeneratePGUndoColumnChangeRefused(t *testing.T) {
 }
 
 func TestGeneratePGUndoDifferentTablesRefused(t *testing.T) {
-	after := strings.Replace(pgAfter, "public.users", "public.accounts", -1)
+	after := strings.ReplaceAll(pgAfter, "public.users", "public.accounts")
 	_, err := GeneratePGUndo(pgBefore, after)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "different tables")
