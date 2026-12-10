@@ -1125,6 +1125,28 @@ console.log('\n[5] the keyboard path moves a visible cursor and opens the row')
   await page.waitForFunction(() => location.pathname.includes('/changes/run-'),
     { timeout: SETTLE_DEADLINE_MS, polling: 60 }).catch(() => null)
   const onDetail = page.url().includes('/changes/run-')
+  if (!onDetail) {
+    // This failure does not go through waitForSettled, so settleDiagnosis never
+    // runs for it — which is exactly why the 2026-12-09 chrome/windows run left
+    // nothing but "url=/changes". Same rule as there: the page state must be in
+    // the log, because it is gone by the time anyone reads the failure. Cursor
+    // count and activeElement separate "the key never moved the cursor" from
+    // "the cursor moved but the handler stood down" (typing target / overlay);
+    // the body excerpt separates "still the list" from "back at login".
+    const diag = await page.evaluate(() => {
+      const active = document.activeElement
+      const app = document.querySelector('#app') || document.body
+      return {
+        cursors: document.querySelectorAll('.lv-row-cursor').length,
+        rows: document.querySelectorAll('.el-table__row').length,
+        active: active ? active.tagName.toLowerCase() : null,
+        activeId: active && active.id ? active.id : null,
+        overlay: document.querySelector('.el-overlay') !== null,
+        body: (((app && app.innerText) || '') + '').replace(/\s+/g, ' ').trim().slice(0, 200),
+      }
+    }).catch((err) => ({ error: String(err).slice(0, 120) }))
+    console.log(`       keyboard diagnosis: ${JSON.stringify(diag)}`)
+  }
   check('Enter opens the cursor row', onDetail, `url=${page.url()}`)
   await page.close()
 }

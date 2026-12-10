@@ -15,7 +15,7 @@
 | 探针 | 盯着的现象 | 复发时要回答的问题 |
 |------|-------------|-------------------|
 | calendar | `internal/calendar` 的测试在 windows-latest 上偶发以 `exit status 0xc0000005`（访问违例）崩掉，runtime 一个字都没打印 | ① 崩不崩？② 完整 stderr 是什么？③ **崩溃是否总与 `-cover` 插值有关**？ |
-| browser-check | browser-check 在 windows-latest 上偶发失败，**两个模式**：A = settle 超时后读到空 DOM；B = Chrome 进程根本没起来 | ① 十轮红几轮？② A 的 `settleDiagnosis` 的 `why:` 行是什么？③ B 时 **Chrome 自己的 stdout/stderr** 说了什么？ |
+| browser-check | browser-check 在 windows-latest 上偶发失败，**三个模式**：A = settle 超时后读到空 DOM；B = Chrome 进程根本没起来；C = 键盘 `Enter` 30 秒未导航到详情页（2026-12-09 首次实证） | ① 十轮红几轮？② A 的 `settleDiagnosis` 的 `why:` 行是什么？③ B 时 **Chrome 自己的 stdout/stderr** 说了什么？④ C 的 `keyboard diagnosis` 行是什么？ |
 
 ## 为什么不把它做成「自动重试」
 
@@ -88,6 +88,7 @@ browser=chrome
 failed_runs=run-2 run-5
 launch_failures=1
 settle_failures=1
+keyboard_failures=0
 assert_failures=0
 env_failures=0
 ```
@@ -95,7 +96,13 @@ env_failures=0
 - `launch_failures`：模式 B（Chrome 没起来）。
 - `settle_failures`：模式 A（页面没 settle），只匹配 `settle timeout after` 这条
   `settleDiagnosis` 证据；普通断言失败即使日志里出现 `settle` 字样，也不会被算进模式 A。
-- `assert_failures`：控制台断言真的失败了——那不是这两个偶发问题，是**新问题**，
+- `keyboard_failures`：模式 C（键盘 `Enter` 未导航），判据是带 `FAIL` 前缀的
+  `FAIL Enter opens the cursor row`——测试名本身也含这段文字，裸匹配会把通过的日志
+  误记成复发。证据行是 browser-check 在该断言失败时打印的 `keyboard diagnosis`
+  （cursor 数、activeElement、是否有 `el-overlay`、200 字符页面文本）；它能把「光标
+  根本没动」与「光标动了但处理器让位（输入框/弹层）」分开。首次实证：2026-12-09，
+  chrome on windows-latest，job 148155582716，`j` 通过而 Enter 30 秒未离开 `/changes`。
+- `assert_failures`：控制台断言真的失败了，且不属于 A/B/C 任一已登记模式——那是**新问题**，
   要当回归处理。
 - `env_failures`：探针自己的环境缺东西（没装 puppeteer-core、机器上没有浏览器）。
   单列一类，因为把它算成「断言失败」会把排查方向带偏。
