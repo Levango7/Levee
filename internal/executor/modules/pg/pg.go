@@ -74,7 +74,7 @@ func (Module) Name() string { return "pg" }
 
 // Actions lists the verbs this module supports.
 func (Module) Actions() []string {
-	return []string{"query", "schema_snapshot", "schema_snapshot_ddl", "schema_snapshot_full", "schema_restore", "preflight"}
+	return []string{"query", "schema_snapshot", "schema_snapshot_ddl", "schema_snapshot_full", "schema_restore", "schema_undo", "preflight"}
 }
 
 // Idempotent reports whether the module declares itself idempotent. It answers
@@ -97,6 +97,8 @@ func (m *Module) Execute(ctx context.Context, action string, input executor.Modu
 		return m.schemaSnapshotFull(ctx, input)
 	case "schema_restore":
 		return m.schemaRestore(ctx, input)
+	case "schema_undo":
+		return m.schemaUndo(input)
 	case "preflight":
 		return m.preflight(ctx, input)
 	default:
