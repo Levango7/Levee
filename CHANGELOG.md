@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 修复（D-5 第一刀：MySQL undo 生成）
+
+- 新增 `mysql.schema_undo` 动作：输入前后两份 `SHOW CREATE TABLE` 快照（`args["before"]` / `args["after"]`），输出把 `after` 还原成 `before` 的 `ALTER TABLE` 语句（列增/删/改、索引增/删/改，含主键）。纯计算、不触库、`Changed=false`。这是 D-5「自动生成 undo 对」的第一刀：`schema_snapshot`/`schema_restore` 此前只支持整表重建，本刀补上逐项逆变换。
+- **fail-closed**：外键变更、表选项变更（引擎/字符集/排序规则）、列重排、以及严格解析器读不了的构造一律拒绝并报错，绝不猜 —— 生成的 undo 若静默漏项会让表落在与快照不一致的状态，正是本产品要防的「假成功」。
+- 快照语义按拍板升格为**可还原基准**（D-5 决策①）；本刀先做 MySQL 侧（决策②），PG 侧待基准决策后另做。
+- 同步：`mysql.Actions()`、`Execute` 分发、`internal/dsl` 动作签名、`internal/targetcap` 探针登记、能力计数测试（29→30）。
+
+
 ### 修复（删除投机预留的死符号）
 
 - 删除 5 个带 `//nolint:unused` 投机预留注释、零消费的非导出符号：`cmd_secret.go` 的 `openCredentialStore`（"预留未来 CLI 子命令"）、`reasoning.go` 的 `reasoningTemperature`（"预留温度调优"）、`sandbox_platform.go` 的 `runtimeOS`（"测试桩用"但已无测试桩它）、`web/server.go` 的 `isAPIPath`（"对称 helper"）、`aws_provider.go` 的 `AWSProvider.mu`（"预留并发轮换"）。本仓纪律（D-11/死旋钮）是死代码现在删、git 历史保留、出现具体需求时带证据加回 —— 投机预留正是该纪律要消除的形状。删除后 `staticcheck U1000` 全仓归零。

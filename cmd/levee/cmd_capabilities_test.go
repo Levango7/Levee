@@ -74,7 +74,7 @@ func TestRunCapabilitiesWithEngineEmitsVersionedJSON(t *testing.T) {
 	assert.Equal(t, "systemd", envelope.Data.InitSystem)
 	assert.Equal(t, 9, envelope.Data.Summary.Supported)
 	assert.Equal(t, 1, envelope.Data.Summary.Unknown)
-	assert.Len(t, envelope.Data.Actions, 29)
+	assert.Len(t, envelope.Data.Actions, 30)
 }
 
 func TestRunCapabilitiesHumanAndQuietOutput(t *testing.T) {
@@ -95,7 +95,7 @@ func TestRunCapabilitiesHumanAndQuietOutput(t *testing.T) {
 	optQuiet = true
 	var quiet strings.Builder
 	require.NoError(t, runCapabilitiesWithEngine(context.Background(), dialer, "debian-1", &quiet))
-	assert.Contains(t, quiet.String(), "9/29 supported; 1 unknown")
+	assert.Contains(t, quiet.String(), "9/30 supported; 1 unknown")
 }
 
 func TestRunCapabilitiesRejectsEmptyTargetBeforeDial(t *testing.T) {

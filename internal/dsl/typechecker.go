@@ -511,6 +511,13 @@ var actionSignatures = map[string]map[string]Type{
 		"port":     TypeString{},
 		"user":     TypeString{},
 	},
+	// D-5: diff two SHOW CREATE TABLE snapshots and emit the ALTER
+	// statements that revert `after` back to `before`. Pure computation,
+	// no database access, no credential argument.
+	"mysql.schema_undo": {
+		"before": TypeString{},
+		"after":  TypeString{},
+	},
 	// D-7: live impact preflight (EXPLAIN/estimates on the target, read-only,
 	// fail-closed). No password argument — credentials come from the target's
 	// own client config, same as schema_snapshot.
