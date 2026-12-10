@@ -6,7 +6,7 @@ package grpc
 // 把 L2(plan hash 绑定、审批、分批、验证和回滚)列为当前最高自动化等级,
 // 因此本门禁属于 L2 既有链路, 不提升自动化等级。
 //
-// 三条判据, 全部读持久状态而非本次请求, 因此构造请求无法绕过:
+// 四条判据, 全部读持久状态而非本次请求, 因此构造请求无法绕过:
 //
 //  1. store 不具备治理快照能力时放行 —— 这样的部署不可能产生 AI 提案(它
 //     连快照都存不下), 该 Change 必然来自手工/既有路径; 拒绝反而会误伤
@@ -14,18 +14,24 @@ package grpc
 //  2. 该 change 没有 manifest 时放行 —— 范围是 AI intake, 手工变更与
 //     存量部署不受影响;
 //  3. 有 manifest 时校验未过期 + 审批链已批准、绑定当前 manifest_digest、
-//     且去重后的 approve 人数仍满足快照的最小审批数。
+//     且去重后的 approve 人数仍满足快照的最小审批数;
+//  4. 有 manifest 时还会对验收快照的原始载荷按 apply 时钟重跑契约 parse:
+//     单条证据的过期时间允许早于提案窗口(契约只要求 observed_at <= 提案
+//     expires_at), 因此"manifest 未过期"不蕴含"证据未过期"; 载荷损坏则
+//     fail closed 交给运维。
 //
 // 拒绝一律用 FailedPrecondition 且发生在状态 CAS 之前: 被拒的 apply 不改
 // 变运行态, 这与计划哈希校验、状态守卫的相对位置一致。
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	aichange "github.com/nexus/levee/contracts/ai-change/v1"
 	"github.com/nexus/levee/internal/approval"
 	"github.com/nexus/levee/internal/state"
 	"github.com/nexus/levee/internal/tenant"
@@ -134,6 +140,37 @@ func (s *ChangeService) verifyAIProposalGovernance(ctx context.Context, run *sta
 				"bound to manifest %s but only %d are recorded: pending or stale-digest "+
 				"approvals do not count; re-approve under the current revision",
 			m.MinApprovers, shortDigest(m.ManifestDigest), bestApprovers)
+	}
+
+	// 4. 证据仍满足策略(契约 §6.2 第三项): manifest 的过期时间取自提案
+	// 自身窗口(aiProposalManifestExpiry), 而单条证据的 ExpiresAt 允许早于
+	// 提案窗口到期, 所以 manifest 未过期不代表证据未过期。对验收快照的
+	// 原始载荷按当前时钟重跑 parse, 让证据过期/提案窗口失效在执行前现形;
+	// 载荷损坏则是存储层故障, fail closed 让运维去查, 而不是放行一次
+	// 无法复核治理输入的执行。能力缺失放行的理由与判据 1 相同: 能存下
+	// manifest 的 store 必然走过 intake, 反之缺验收能力的部署不可能产生
+	// 本快照。
+	acceptanceStore, ok := s.store.(state.ProposalAcceptanceStore)
+	if !ok {
+		return nil
+	}
+	record, err := acceptanceStore.GetProposalAcceptance(ctx, tenantID, m.ProposalID, m.Revision)
+	if err != nil {
+		return status.Errorf(codes.Internal, "read accepted AI proposal payload: %v", err)
+	}
+	if _, perr := aichange.ParseChangeProposalForLEVEE([]byte(record.ProposalPayload), time.Now().UTC()); perr != nil {
+		switch {
+		case errors.Is(perr, aichange.ErrEvidenceExpired):
+			return status.Errorf(codes.FailedPrecondition,
+				"AI proposal evidence expired: the evidence bound to this governance snapshot "+
+					"is no longer current; re-plan and re-approve before applying")
+		case errors.Is(perr, aichange.ErrProposalExpired):
+			return status.Errorf(codes.FailedPrecondition,
+				"AI proposal validity window lapsed: the accepted proposal is no longer within "+
+					"its declared window; re-plan and re-approve before applying")
+		default:
+			return status.Errorf(codes.Internal, "stored AI proposal payload no longer parses: %v", perr)
+		}
 	}
 
 	return nil
