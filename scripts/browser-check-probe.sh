@@ -11,6 +11,12 @@
 #   模式 B：`puppeteer.launch` 等不到 Chrome 的 WS 端点——**Chrome 进程本身
 #           没起来**，无截图、无 settle note，从 "launching Chrome" 到作业结束
 #           仅 38 秒。
+#   模式 C：键盘路径断言失败——`j` 画出了行光标，但 `Enter` 30 秒内没有导航到
+#           详情页（2026-12-09 首次实证，chrome on windows-latest，job
+#           148155582716）。它不经过 waitForSettled，所以没有 settle note；
+#           证据是 browser-check 自己打印的 `keyboard diagnosis` 行（cursor 数、
+#           activeElement、是否有 el-overlay、页面文本）。单列一类，否则它会被
+#           混进 assert_failures 误读成「新回归」。
 #
 # 探针要做的事：
 #
@@ -128,6 +134,7 @@ echo "browser-check probe: browser=${BROWSER} runs=${RUNS} dir=${PROBE_DIR}"
 failed_runs=()
 launch_failures=0
 settle_failures=0
+keyboard_failures=0
 assert_failures=0
 env_failures=0
 
@@ -159,6 +166,10 @@ for i in $(seq 1 "$RUNS"); do
       launch_failures=$((launch_failures + 1))
     elif grep -qs "settle timeout after" "$log"; then
       settle_failures=$((settle_failures + 1))
+    elif grep -qs "FAIL Enter opens the cursor row" "$log"; then
+      # 模式 C 的判据刻意带 FAIL 前缀：测试名本身也含 "Enter opens the cursor
+      # row"，裸匹配会把通过该断言的日志也算成复发。
+      keyboard_failures=$((keyboard_failures + 1))
     elif grep -qs "puppeteer-core not found\|no chrome found\|no firefox found" "$log"; then
       # 探针自己的运行环境缺东西（没装 puppeteer-core / 机器上没有浏览器）。
       # 那不是控制台的回归，也不是这个偶发问题的复发——把它算成「断言失败」
@@ -177,6 +188,7 @@ summary="${PROBE_DIR}/summary.txt"
   echo "failed_runs=${failed_runs[*]:-none}"
   echo "launch_failures=${launch_failures}"
   echo "settle_failures=${settle_failures}"
+  echo "keyboard_failures=${keyboard_failures}"
   echo "assert_failures=${assert_failures}"
   echo "env_failures=${env_failures}"
   # 一轮都没红不等于「今天稳」：也可能是这一轮根本没跑到断言（例如页面全空）。

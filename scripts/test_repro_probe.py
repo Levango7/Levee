@@ -25,6 +25,8 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 WORKFLOW = REPO / ".github" / "workflows" / "repro-probe.yml"
 CALENDAR_PROBE = REPO / "scripts" / "calendar-repro-probe.sh"
 BROWSER_PROBE = REPO / "scripts" / "browser-check-probe.sh"
+BROWSER_CHECK = REPO / "web" / "scripts" / "browser-check.mjs"
+REPRO_DOC = REPO / "docs" / "repro-probes.md"
 CI_WORKFLOW = REPO / ".github" / "workflows" / "ci.yml"
 
 
@@ -169,6 +171,7 @@ class ReproProbeScriptsTest(unittest.TestCase):
         self.assertIn("run-${i}", text)
         self.assertIn("settle_failures", text)
         self.assertIn("launch_failures", text)
+        self.assertIn("keyboard_failures", text)
 
     def test_browser_probe_points_the_frontend_at_the_mock_gateway(self) -> None:
         # 实跑教训（2026-11-16）：漏了这一行，前端会代理到一个不存在的
@@ -206,6 +209,38 @@ class ReproProbeScriptsTest(unittest.TestCase):
                          "bare 'settle' matches ordinary assertion logs and misclassifies them as mode A")
         self.assertIn('grep -qs "settle timeout after" "$log"', body,
                       "mode A must be identified by the settleDiagnosis line, not any mention of settle")
+
+    def test_browser_probe_classifies_keyboard_mode_separately(self) -> None:
+        """模式 C（Enter 未导航）必须单列，不能落进 assert_failures。
+
+        assert_failures 的语义是「已登记偶发之外的新回归」；C 已经实证过一次，
+        混进去会让下一次复发被读成新缺陷，也会丢掉它的频率统计。
+        """
+        text = BROWSER_PROBE.read_text(encoding="utf-8")
+        body = text.split('for i in $(seq 1 "$RUNS"); do', 1)[1]
+        self.assertIn('grep -qs "FAIL Enter opens the cursor row" "$log"', body,
+                      "mode C must match the FAIL line, not the test name (which also appears on pass)")
+        self.assertLess(body.index("FAIL Enter opens the cursor row"),
+                        body.index("assert_failures=$((assert_failures + 1))"),
+                        "mode C must be classified before the generic assert bucket")
+        self.assertIn("keyboard_failures=${keyboard_failures}", text,
+                      "the summary must report mode C separately")
+
+    def test_browser_check_logs_keyboard_diagnosis_on_enter_failure(self) -> None:
+        text = BROWSER_CHECK.read_text(encoding="utf-8")
+        self.assertIn("if (!onDetail)", text,
+                      "the diagnosis belongs to the failing branch, not to every run")
+        self.assertIn("keyboard diagnosis", text)
+        for token in ("lv-row-cursor", "activeElement", "el-overlay", "innerText"):
+            self.assertIn(token, text,
+                          f"keyboard diagnosis must include {token} to distinguish the causes")
+
+    def test_repro_doc_registers_three_modes(self) -> None:
+        text = REPRO_DOC.read_text(encoding="utf-8")
+        self.assertIn("三个模式", text)
+        self.assertIn("keyboard_failures", text)
+        self.assertIn("FAIL Enter opens the cursor row", text)
+        self.assertIn("keyboard diagnosis", text)
 
     def test_browser_probe_fails_loudly_when_it_reproduces(self) -> None:
         text = BROWSER_PROBE.read_text(encoding="utf-8")
