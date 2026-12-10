@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 安全（Go 1.26.12 + x/net v0.64.0：收口新标准库与 idna 公告）
+
+- `govulncheck` 在 master 新报 5 条标准库公告 GO-2026-7052 / 7051 / 7049 / 7039 / 7037（均 fixed in go1.26.12），使 CI 的 `govulncheck` 与聚合门转红。`go.mod` 的 `go` 指令 1.26.11→1.26.12；同一轮 `golang.org/x/net` v0.63.0→v0.64.0（修复 idna 公告），`golang.org/x/crypto` 随依赖升到 v0.60.0。
+- 本机用 go1.26.12 验证：`go build ./...` rc=0，`govulncheck ./...` 输出 `No vulnerabilities found`（0 个可达漏洞；另有 1 个仅存在于依赖图、代码不可达）。
+- 同轮 `trivy` 腿的红是 Docker 构建中 `go mod download` 访问 proxy.golang.org 的 stream error（`INTERNAL_ERROR`），不是镜像 CVE；随本轮 CI 重跑验证，不引入扫描豁免。
+
 ### 安全（AI 提案审批绑定 manifest_digest + PG v14 迁移补齐）
 
 - 审批链新增 `manifest_digest` 绑定：intake 写入治理快照后，把 digest 绑定到 PlanChange 刚创建的 Pending 审批链（只填空 digest，已批准/旧 revision 的链不被追溯改写）；apply 门只统计 `approved`、且 `plan_hash` 与 `manifest_digest` 都匹配当前快照的链，并按链内去重后的 approve 人数计票。pending/rejected/expired、空 digest、旧 digest、以及快照绑定的计划已被替换的情况一律拒绝。
