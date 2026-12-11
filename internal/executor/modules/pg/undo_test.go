@@ -92,3 +92,91 @@ func TestSchemaUndoActionRequiresBeforeAndAfter(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "after")
 }
+
+// snapshotWithCols builds a one-table pg_dump-style
+// snapshot whose CREATE TABLE body is the given column
+// definitions, so a test can isolate one column change.
+func snapshotWithCols(cols string) string {
+	return "SET default_table_access_method = heap;\n" +
+		"\nCREATE TABLE public.users (\n" +
+		"    " + cols + "\n" +
+		");\n"
+}
+
+func TestGeneratePGUndoNotNullAdded(t *testing.T) {
+	// after made the column NOT NULL; the undo relaxes it.
+	ddl, err := GeneratePGUndo(
+		snapshotWithCols("id integer NOT NULL,\n    name text"),
+		snapshotWithCols("id integer NOT NULL,\n    name text NOT NULL"))
+	require.NoError(t, err)
+	require.Len(t, ddl, 1)
+	assert.Equal(t, "ALTER TABLE public.users ALTER COLUMN name DROP NOT NULL;", ddl[0])
+}
+
+func TestGeneratePGUndoNotNullDropped(t *testing.T) {
+	// after dropped NOT NULL; the undo restores it.
+	ddl, err := GeneratePGUndo(
+		snapshotWithCols("id integer NOT NULL,\n    name text NOT NULL"),
+		snapshotWithCols("id integer NOT NULL,\n    name text"))
+	require.NoError(t, err)
+	require.Len(t, ddl, 1)
+	assert.Equal(t, "ALTER TABLE public.users ALTER COLUMN name SET NOT NULL;", ddl[0])
+}
+
+func TestGeneratePGUndoDefaultChanged(t *testing.T) {
+	ddl, err := GeneratePGUndo(
+		snapshotWithCols("id integer NOT NULL,\n    name text DEFAULT 'anon'::text"),
+		snapshotWithCols("id integer NOT NULL,\n    name text DEFAULT 'x'::text"))
+	require.NoError(t, err)
+	require.Len(t, ddl, 1)
+	assert.Equal(t, "ALTER TABLE public.users ALTER COLUMN name SET DEFAULT 'anon'::text;", ddl[0])
+}
+
+func TestGeneratePGUndoDefaultAdded(t *testing.T) {
+	// after gained a default; the undo removes it.
+	ddl, err := GeneratePGUndo(
+		snapshotWithCols("id integer NOT NULL,\n    name text"),
+		snapshotWithCols("id integer NOT NULL,\n    name text DEFAULT 'x'::text"))
+	require.NoError(t, err)
+	require.Len(t, ddl, 1)
+	assert.Equal(t, "ALTER TABLE public.users ALTER COLUMN name DROP DEFAULT;", ddl[0])
+}
+
+func TestGeneratePGUndoDefaultRemoved(t *testing.T) {
+	// after lost the default; the undo restores it.
+	ddl, err := GeneratePGUndo(
+		snapshotWithCols("id integer NOT NULL,\n    name text DEFAULT 'anon'::text"),
+		snapshotWithCols("id integer NOT NULL,\n    name text"))
+	require.NoError(t, err)
+	require.Len(t, ddl, 1)
+	assert.Equal(t, "ALTER TABLE public.users ALTER COLUMN name SET DEFAULT 'anon'::text;", ddl[0])
+}
+
+func TestGeneratePGUndoNotNullAndDefaultTogether(t *testing.T) {
+	ddl, err := GeneratePGUndo(
+		snapshotWithCols("id integer NOT NULL,\n    name text DEFAULT 'anon'::text NOT NULL"),
+		snapshotWithCols("id integer NOT NULL,\n    name text DEFAULT 'x'::text"))
+	require.NoError(t, err)
+	require.Len(t, ddl, 2)
+	assert.Equal(t, "ALTER TABLE public.users ALTER COLUMN name SET DEFAULT 'anon'::text;", ddl[0])
+	assert.Equal(t, "ALTER TABLE public.users ALTER COLUMN name SET NOT NULL;", ddl[1])
+}
+
+func TestGeneratePGUndoColumnConstraintChangeRefused(t *testing.T) {
+	// A PRIMARY KEY constraint is not in the reversible subset.
+	_, err := GeneratePGUndo(
+		snapshotWithCols("id integer NOT NULL,\n    name text"),
+		snapshotWithCols("id integer NOT NULL,\n    name text PRIMARY KEY"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not in the safe subset")
+}
+
+func TestGeneratePGUndoColumnCollateChangeRefused(t *testing.T) {
+	// A collation change lands in the "other" constraint text
+	// and is refused, not guessed.
+	_, err := GeneratePGUndo(
+		snapshotWithCols("id integer NOT NULL,\n    name text"),
+		snapshotWithCols("id integer NOT NULL,\n    name text COLLATE pg_catalog.\"C\""))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not in the safe subset")
+}

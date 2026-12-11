@@ -8,14 +8,14 @@ package pg
 // reverse ALTERs for a table that still exists.
 //
 // The generator is pure computation: it touches no database. It
-// is fail-closed by design — only the column add/drop and index
-// add/drop subsets are inverted; anything else (column type,
-// nullability, default or constraint changes, sequences,
-// partitions, table-level changes, ALTER/DROP statements) is
-// refused, never guessed. A reverse ALTER that silently misses a
-// change would leave the table in a state that differs from the
-// snapshot — the exact fake success this product exists to
-// prevent.
+// is fail-closed by design — only the column add/drop, index
+// add/drop, and the in-place column nullability/default subsets
+// are inverted; anything else (column type changes, constraint
+// changes, sequences, partitions, table-level changes,
+// ALTER/DROP statements) is refused, never guessed. A reverse
+// ALTER that silently misses a change would leave the table in a
+// state that differs from the snapshot — the exact fake success
+// this product exists to prevent.
 
 import (
 	"encoding/json"
@@ -88,8 +88,9 @@ func GeneratePGUndo(before, after string) ([]string, error) {
 	var ddl []string
 	// Columns: added in after -> DROP; dropped in after -> ADD
 	// with the before definition. A shared column whose
-	// definition changed is refused (type/nullability/default
-	// inversion is not in the safe subset).
+	// definition changed is reverted in place for the safe
+	// subset (nullability, default); type and constraint
+	// changes are refused.
 	for name := range afterCols {
 		if _, ok := beforeCols[name]; !ok {
 			ddl = append(ddl, fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s;", table, name))
@@ -101,9 +102,22 @@ func GeneratePGUndo(before, after string) ([]string, error) {
 			ddl = append(ddl, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s;", table, def))
 			continue
 		}
-		if normalizeDumpText(def) != normalizeDumpText(afterDef) {
-			return nil, fmt.Errorf("pg.schema_undo: column %q definition changed (%q -> %q); type/nullability/default inversion is not in the safe subset — author the undo manually", name, def, afterDef)
+		if normalizeDumpText(def) == normalizeDumpText(afterDef) {
+			continue
 		}
+		beforeSpec, err := parseColumnDef(def)
+		if err != nil {
+			return nil, fmt.Errorf("pg.schema_undo: column %q: %w", name, err)
+		}
+		afterSpec, err := parseColumnDef(afterDef)
+		if err != nil {
+			return nil, fmt.Errorf("pg.schema_undo: column %q: %w", name, err)
+		}
+		rev, err := columnReverseDDL(table, beforeSpec, afterSpec)
+		if err != nil {
+			return nil, fmt.Errorf("pg.schema_undo: column %q definition changed: %w", name, err)
+		}
+		ddl = append(ddl, rev...)
 	}
 	// Indexes: added in after -> DROP; dropped in after -> CREATE
 	// with the before statement.
@@ -215,6 +229,180 @@ func columnDefText(createText, column string) string {
 		}
 	}
 	return ""
+}
+
+// columnSpec is the structured form of one column
+// definition: its type, nullability, default expression,
+// and every remaining constraint. Only nullability and
+// default are in the reversible subset; type and the
+// "other" constraint text are compared and refused on
+// change.
+type columnSpec struct {
+	name        string
+	typeText    string
+	notNull     bool
+	defaultText string
+	otherText   string
+}
+
+// constraintKeywords are the top-level words that end a
+// column's type and begin a constraint clause (or the
+// DEFAULT expression's end).
+var constraintKeywords = map[string]bool{
+	"NOT": true, "NULL": true, "DEFAULT": true,
+	"PRIMARY": true, "UNIQUE": true, "CHECK": true,
+	"REFERENCES": true, "CONSTRAINT": true, "COLLATE": true,
+	"GENERATED": true, "IDENTITY": true,
+}
+
+// parseColumnDef splits a single column-definition text
+// (as it appears inside a pg_dump CREATE TABLE body,
+// without the trailing comma) into its structured parts.
+// It is a token scan, not a full grammar: the type is the
+// run of tokens before the first constraint keyword, and
+// anything after nullability/default that this parser does
+// not name lands in otherText so a change there is refused
+// rather than mis-inverted.
+func parseColumnDef(def string) (columnSpec, error) {
+	tokens := splitDefTokens(def)
+	if len(tokens) == 0 {
+		return columnSpec{}, fmt.Errorf("empty column definition")
+	}
+	spec := columnSpec{name: tokens[0]}
+	i := 1
+	for i < len(tokens) && !constraintKeywords[strings.ToUpper(tokens[i])] {
+		spec.typeText += tokens[i] + " "
+		i++
+	}
+	spec.typeText = normalizeDumpText(spec.typeText)
+	var other []string
+	for i < len(tokens) {
+		switch strings.ToUpper(tokens[i]) {
+		case "NOT":
+			if i+1 < len(tokens) && strings.ToUpper(tokens[i+1]) == "NULL" {
+				spec.notNull = true
+				i += 2
+				continue
+			}
+			other = append(other, tokens[i:]...)
+			i = len(tokens)
+		case "NULL":
+			spec.notNull = false
+			i++
+		case "DEFAULT":
+			i++
+			var expr []string
+			if i < len(tokens) {
+				expr = append(expr, tokens[i])
+				i++
+			}
+			for i < len(tokens) && !constraintKeywords[strings.ToUpper(tokens[i])] {
+				expr = append(expr, tokens[i])
+				i++
+			}
+			spec.defaultText = normalizeDumpText(strings.Join(expr, " "))
+		case "COLLATE":
+			other = append(other, tokens[i])
+			i++
+			if i < len(tokens) {
+				other = append(other, tokens[i])
+				i++
+			}
+		default:
+			other = append(other, tokens[i:]...)
+			i = len(tokens)
+		}
+	}
+	spec.otherText = normalizeDumpText(strings.Join(other, " "))
+	return spec, nil
+}
+
+// splitDefTokens splits a column-definition body into
+// top-level whitespace-separated tokens, keeping quoted
+// strings/identifiers and parenthesized groups intact so
+// a DEFAULT expression such as (now() + interval '1 day')
+// stays one unit.
+func splitDefTokens(s string) []string {
+	var out []string
+	var cur strings.Builder
+	depth := 0
+	inStr := false
+	inIdent := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case inStr:
+			cur.WriteByte(c)
+			if c == '\'' {
+				inStr = false
+			}
+		case inIdent:
+			cur.WriteByte(c)
+			if c == '"' {
+				inIdent = false
+			}
+		case c == '\'':
+			inStr = true
+			cur.WriteByte(c)
+		case c == '"':
+			inIdent = true
+			cur.WriteByte(c)
+		case c == '(':
+			depth++
+			cur.WriteByte(c)
+		case c == ')':
+			depth--
+			cur.WriteByte(c)
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
+			if depth == 0 {
+				if cur.Len() > 0 {
+					out = append(out, cur.String())
+					cur.Reset()
+				}
+			} else {
+				cur.WriteByte(c)
+			}
+		default:
+			cur.WriteByte(c)
+		}
+	}
+	if cur.Len() > 0 {
+		out = append(out, cur.String())
+	}
+	return out
+}
+
+// columnReverseDDL returns the ALTER statements that revert
+// a shared column from its after definition back to its
+// before definition. Only nullability and default changes
+// are inverted; a type change or any other constraint
+// change is refused so a lossy or table-rewriting reversal
+// is never guessed.
+func columnReverseDDL(table string, before, after columnSpec) ([]string, error) {
+	if before.typeText != after.typeText {
+		return nil, fmt.Errorf("column %q type changed (%q -> %q); type inversion is not in the safe subset — author the undo manually", before.name, before.typeText, after.typeText)
+	}
+	if before.otherText != after.otherText {
+		return nil, fmt.Errorf("column %q constraint changed (%q -> %q); constraint inversion is not in the safe subset — author the undo manually", before.name, before.otherText, after.otherText)
+	}
+	var ddl []string
+	// Default first, then nullability; fixed order keeps
+	// output deterministic.
+	if before.defaultText != after.defaultText {
+		if before.defaultText == "" {
+			ddl = append(ddl, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s DROP DEFAULT;", table, before.name))
+		} else {
+			ddl = append(ddl, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s SET DEFAULT %s;", table, before.name, before.defaultText))
+		}
+	}
+	if before.notNull != after.notNull {
+		if before.notNull {
+			ddl = append(ddl, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s SET NOT NULL;", table, before.name))
+		} else {
+			ddl = append(ddl, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s DROP NOT NULL;", table, before.name))
+		}
+	}
+	return ddl, nil
 }
 
 // lastMatchingParen returns the index of the ')' matching the
