@@ -579,6 +579,18 @@ var actionSignatures = map[string]map[string]Type{
 		"port":     TypeString{},
 		"user":     TypeString{},
 	},
+	// D-5 slice 2: generate the reverse DDL from the before/after
+	// pair and apply it through raw psql in one transaction. The
+	// only input is generator output, so the destructive guard's
+	// boundary (no author-supplied DROP INDEX) is preserved.
+	"pg.schema_undo_apply": {
+		"before":   TypeString{},
+		"after":    TypeString{},
+		"database": TypeString{},
+		"host":     TypeString{},
+		"port":     TypeString{},
+		"user":     TypeString{},
+	},
 	"pg.preflight": {
 		"tables":   TypeList{ElementType: TypeString{}},
 		"schema":   TypeString{},

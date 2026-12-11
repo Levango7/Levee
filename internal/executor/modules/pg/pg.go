@@ -37,6 +37,15 @@
 //     absent, then verifies a fresh dump. It never restores rows or overwrites
 //     an existing relation.
 //
+//   - schema_undo / schema_undo_apply: the in-place recovery path for a
+//     relation that still exists. schema_undo diffs two snapshots and returns
+//     the reverse DDL (pure computation); schema_undo_apply takes the same
+//     pair and runs the generated DDL through raw psql in one transaction.
+//     It exists because the generated undo contains DROP INDEX, which
+//     pg.query's destructive guard rejects — and it only ever executes
+//     generator output, never author-supplied SQL, so the guard's boundary
+//     is preserved.
+//
 // Credentials: the module NEVER accepts a password argument. The design's
 // security note is that credentials do not travel on a command line, and the
 // only way to honour that over a shell channel is to let the target's own
@@ -74,7 +83,7 @@ func (Module) Name() string { return "pg" }
 
 // Actions lists the verbs this module supports.
 func (Module) Actions() []string {
-	return []string{"query", "schema_snapshot", "schema_snapshot_ddl", "schema_snapshot_full", "schema_restore", "schema_undo", "preflight"}
+	return []string{"query", "schema_snapshot", "schema_snapshot_ddl", "schema_snapshot_full", "schema_restore", "schema_undo", "schema_undo_apply", "preflight"}
 }
 
 // Idempotent reports whether the module declares itself idempotent. It answers
@@ -99,6 +108,8 @@ func (m *Module) Execute(ctx context.Context, action string, input executor.Modu
 		return m.schemaRestore(ctx, input)
 	case "schema_undo":
 		return m.schemaUndo(input)
+	case "schema_undo_apply":
+		return m.schemaUndoApply(ctx, input)
 	case "preflight":
 		return m.preflight(ctx, input)
 	default:

@@ -29,7 +29,7 @@ levee capabilities db01.prod --json
 - `package_manager`：apt/dnf/yum/apk 的实际探测结果；
 - `init_system`：systemd/sysvinit 或未探测到；
 - `tools`：psql、pg_dump、mysql、pt-online-schema-change 版本；
-- `actions`：31 个动作的 `supported/unsupported/unknown + reason`；
+- `actions`：32 个动作的 `supported/unsupported/unknown + reason`；
 - `summary`：三类计数，unknown 不会被算作支持。
 
 命令不支持 `--remote`：它刻意探测本地 inventory 对应的真实通道，避免把远端配置和本机执行环境混为一谈。
