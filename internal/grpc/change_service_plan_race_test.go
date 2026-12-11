@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/nexus/levee/internal/approval"
 	"github.com/nexus/levee/internal/grpc/pb"
 	"github.com/nexus/levee/internal/plan"
 	"github.com/nexus/levee/internal/runstatus"
@@ -211,4 +212,35 @@ func TestPlanChangeTierWriteDoesNotClobberRetryStatus(t *testing.T) {
 	require.NoError(t, gerr)
 	assert.Equal(t, runstatus.StatusRunning, run.Status, "the tier write must not resurrect the stale status")
 	assert.Equal(t, "standard", run.ApprovalLevel)
+}
+
+func TestRetryRequiresApprovalForCurrentPlan(t *testing.T) {
+	store := newTestStore(t)
+	now := time.Now().UTC()
+	require.NoError(t, store.CreateRun(context.Background(), &state.Run{
+		ID: "run-retry-approval", WorkflowName: "wf", Status: runstatus.StatusFailed,
+		Creator: "alice", CreatedAt: now, UpdatedAt: now,
+		PlanHash: "plan-v2", PlanJSON: "{}",
+	}))
+	// An approved row signed for the PREVIOUS plan must not authorise a retry
+	// of the newly persisted plan.
+	require.NoError(t, store.CreateApproval(context.Background(), &state.Approval{
+		ID: "ap-retry-old", RunID: "run-retry-approval", Level: "high",
+		Status: "approved", PlanHash: "plan-v1",
+	}))
+
+	retries := 0
+	engine := &EngineAdapter{Retry: func(context.Context, string, bool, []string) error {
+		retries++
+		return nil
+	}}
+	svc := NewChangeService(store, engine, approval.NewService(&kickoffStoreAdapter{store: store}), nil)
+
+	_, err := svc.RetryChange(context.Background(), &pb.RetryRequest{
+		ChangeId: "run-retry-approval", TargetHosts: []string{"web-1"},
+	})
+	require.Error(t, err)
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	assert.Contains(t, err.Error(), "no approved approval matching the current plan")
+	assert.Zero(t, retries, "the engine must not run a plan with no matching approval")
 }

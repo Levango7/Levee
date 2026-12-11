@@ -2516,6 +2516,13 @@ func (s *ChangeService) RetryChange(ctx context.Context, req *pb.RetryRequest) (
 		if err := s.verifyAIProposalGovernance(ctx, run); err != nil {
 			return nil, err
 		}
+		// Retry executes the stored artifact without the apply status path;
+		// bind it to an approved row for THIS plan hash. A re-plan of a
+		// failed run leaves status failed, so without this gate a retry could
+		// run the new, still-pending artifact.
+		if err := s.requireApprovedPlan(ctx, run); err != nil {
+			return nil, err
+		}
 		// Non-replan executes the stored artifact; pin it to the hash this
 		// path just gated. (A replan mints a new artifact and checks its own
 		// approval, so it must not be pinned to the old hash.)
@@ -2670,6 +2677,9 @@ func (s *ChangeService) RetryHost(ctx context.Context, req *pb.RetryHostRequest)
 	// Same governance gate as RetryChange: this path executes the stored plan
 	// for a host subset without passing through ApplyChange's guards.
 	if err := s.verifyAIProposalGovernance(ctx, run); err != nil {
+		return nil, err
+	}
+	if err := s.requireApprovedPlan(ctx, run); err != nil {
 		return nil, err
 	}
 	ctx = plan.WithExpectedPlanHash(ctx, run.PlanHash)
@@ -3075,6 +3085,38 @@ func (s *ChangeService) SettleApproval(ctx context.Context, runID string) (Settl
 		// Only expired/superseded rows: nothing decidable.
 		return SettleExpired, nil
 	}
+}
+
+// requireApprovedPlan is the retry-side twin of ApplyChange's approval/plan
+// binding. A retry executes the stored artifact without going through the
+// apply status guard, so it must still prove that an approved row attests to
+// the CURRENT plan hash. Without this, a re-plan of a failed run could be
+// executed by retry before the new plan is approved. The legacy empty-hash
+// rule stays compatible and is logged, matching apply.
+func (s *ChangeService) requireApprovedPlan(ctx context.Context, run *state.Run) error {
+	if s.approval == nil || run == nil {
+		return nil
+	}
+	approvals, err := s.store.ListApprovals(ctx, state.ApprovalFilter{RunID: run.ID, Status: "approved"})
+	if err != nil {
+		return status.Errorf(codes.Internal, "list approvals: %v", err)
+	}
+	matched, legacy := false, false
+	for _, a := range approvals {
+		if ok, lg := approvalPlanMatch(a, run.PlanHash); ok {
+			matched, legacy = true, lg
+			break
+		}
+	}
+	if !matched {
+		return status.Errorf(codes.FailedPrecondition,
+			"change %q has no approved approval matching the current plan version %q; approve the current plan before retrying",
+			run.ID, run.PlanHash)
+	}
+	if legacy {
+		log.Warn("retry: authorising via legacy (empty plan_hash) approval; no plan binding", "run_id", run.ID)
+	}
+	return nil
 }
 
 // approvalPlanMatch reports whether an approval row authorises the given plan
