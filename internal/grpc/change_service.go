@@ -709,6 +709,45 @@ func (s *ChangeService) CloneChange(ctx context.Context, req *pb.CloneChangeRequ
 // it. When the EngineAdapter is configured, it delegates to
 // EngineAdapter.Plan; otherwise it returns a minimal placeholder plan
 // derived from the stored run metadata.
+// precheckPlanChange applies the three "may this request touch the plan"
+// preconditions: policy, in-flight state, and frozen targets. Kept out of
+// PlanChange to preserve its cyclomatic budget.
+func (s *ChangeService) precheckPlanChange(ctx context.Context, run *state.Run, req *pb.PlanChangeRequest) error {
+	// Policy first, exactly like apply: `plan` is a write. It persists the
+	// canonical plan on the run, kicks off (or supersedes) the approval
+	// chain, and re-planning an approved change resets it to draft. Leaving
+	// this RPC ungated let any authenticated caller undo somebody else's
+	// approval by asking for a fresh plan.
+	if err := s.authorize(ctx, run, permission.ActionPlan, "plan"); err != nil {
+		return err
+	}
+	// A plan is the artifact an execution is pinned to. Re-planning an
+	// in-flight run would swap it under the executor.
+	if err := rejectInFlightReplan(run, req.GetChangeId()); err != nil {
+		return err
+	}
+	// Frozen-target guard (first enforcement point): planning against a
+	// frozen host is rejected up front. Execution-time re-validation lives
+	// in the engine's host guard.
+	if err := inventory.ValidateNotFrozen(ctx, s.store, req.GetTargetHosts()); err != nil {
+		return status.Errorf(codes.FailedPrecondition, "%v", err)
+	}
+	return nil
+}
+
+// rejectInFlightReplan keeps re-planning from swapping the artifact under an
+// executing run. Kept out of PlanChange so the house cyclomatic budget stays
+// intact.
+func rejectInFlightReplan(run *state.Run, changeID string) error {
+	switch run.Status {
+	case runstatus.StatusRunning, runstatus.StatusPaused, runstatus.StatusRollingBackLegacy:
+		return status.Errorf(codes.FailedPrecondition,
+			"cannot re-plan change %q while it is %q: the execution is pinned to the approved plan",
+			changeID, run.Status)
+	}
+	return nil
+}
+
 func (s *ChangeService) PlanChange(ctx context.Context, req *pb.PlanChangeRequest) (*pb.Plan, error) {
 	if s.store == nil {
 		return nil, status.Error(codes.Internal, "store not configured")
@@ -722,21 +761,11 @@ func (s *ChangeService) PlanChange(ctx context.Context, req *pb.PlanChangeReques
 		return nil, status.Errorf(codes.NotFound, "change %q not found", req.GetChangeId())
 	}
 
-	// Policy first, exactly like apply: `plan` is a write. It persists the
-	// canonical plan on the run, it kicks off (or supersedes) the approval
-	// chain, and re-planning an already-approved change resets it to draft.
-	// Leaving this RPC ungated meant any authenticated caller could undo
-	// somebody else's approval by asking for a fresh plan.
-	if err := s.authorize(ctx, run, permission.ActionPlan, "plan"); err != nil {
+	// Policy and state preconditions: see precheckPlanChange. They are kept
+	// together because all three answer "may this request touch the plan at
+	// all", before any artifact work happens.
+	if err := s.precheckPlanChange(ctx, run, req); err != nil {
 		return nil, err
-	}
-
-	// Frozen-target guard (first enforcement point): planning against a
-	// frozen host is rejected up front. Execution-time re-validation lives
-	// in the engine's host guard (ClosureRunner.WithHostGuard), which fires
-	// between target collection and lock acquisition.
-	if err := inventory.ValidateNotFrozen(ctx, s.store, req.GetTargetHosts()); err != nil {
-		return nil, status.Errorf(codes.FailedPrecondition, "%v", err)
 	}
 
 	// Delegate to the engine when available.
@@ -781,6 +810,27 @@ func (s *ChangeService) PlanChange(ctx context.Context, req *pb.PlanChangeReques
 		if planMsg != nil && stored != nil && stored.JSON != "" && !req.GetDryRun() {
 			prevHash := run.PlanHash
 			now := time.Now().UTC()
+			// Approval binding (D-1 v2): an approval attests to a specific
+			// plan. When a NEW plan is persisted on an already-approved run,
+			// the approval no longer applies. The reset CAS must run BEFORE
+			// the plan write: if a concurrent apply wins approved->running,
+			// the CAS loses and we abort without touching the artifact. The
+			// old order wrote the new plan first, then lost the reset CAS —
+			// leaving a running run whose persisted plan was never approved.
+			if run.Status == runstatus.StatusApproved && stored.Hash != "" && stored.Hash != prevHash {
+				if ok, cerr := s.store.UpdateRunApprovalStatusIf(ctx, req.GetChangeId(),
+					runstatus.StatusApproved, runstatus.StatusDraft, state.ApprovalStatusPending, now); cerr != nil {
+					return nil, status.Errorf(codes.Internal, "reset run to draft after re-plan: %v", cerr)
+				} else if !ok {
+					return nil, status.Errorf(codes.FailedPrecondition,
+						"change %q left approved state while re-planning; the new plan was not persisted",
+						req.GetChangeId())
+				}
+				// Mirror the CAS outcome onto the in-memory run so the
+				// kickoff below cannot write the stale 'approved' back.
+				run.Status = runstatus.StatusDraft
+				run.ApprovalStatus = state.ApprovalStatusPending
+			}
 			// A targeted plan write: unlike a full-row UpdateRun it never
 			// touches status/approval_status, so persisting the new plan can
 			// not clobber a concurrent transition (settlement or apply that
@@ -837,32 +887,6 @@ func (s *ChangeService) PlanChange(ctx context.Context, req *pb.PlanChangeReques
 					if err := s.store.UpdateRun(ctx, run); err != nil {
 						return nil, status.Errorf(codes.Internal, "record approval tier: %v", err)
 					}
-				}
-			}
-			// Approval binding (D-1 v2): an approval attests to a specific
-			// plan (PlanHash). When a NEW plan (different hash) is persisted
-			// on a run that was already approved, that approval is no longer
-			// valid — the run is sent back to draft/pending so it cannot be
-			// applied until the new plan is approved. Terminal runs are left
-			// untouched (re-planning a completed/failed run is a retry, not a
-			// re-approval gate).
-			// Both the comparison and the CAS `from` go through runstatus:
-			// this one call mixes three spellings of the same idea
-			// (literal from + constant to), and a CAS whose `from` is a
-			// hand-spelled literal stops matching every row the day the
-			// constant is renamed — the re-plan then "succeeds" while the
-			// approval reset silently never happens.
-			if run.Status == runstatus.StatusApproved && stored.Hash != "" && stored.Hash != prevHash {
-				if ok, cerr := s.store.UpdateRunApprovalStatusIf(ctx, req.GetChangeId(), runstatus.StatusApproved, runstatus.StatusDraft, state.ApprovalStatusPending, now); cerr != nil {
-					return nil, status.Errorf(codes.Internal, "reset run to draft after re-plan: %v", cerr)
-				} else if !ok {
-					log.Warn("re-plan: run status changed concurrently before approval reset", "run_id", req.GetChangeId())
-				} else {
-					// Mirror the CAS outcome onto the in-memory run so the
-					// kickoff below (whose tail does an UpdateRun when the
-					// tier changes) cannot write the stale 'approved' back.
-					run.Status = runstatus.StatusDraft
-					run.ApprovalStatus = state.ApprovalStatusPending
 				}
 			}
 			// Approval kickoff (R4 routing): now that the artifact (with
@@ -1415,6 +1439,10 @@ func (s *ChangeService) prepareApplyWithTransition(ctx context.Context, req *pb.
 
 func (s *ChangeService) executeApply(ctx context.Context, prepared *preparedApply) (*pb.ApplyResponse, error) {
 	run, req := prepared.run, prepared.request
+	// Pin the execution to the artifact the gate above verified. The engine
+	// reloads by change id; without the pin a concurrent PlanChange could
+	// swap both plan and hash before that reload.
+	ctx = plan.WithExpectedPlanHash(ctx, run.PlanHash)
 	// Delegate to the engine when available.
 	execRunID, success, phase, err := s.engine.Run(ctx, req.GetChangeId(), req.GetAutoApprove(), req.GetMaxConcurrency())
 	if err != nil {
@@ -2436,6 +2464,10 @@ func (s *ChangeService) RetryChange(ctx context.Context, req *pb.RetryRequest) (
 		if err := s.verifyAIProposalGovernance(ctx, run); err != nil {
 			return nil, err
 		}
+		// Non-replan executes the stored artifact; pin it to the hash this
+		// path just gated. (A replan mints a new artifact and checks its own
+		// approval, so it must not be pinned to the old hash.)
+		ctx = plan.WithExpectedPlanHash(ctx, run.PlanHash)
 	}
 
 	if s.engine != nil && s.engine.Retry != nil {
@@ -2576,6 +2608,7 @@ func (s *ChangeService) RetryHost(ctx context.Context, req *pb.RetryHostRequest)
 	if err := s.verifyAIProposalGovernance(ctx, run); err != nil {
 		return nil, err
 	}
+	ctx = plan.WithExpectedPlanHash(ctx, run.PlanHash)
 
 	if s.engine != nil && s.engine.Retry != nil {
 		if err := s.engine.Retry(ctx, req.GetChangeId(), false, req.GetHosts()); err != nil {
@@ -2654,6 +2687,9 @@ func (s *ChangeService) RollbackChange(ctx context.Context, req *pb.RollbackRequ
 	now := time.Now().UTC()
 	oldStatus := run.Status
 
+	// Rollback also re-loads the plan to drive compensations; pin it to the
+	// artifact the run is currently approved against.
+	ctx = plan.WithExpectedPlanHash(ctx, run.PlanHash)
 	// Delegate to the engine when available.
 	if s.engine != nil && s.engine.Rollback != nil {
 		out, err := s.engine.Rollback(ctx, req.GetChangeId(), req.GetRunId(), req.GetAutoApprove(), req.GetDryRun())

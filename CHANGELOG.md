@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 安全（执行工件固定：PlanChange 运行态守卫 + 引擎 execution pin）
+
+- `PlanChange` 拒绝重计划 `running` / `paused` / `rolling_back` 的变更：计划是执行引擎钉住的工件，执行中替换它会让“审批 v1、执行 v2”重新出现。
+- `approved` 变更的重计划改为**先赢 `approved → draft` 的 CAS，再写新计划**。CAS 输给并发 apply 时直接 412 且不落盘；旧实现先写计划再 CAS，输掉后会在 running 的 run 上留下未经审批的新计划。
+- apply、非 replan retry、retry-host、rollback 与 replan 都把门禁/审批刚验证过的 `plan_hash` 作为 execution pin 传给引擎；`loadStoredPlan` 发现 store 中的 hash 与 pin 不一致时返回 `ErrPlanDrift`（412），不再相信“重载时自洽”的新计划。
+- 验证：新增 `TestPlanChangeRejectsRunningRun`、`TestPlanChangeDoesNotWritePlanWhenResetCASLoses`、`TestLoadStoredPlanHonoursExecutionPin`；`internal/grpc`、`internal/wiring`、`cmd/levee` 全量测试通过。
+
 ### 安全（Go 1.26.12 + x/net v0.64.0：收口新标准库与 idna 公告）
 
 - `govulncheck` 在 master 新报 5 条标准库公告 GO-2026-7052 / 7051 / 7049 / 7039 / 7037（均 fixed in go1.26.12），使 CI 的 `govulncheck` 与聚合门转红。`go.mod` 的 `go` 指令 1.26.11→1.26.12；同一轮 `golang.org/x/net` v0.63.0→v0.64.0（修复 idna 公告），`golang.org/x/crypto` 随依赖升到 v0.60.0。
@@ -15,7 +22,7 @@
 - 审批链新增 `manifest_digest` 绑定：intake 写入治理快照后，把 digest 绑定到 PlanChange 刚创建的 Pending 审批链（只填空 digest，已批准/旧 revision 的链不被追溯改写）；apply 门只统计 `approved`、且 `plan_hash` 与 `manifest_digest` 都匹配当前快照的链，并按链内去重后的 approve 人数计票。pending/rejected/expired、空 digest、旧 digest、以及快照绑定的计划已被替换的情况一律拒绝。
 - 修复 PostgreSQL 升级路径缺失 v14：`pgMigrations` 增加 `ai_proposal_manifests` 建表与索引，`pgCurrentSchemaVersion` 13→14。此前从 v13 升级的库会在没有 manifest 表的情况下声称 schema 已最新，AI 执行门禁直接不可用。
 - 独立安全复核后的补口：`RunEventStore`/`TenantStore` 显式转发 `AIProposalManifestStore`（serve 生产路径此前因包装器不实现该接口而**静默跳过快照写入与执行门禁**）；无 manifest 但带 AI risk-floor 标记的 Change 一律拒绝（intake 计划已落库、快照/审批失败时不再被当成手工变更放行）；intake 绑定 Pending 链改用 revision CAS，避免并发 approve/reject 被整行覆盖；`RetryChange`（非 replan）与 `RetryHost` 补跑同一治理门禁；审批链自身过期后不再计票；租户 purge 显式删除 `ai_proposal_manifests`。
-- 已知残余（前序问题，未在本批扩大）：apply 门校验与引擎重新加载计划之间仍有极窄的计划替换 TOCTOU，需要把已验证计划工件直接传给执行器才能根治。
+- 残余 TOCTOU 已在后续“执行工件固定”中修复：引擎不再只验证重载时的 `run.PlanHash` 自洽，而是核对门禁传入的 execution pin；`PlanChange` 也不再允许运行中换计划。
 - 验证：`internal/approval`、`internal/grpc`、`internal/wiring`、`internal/tenant`、`internal/state`、`cmd/levee` 全量测试通过；新增门禁用例覆盖 pending 不计票、stale/空 digest 不计票、计划漂移拒绝、intake 审批链确实携带 digest、AI 标记但无快照拒绝，以及 serve 两层装饰器的 manifest 能力转发。
 
 ### 文档（AI 提案投递 mTLS 证书签发/轮换 runbook）
