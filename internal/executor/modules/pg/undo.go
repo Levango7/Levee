@@ -1,0 +1,338 @@
+package pg
+
+// undo.go generates the reverse DDL that reverts a PostgreSQL
+// table from its post-change definition back to its pre-change
+// definition. It is the PG half of D-5: pg.schema_snapshot_ddl
+// captures the versioned pg_dump baseline and pg.schema_restore
+// rebuilds a missing table, but nothing generated the in-place
+// reverse ALTERs for a table that still exists.
+//
+// The generator is pure computation: it touches no database. It
+// is fail-closed by design — only the column add/drop and index
+// add/drop subsets are inverted; anything else (column type,
+// nullability, default or constraint changes, sequences,
+// partitions, table-level changes, ALTER/DROP statements) is
+// refused, never guessed. A reverse ALTER that silently misses a
+// change would leave the table in a state that differs from the
+// snapshot — the exact fake success this product exists to
+// prevent.
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	pg_query "github.com/sqlc-dev/oliphant"
+
+	"github.com/nexus/levee/internal/executor"
+)
+
+// schemaUndo is the pg.schema_undo action: it diffs the
+// before and after pg_dump snapshots given in args and
+// returns the DDL statements that revert after back to
+// before. Pure computation, no database, Changed=false.
+func (m *Module) schemaUndo(input executor.ModuleInput) (*executor.ModuleOutput, error) {
+	before, err := stringArg(input.Args, "before")
+	if err != nil {
+		return nil, fmt.Errorf("pg.schema_undo: %w", err)
+	}
+	after, err := stringArg(input.Args, "after")
+	if err != nil {
+		return nil, fmt.Errorf("pg.schema_undo: %w", err)
+	}
+	ddl, err := GeneratePGUndo(before, after)
+	if err != nil {
+		return nil, err
+	}
+	var b strings.Builder
+	for _, d := range ddl {
+		b.WriteString(d)
+		b.WriteString("\n")
+	}
+	return &executor.ModuleOutput{ExitCode: 0, Stdout: b.String(), Changed: false}, nil
+}
+
+// GeneratePGUndo diffs two pg_dump schema-only outputs (before,
+// after) for a single table and returns the DDL statements that
+// revert after back to before. Empty when identical.
+func GeneratePGUndo(before, after string) ([]string, error) {
+	// The stored snapshot payload is the versioned manifest
+	// (schema_snapshot_ddl's stdout), not the raw pg_dump
+	// text. Extract the DDL from each; a bare DDL string
+	// passes through unchanged.
+	before = unwrapManifest(before)
+	after = unwrapManifest(after)
+	beforeStmts, err := dumpStatements(before)
+	if err != nil {
+		return nil, fmt.Errorf("pg.schema_undo: before snapshot: %w", err)
+	}
+	afterStmts, err := dumpStatements(after)
+	if err != nil {
+		return nil, fmt.Errorf("pg.schema_undo: after snapshot: %w", err)
+	}
+
+	beforeTable, beforeCols, beforeIdx, err := classifyDump(beforeStmts)
+	if err != nil {
+		return nil, fmt.Errorf("pg.schema_undo: before snapshot: %w", err)
+	}
+	afterTable, afterCols, afterIdx, err := classifyDump(afterStmts)
+	if err != nil {
+		return nil, fmt.Errorf("pg.schema_undo: after snapshot: %w", err)
+	}
+
+	if beforeTable != afterTable {
+		return nil, fmt.Errorf("pg.schema_undo: snapshots are for different tables (%q vs %q)", beforeTable, afterTable)
+	}
+	table := beforeTable
+
+	var ddl []string
+	// Columns: added in after -> DROP; dropped in after -> ADD
+	// with the before definition. A shared column whose
+	// definition changed is refused (type/nullability/default
+	// inversion is not in the safe subset).
+	for name := range afterCols {
+		if _, ok := beforeCols[name]; !ok {
+			ddl = append(ddl, fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s;", table, name))
+		}
+	}
+	for name, def := range beforeCols {
+		afterDef, ok := afterCols[name]
+		if !ok {
+			ddl = append(ddl, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s;", table, def))
+			continue
+		}
+		if normalizeDumpText(def) != normalizeDumpText(afterDef) {
+			return nil, fmt.Errorf("pg.schema_undo: column %q definition changed (%q -> %q); type/nullability/default inversion is not in the safe subset — author the undo manually", name, def, afterDef)
+		}
+	}
+	// Indexes: added in after -> DROP; dropped in after -> CREATE
+	// with the before statement.
+	for name, stmt := range afterIdx {
+		if _, ok := beforeIdx[name]; !ok {
+			ddl = append(ddl, fmt.Sprintf("DROP INDEX %s;", indexName(stmt)))
+		}
+	}
+	for name, stmt := range beforeIdx {
+		if _, ok := afterIdx[name]; !ok {
+			ddl = append(ddl, ensureTerm(stmt))
+		} else if normalizeDumpText(stmt) != normalizeDumpText(afterIdx[name]) {
+			return nil, fmt.Errorf("pg.schema_undo: index %q changed (%q -> %q); index redefinition is not in the safe subset — author the undo manually", name, stmt, afterIdx[name])
+		}
+	}
+	return ddl, nil
+}
+
+// dumpStatements parses a pg_dump batch into its statement texts,
+// classified by AST node type. It refuses anything the parser
+// cannot fully read.
+func dumpStatements(dump string) ([]dumpStmt, error) {
+	normalized, err := normalizePgDumpMeta(dump)
+	if err != nil {
+		return nil, err
+	}
+	tree, err := pg_query.Parse(normalized)
+	if err != nil {
+		return nil, fmt.Errorf("snapshot DDL is not fully readable PostgreSQL: %w", err)
+	}
+	var out []dumpStmt
+	for _, raw := range tree.GetStmts() {
+		text, err := rawStatementText(normalized, raw)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, dumpStmt{text: text, node: raw.GetStmt().GetNode()})
+	}
+	return out, nil
+}
+
+type dumpStmt struct {
+	text string
+	node interface{}
+}
+
+// classifyDump splits a snapshot's statements into the table
+// name, its column definitions, and its indexes. Anything
+// outside CREATE TABLE / CREATE INDEX / UNIQUE INDEX / the
+// pg_dump SET guards is refused.
+func classifyDump(stmts []dumpStmt) (string, map[string]string, map[string]string, error) {
+	var table string
+	cols := map[string]string{}
+	idx := map[string]string{}
+	for _, s := range stmts {
+		switch node := s.node.(type) {
+		case *pg_query.Node_VariableSetStmt:
+			// pg_dump's search_path guard; ignore.
+			continue
+		case *pg_query.Node_SelectStmt:
+			// pg_dump's set_config guard; ignore.
+			continue
+		case *pg_query.Node_CreateStmt:
+			if table != "" {
+				return "", nil, nil, fmt.Errorf("snapshot contains more than one CREATE TABLE")
+			}
+			table = qualifiedName(node.CreateStmt.Relation)
+			for _, elt := range node.CreateStmt.TableElts {
+				cd := elt.GetColumnDef()
+				if cd == nil {
+					// A table constraint (PRIMARY KEY, etc.) is
+					// not in the safe subset.
+					return "", nil, nil, fmt.Errorf("snapshot contains a table constraint on %q; constraint changes are not in the safe subset — author the undo manually", table)
+				}
+				cols[cd.Colname] = columnDefText(s.text, cd.Colname)
+			}
+		case *pg_query.Node_IndexStmt:
+			name := node.IndexStmt.Idxname
+			if name == "" {
+				return "", nil, nil, fmt.Errorf("snapshot contains an unnamed index")
+			}
+			idx[name] = s.text
+		default:
+			return "", nil, nil, fmt.Errorf("snapshot contains a statement outside the safe undo subset (%T); author the undo manually", s.node)
+		}
+	}
+	if table == "" {
+		return "", nil, nil, fmt.Errorf("snapshot contains no CREATE TABLE")
+	}
+	return table, cols, idx, nil
+}
+
+// columnDefText extracts one column's definition text from the
+// CREATE TABLE body. The body sits between the first '(' and the
+// matching ')', and columns are separated at the top level.
+func columnDefText(createText, column string) string {
+	start := strings.Index(createText, "(")
+	end := lastMatchingParen(createText)
+	if start < 0 || end <= start {
+		return ""
+	}
+	body := createText[start+1 : end]
+	for _, part := range splitTopLevel(body) {
+		trimmed := strings.TrimSpace(part)
+		// The column definition keeps its own name: an ADD
+		// COLUMN needs the full "name type constraints" text.
+		if strings.HasPrefix(trimmed, column+" ") || trimmed == column {
+			return strings.TrimSuffix(trimmed, ",")
+		}
+	}
+	return ""
+}
+
+// lastMatchingParen returns the index of the ')' matching the
+// first '(' in s, respecting quotes.
+func lastMatchingParen(s string) int {
+	depth := 0
+	inStr := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inStr {
+			if c == '\'' {
+				inStr = false
+			}
+			continue
+		}
+		switch c {
+		case '\'':
+			inStr = true
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// splitTopLevel splits on commas that are not nested in
+// parentheses or quotes.
+func splitTopLevel(s string) []string {
+	var out []string
+	depth := 0
+	inStr := false
+	start := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if inStr {
+			if c == '\'' {
+				inStr = false
+			}
+			continue
+		}
+		switch c {
+		case '\'':
+			inStr = true
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				out = append(out, s[start:i])
+				start = i + 1
+			}
+		}
+	}
+	out = append(out, s[start:])
+	return out
+}
+
+// indexName extracts the index name from a CREATE INDEX
+// statement's text (the token after INDEX / UNIQUE INDEX).
+func indexName(createIndexText string) string {
+	fields := strings.Fields(createIndexText)
+	for i, f := range fields {
+		upper := strings.ToUpper(f)
+		if upper == "INDEX" && i+1 < len(fields) {
+			return strings.Trim(fields[i+1], ";")
+		}
+	}
+	return ""
+}
+
+func qualifiedName(rv *pg_query.RangeVar) string {
+	if rv == nil {
+		return ""
+	}
+	schema := rv.Schemaname
+	name := rv.Relname
+	if schema == "" {
+		return name
+	}
+	return schema + "." + name
+}
+
+// ensureTerm terminates a raw statement with ';' when it
+// lacks one (pg_dump statements are ';'-separated but the
+// parser's statement span may exclude the terminator).
+func ensureTerm(stmt string) string {
+	stmt = strings.TrimSpace(stmt)
+	if strings.HasSuffix(stmt, ";") {
+		return stmt
+	}
+	return stmt + ";"
+}
+
+// normalizeDumpText collapses whitespace for comparison.
+func normalizeDumpText(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// unwrapManifest extracts the DDL from a versioned
+// schema_snapshot_ddl manifest (JSON). A non-JSON input
+// is returned unchanged, so a raw pg_dump text also works.
+func unwrapManifest(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "{") {
+		return raw
+	}
+	var m schemaSnapshot
+	if err := json.Unmarshal([]byte(trimmed), &m); err != nil {
+		return raw
+	}
+	if m.DDL == "" {
+		return raw
+	}
+	return m.DDL
+}

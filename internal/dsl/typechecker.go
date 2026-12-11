@@ -570,6 +570,15 @@ var actionSignatures = map[string]map[string]Type{
 		"port":           TypeString{},
 		"user":           TypeString{},
 	},
+	// D-5: diff two pg_dump snapshots and emit the reverse DDL.
+	"pg.schema_undo": {
+		"before":   TypeString{},
+		"after":    TypeString{},
+		"database": TypeString{},
+		"host":     TypeString{},
+		"port":     TypeString{},
+		"user":     TypeString{},
+	},
 	"pg.preflight": {
 		"tables":   TypeList{ElementType: TypeString{}},
 		"schema":   TypeString{},

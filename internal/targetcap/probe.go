@@ -152,7 +152,7 @@ func buildActions(ctx context.Context, ch channel.Channel, r *Report) []Action {
 	if r.Tools["pg_dump"] != "" && strings.Contains(restrict, "--restrict-key") {
 		ddlStatus, ddlReason = Supported, "psql and pg_dump --restrict-key detected"
 	}
-	add(ddlStatus, ddlReason, "pg.schema_snapshot_ddl", "pg.schema_restore")
+	add(ddlStatus, ddlReason, "pg.schema_snapshot_ddl", "pg.schema_restore", "pg.schema_undo")
 
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

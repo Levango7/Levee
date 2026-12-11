@@ -22,6 +22,14 @@
 
 - 新增 `docs/runbooks/mtls-certificate-issuance-rotation.md`：覆盖身份契约（URI SAN `spiffe://<trust-domain>/tenant/<id>/service/opsmesh`、租户以证书为准、单租户限制）、生产 CSR/签发要求、LEVEE 与 OpsMesh 配置、联调与负例、客户端/服务端/CA 三类轮换顺序、撤销手段与失败对照。明确当前无热加载、无 CRL/OCSP，撤销依赖短期证书与 CA 轮换。
 - 新增 `scripts/mtls/gen-lab-certs.sh`：仅实验室用的自签名 CA + 服务端证书 + 客户端证书生成器，拒绝非空输出目录与非法 trust domain/tenant，私钥 `umask 077`；生成后可用 `openssl x509/verify` 复核 SAN、EKU 与证书链。
+### 修复（D-5 PG 第一刀：pg.schema_undo 生成器）
+
+- 新增 `pg.schema_undo` 动作：输入前后两份 pg_dump schema 快照（`args["before"]` / `args["after"]`），输出把 after 还原成 before 的 DDL 语句（列增/删、索引增/删）。纯计算、不触库、`Changed=false`。
+- **fail-closed**：仅列增/删 + 索引增/删子集可逆；列类型/非空/默认值变更、约束、序列、分区、表级变更、以及严格解析器读不了的构造一律拒绝，绝不猜。
+- 基准按拍板为版本化 pg_dump 输出（`levee.pg.schema/v1`），可还原。
+- **应用接入 rollback 留第二刀**：生成的逆变换 DDL 本质是破坏性语句（DROP INDEX / ALTER DROP COLUMN），而 `pg.query` 的破坏性守卫拒绝它们——PG 侧需要一个专用的应用路径（类似 `pg.schema_restore` 的 raw psql 执行），不在本刀混入。
+- 同步：`pg.Actions()`、`Execute` 分发、`internal/dsl` 动作签名、`internal/targetcap` 探针登记、能力计数测试（30→31）、兼容性矩阵。
+
 
 ### 修复（D-5 第二刀：undo 自动接入 rollback）
 
