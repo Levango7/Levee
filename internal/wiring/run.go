@@ -397,15 +397,16 @@ func (e *Engine) retryChange(ctx context.Context, changeID string, replan bool, 
 	}
 	defer release()
 
-	p, err := e.loadStoredPlan(ctx, changeID)
+	p, loadedHash, err := e.loadStoredPlanWithHash(ctx, changeID)
 	if err != nil {
 		return err
 	}
-	// Hash of the artifact this retry loaded. The status CAS below is bound
-	// to it: PlanChange can win the inverse ordering (write a new plan while
-	// the run is still failed, then this retry CASes failed->running) unless
-	// the transition also requires the plan hash it loaded.
-	loadedHash := plan.ComputeHash(p)
+	// loadedHash is the hash loadStoredPlanWithHash actually verified (V2 or
+	// legacy V1). The status CAS below is bound to it: PlanChange can win the
+	// inverse ordering (write a new plan while the run is still failed, then
+	// this retry CASes failed->running) unless the transition also requires
+	// the plan hash it loaded.
+	priorHash := loadedHash
 
 	if replan {
 		hosts := targetHosts
@@ -450,7 +451,7 @@ func (e *Engine) retryChange(ctx context.Context, changeID string, replan bool, 
 			// hand the run back to the approval flow the way PlanChange
 			// does for a re-planned run, so the next step is
 			// approve -> apply instead of retry.
-			if err := e.reenterApprovalFlow(ctx, run); err != nil {
+			if err := e.reenterApprovalFlow(ctx, run, priorHash); err != nil {
 				return err
 			}
 			return fmt.Errorf("%w: change %q was re-planned to plan %s but no approved approval attests to that version; approve it, then apply the change",
@@ -589,7 +590,7 @@ func (e *Engine) planAuthorised(ctx context.Context, changeID, planHash string) 
 // gate re-checks approvals anyway), but a failure to write the run itself is
 // fatal: returning success with a run still in a failure terminal would
 // misrepresent the change as re-planned.
-func (e *Engine) reenterApprovalFlow(ctx context.Context, run *state.Run) error {
+func (e *Engine) reenterApprovalFlow(ctx context.Context, run *state.Run, supersededPlanHash string) error {
 	now := utcNow()
 	oldStatus := run.Status
 	ok, err := e.store.UpdateRunApprovalStatusIf(ctx, run.ID, oldStatus,
@@ -610,6 +611,11 @@ func (e *Engine) reenterApprovalFlow(ctx context.Context, run *state.Run) error 
 		return fmt.Errorf("wiring: list pending approvals for %q: %w", run.ID, err)
 	}
 	for _, old := range approvals {
+		// Keep a pending chain that a concurrent re-plan installed for a
+		// NEWER hash; only the plan this retry superseded is ours to expire.
+		if supersededPlanHash != "" && old.PlanHash != "" && old.PlanHash != supersededPlanHash {
+			continue
+		}
 		actedAt := now
 		old.Status = "expired"
 		old.ActedAt = &actedAt
@@ -1000,37 +1006,47 @@ func collidesWithForward(name string, forward map[string]map[string]bool) bool {
 // canonical hash. Mirrors the ChangeService gate defensively: the engine
 // executes nothing it cannot prove is the approved plan.
 func (e *Engine) loadStoredPlan(ctx context.Context, changeID string) (*plan.Plan, error) {
+	p, _, err := e.loadStoredPlanWithHash(ctx, changeID)
+	return p, err
+}
+
+// loadStoredPlanWithHash is loadStoredPlan plus the hash that was actually
+// verified. The hash can be a V2 canonical digest or a legacy V1 64-hex
+// digest; callers that CAS a status transition on it MUST use this value, not
+// plan.ComputeHash (which only produces V2 and would make every V1 retry
+// permanently fail its CAS).
+func (e *Engine) loadStoredPlanWithHash(ctx context.Context, changeID string) (*plan.Plan, string, error) {
 	run, err := e.store.GetRun(ctx, changeID)
 	if err != nil {
-		return nil, fmt.Errorf("wiring: get run: %w", err)
+		return nil, "", fmt.Errorf("wiring: get run: %w", err)
 	}
 	if run == nil {
-		return nil, fmt.Errorf("wiring: change %q not found", changeID)
+		return nil, "", fmt.Errorf("wiring: change %q not found", changeID)
 	}
 	// Execution pin: the caller's gate verified a specific artifact hash. A
 	// PlanChange between that gate and this reload can write a new plan and
 	// hash; comparing against the pin turns that into a refusal instead of
 	// executing an unapproved artifact.
 	if expected := plan.ExpectedPlanHash(ctx); expected != "" && expected != run.PlanHash {
-		return nil, failedPrecondition(fmt.Errorf(
+		return nil, "", failedPrecondition(fmt.Errorf(
 			"%w (change %q: gate approved %s, store now holds %s)",
 			ErrPlanDrift, changeID, expected, run.PlanHash))
 	}
 	if run.PlanJSON == "" {
 		// A state refusal the operator can act on: plan (and re-approve)
 		// first. Classified so the gateway answers 412, not 500.
-		return nil, failedPrecondition(fmt.Errorf("%w (change %q)", ErrNoPersistedPlan, changeID))
+		return nil, "", failedPrecondition(fmt.Errorf("%w (change %q)", ErrNoPersistedPlan, changeID))
 	}
 	var p plan.Plan
 	if err := json.Unmarshal([]byte(run.PlanJSON), &p); err != nil {
-		return nil, fmt.Errorf("wiring: stored plan for %q is corrupt: %w", changeID, err)
+		return nil, "", fmt.Errorf("wiring: stored plan for %q is corrupt: %w", changeID, err)
 	}
 	if !plan.VerifyHash(&p, run.PlanHash) {
 		// Drift between the artifact and the hash the run carries. The
 		// remedy is re-planning, so this is a state refusal (412).
-		return nil, failedPrecondition(fmt.Errorf("%w (change %q)", ErrPlanDrift, changeID))
+		return nil, "", failedPrecondition(fmt.Errorf("%w (change %q)", ErrPlanDrift, changeID))
 	}
-	return &p, nil
+	return &p, run.PlanHash, nil
 }
 
 // narrowPlan returns a copy of p restricted to the given hosts; batches left

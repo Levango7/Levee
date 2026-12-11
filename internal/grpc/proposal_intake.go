@@ -325,7 +325,7 @@ func (s *ChangeService) compileReservedProposal(ctx context.Context, store state
 	// chain. Replaying must repair that state (or keep reporting needs_repair),
 	// never "wash" it into draft_created just because PlanHash is non-empty.
 	if len(approvals) == 0 && s.approval != nil {
-		if kerr := s.kickoffApproval(ctx, run, manifestDigest); kerr != nil {
+		if kerr := s.kickoffApproval(ctx, run, manifestDigest, ""); kerr != nil {
 			item := aichange.ErrorItem{
 				Code: "approval_kickoff_failed", Retryable: false,
 				Message: truncateProposalError(kerr.Error()),

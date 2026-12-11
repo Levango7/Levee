@@ -9,12 +9,13 @@
 - `PlanChange` 拒绝重计划 `running` / `paused` / `rolling_back` 的变更：计划是执行引擎钉住的工件，执行中替换它会让“审批 v1、执行 v2”重新出现。
 - `approved` 变更的重计划改为**先赢 `approved → draft` 的 CAS，再写新计划**。CAS 输给并发 apply 时直接 412 且不落盘；旧实现先写计划再 CAS，输掉后会在 running 的 run 上留下未经审批的新计划。
 - 重规划的计划写入再改为**状态条件 CAS**（`UpdateRunPlanIfStatus`）：precheck 之后 retry 把 `failed→running` 抢走时，写入 0 行并 412；不再出现“retry 执行旧计划、库里 hash 被换成新计划”。
-- retry 的 `failed→running` 转换再绑定加载时的 `plan_hash`（`UpdateRunStatusIfPlanHash`，含租户配额版本）：PlanChange 先写新计划、retry 后 CAS 的反向顺序同样失败；retry 不能执行已经换掉的工件。
+- retry 的 `failed→running` 转换再绑定 **load 时实际校验过的** `plan_hash`（`UpdateRunStatusIfPlanHash`，含租户配额版本）：V2 计划防止反向写序，legacy V1 计划仍可 retry（不能重算成 V2 hash）；retry 不能执行已经换掉的工件。
+- rollback 的终态写也绑定被补偿的 `plan_hash`；kickoff/re-enter 的 supersede 循环只 expire 被替换版本的 pending 审批，不会误伤并发新计划安装的链。
 - 审批 kickoff 在任何 pending 链被 expire / 新链创建**之前**用 `plan_hash` CAS 认领；计划已被替换时中止，不再创建绑定旧 hash 的链或误伤新计划的 pending 审批。
 - 非 replan retry 与 retry-host 执行存储计划前，补上 apply 同款 `approvalPlanMatch` 门：当前 `plan_hash` 必须有 approved approval（legacy 空 hash 仍按既有规则放行并告警）。这关闭了“failed run 被 re-plan 换计划后，retry 在未审批新计划时执行它”的旁路。
 - retry replan、re-enter approval、rollback 终态与 no-engine retry fallback 都改用定向状态/审批 CAS，不再用内存旧 `run` 做全行 `UpdateRun`；并发状态迁移不会被回写覆盖。
 - apply、非 replan retry、retry-host、rollback 与 replan 都把门禁/审批刚验证过的 `plan_hash` 作为 execution pin 传给引擎；`loadStoredPlan` 发现 store 中的 hash 与 pin 不一致时返回 `ErrPlanDrift`（412），不再相信“重载时自洽”的新计划。
-- 验证：新增 `TestPlanChangeRejectsRunningRun`、`TestPlanChangeDoesNotWritePlanWhenResetCASLoses`、`TestPlanChangeDoesNotWritePlanWhenRetryStarts`、`TestPlanChangeTierWriteDoesNotClobberRetryStatus`、`TestRetryRefusesWhenPlanChangedBeforeStatusCAS`、`TestRetryRequiresApprovalForCurrentPlan`、`TestLoadStoredPlanHonoursExecutionPin`；`internal/grpc`、`internal/state`、`internal/tenant`、`internal/wiring`、`cmd/levee` 全量测试通过。
+- 验证：新增 `TestPlanChangeRejectsRunningRun`、`TestPlanChangeDoesNotWritePlanWhenResetCASLoses`、`TestPlanChangeDoesNotWritePlanWhenRetryStarts`、`TestPlanChangeTierWriteDoesNotClobberRetryStatus`、`TestRetryRefusesWhenPlanChangedBeforeStatusCAS`、`TestRetryStatusCASUsesLegacyV1Hash`、`TestRetryRequiresApprovalForCurrentPlan`、`TestLoadStoredPlanHonoursExecutionPin`；`internal/grpc`、`internal/state`、`internal/tenant`、`internal/wiring`、`cmd/levee` 全量测试通过。
 
 ### 安全（Go 1.26.12 + x/net v0.64.0：收口新标准库与 idna 公告）
 

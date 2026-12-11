@@ -6,6 +6,7 @@ package wiring
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -59,6 +60,52 @@ func (s *planChangedBeforeCASStore) UpdateRunStatusIfPlanHash(ctx context.Contex
 		}
 	}
 	return s.Store.UpdateRunStatusIfPlanHash(ctx, id, from, to, expectedPlanHash, updatedAt)
+}
+
+// captureStatusHashStore captures the hash the retry CAS is bound to and
+// refuses it, so the test can inspect the expected value without executing.
+type captureStatusHashStore struct {
+	state.Store
+	expected string
+}
+
+func (s *captureStatusHashStore) UpdateRunStatusIfPlanHash(_ context.Context, _, _, _, expectedPlanHash string, _ time.Time) (bool, error) {
+	s.expected = expectedPlanHash
+	return false, nil
+}
+
+func TestRetryStatusCASUsesLegacyV1Hash(t *testing.T) {
+	ctx := context.Background()
+	base, err := state.NewSQLiteStore(ctx, ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = base.Close() })
+	require.NoError(t, base.UpsertTarget(ctx, &state.Target{
+		ID: "tgt-web-1", Hostname: "web-1", Port: 22, ChannelType: "ssh",
+		Status: "active", CreatedAt: time.Now().UTC(),
+	}))
+	store := &captureStatusHashStore{Store: base}
+	e := NewEngine(store)
+	seedRun(t, store, "run-plan-v1", testWorkflowYAML)
+
+	p := &plan.Plan{
+		ID: "legacy-id", WorkflowName: "legacy", TotalTargets: 1,
+		Batches: []plan.Batch{{
+			Index: 0, Targets: []string{"web-1"},
+			Steps: []plan.PlanStep{{Name: "noop", Module: "shell", Action: "exec"}},
+		}},
+	}
+	raw, err := json.Marshal(p)
+	require.NoError(t, err)
+	require.NoError(t, store.UpdateRunPlan(ctx, "run-plan-v1", string(raw), plan.ComputeHashV1(p), time.Now().UTC()))
+	ok, err := base.UpdateRunStatusIf(ctx, "run-plan-v1", runstatus.StatusDraft, runstatus.StatusFailed, time.Now().UTC())
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	err = e.retryChange(ctx, "run-plan-v1", false, []string{"web-1"})
+	require.Error(t, err, "the capture store refuses the CAS")
+	assert.Equal(t, plan.ComputeHashV1(p), store.expected,
+		"the retry CAS must use the verified legacy V1 hash, not a recomputed V2 hash")
+	assert.NotEqual(t, plan.ComputeHash(p), store.expected)
 }
 
 func TestRetryRefusesWhenPlanChangedBeforeStatusCAS(t *testing.T) {
