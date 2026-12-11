@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 修复（文档生成门禁只守了四个目标里的一个）
+
+- `docs regenerate check` 的 job 先 `go run ./internal/docgen -root .` **重写**全部四个生成目标（`README.md`、`docs/product-positioning.md`、`docs/leveelang-spec.md`、`web/src/types/vocabulary.ts`），第二步却只 `git diff --exit-code -- docs/leveelang-spec.md`。另外三个可以无限漂移而 CI 全绿。
+- 第三步 `go run ./internal/docgen -check -root .` 也抓不到：它跑在重写**之后**，此时文件刚被改好，它永远与自己一致。门禁里真正起作用的只有那条 `git diff`，而路径过滤决定了它覆盖几个目标。
+- 实测 master `8a0e6855`：`docgen -check` 报 `README.md` 与 `docs/product-positioning.md` 过期——README 声称 `internal/` 非测试代码 **132226** 行，生成器实测 **134505** 行（漂 **2279** 行）——而 CI 是绿的，因为 `leveelang-spec.md` 恰好没漂。`web/src/types/vocabulary.ts` 是前端词表，它一旦漂移，界面显示的状态名/动作名会与后端不一致，这是用户直接看到的功能错误。
+- 修法：drift check 去掉路径过滤（将来 docgen 新增目标时自动覆盖，不必再改这个 workflow），并刷新两处过期块。新增 `scripts/test_ci_docgen_gate.py` 四例钉住——仍先重写再 diff、`-check` 步骤在、drift check 不带路径限定、docgen 仍拥有 ≥4 个目标；变异实测（把 `-- docs/leveelang-spec.md` 加回）抓红。该 suite 已加入 CI 的 name list。
+
 ### 修复（D-5 PG 第四刀：列重命名拒绝，关闭静默丢数据洞）
 
 - `pg.schema_undo` 生成器此前对共享列按名字做差集，**列重命名会被误判成「DROP 新列 + ADD 旧列」**，应用时静默销毁被重命名列的数据——这是已交付功能里的活洞，违背产品「假成功零容忍」口径。
@@ -67,7 +74,6 @@
 - 基准按拍板为版本化 pg_dump 输出（`levee.pg.schema/v1`），可还原。
 - **应用接入 rollback 留第二刀**：生成的逆变换 DDL 本质是破坏性语句（DROP INDEX / ALTER DROP COLUMN），而 `pg.query` 的破坏性守卫拒绝它们——PG 侧需要一个专用的应用路径（类似 `pg.schema_restore` 的 raw psql 执行），不在本刀混入。
 - 同步：`pg.Actions()`、`Execute` 分发、`internal/dsl` 动作签名、`internal/targetcap` 探针登记、能力计数测试（30→31）、兼容性矩阵。
-
 
 ### 修复（D-5 第二刀：undo 自动接入 rollback）
 

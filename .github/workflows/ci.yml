@@ -61,7 +61,7 @@ jobs:
           failures=""
           python -m unittest discover -s scripts -p 'test_*.py' -v 2>&1 | tee /tmp/py.log \
             || failures="unittest"
-          for suite in test_require_ci_release test_check_release_versions test_ci_aggregate test_release_workflow_budget test_changelog_structure test_release_gate_step test_landing_shape_step test_check_codeql_action_lockstep test_doc_anchors test_roadmap_status test_blocked_items test_ci_browser_shots test_check_doc_declarations; do
+          for suite in test_require_ci_release test_check_release_versions test_ci_aggregate test_release_workflow_budget test_changelog_structure test_release_gate_step test_landing_shape_step test_check_codeql_action_lockstep test_doc_anchors test_roadmap_status test_blocked_items test_ci_browser_shots test_check_doc_declarations test_ci_docgen_gate; do
             grep -q "$suite" /tmp/py.log \
               || { echo "::error::discovery collected nothing for $suite (renamed or deleted?)"; failures="$failures missing:$suite"; }
           done
@@ -537,8 +537,21 @@ jobs:
           cache: true
       - name: regenerate spec tables
         run: go run ./internal/docgen -root .
-      - name: drift check (checked-in spec must match regeneration)
-        run: git diff --exit-code -- docs/leveelang-spec.md
+      - name: drift check (every generated target must match regeneration)
+        # The generator owns four files: README.md, docs/product-positioning.md,
+        # docs/leveelang-spec.md and web/src/types/vocabulary.ts. Checking only
+        # the spec let the other three drift with CI green — on 8a0e6855 the
+        # README claimed 132226 internal lines while the generator measured
+        # 134505 (2279 stale). The `-check` step below cannot catch it either:
+        # it runs after the step above has already rewritten the files it
+        # compares against, so it always agrees. No path filter here on
+        # purpose — a new generated target must be covered without editing
+        # this workflow again.
+        run: |
+          if ! git diff --exit-code; then
+            echo "::error::a generated target is stale — run 'go run ./internal/docgen' and commit the result"
+            exit 1
+          fi
       - name: verify the check mode agrees
         run: go run ./internal/docgen -check -root .
 
