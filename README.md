@@ -33,8 +33,8 @@
 <!-- 本块由 internal/docgen 实测 internal/ 下的 Go 源码生成，请勿手工编辑。 -->
 <!-- 口径：internal/ 下全部 .go 文件（含子包），排除 _test.go，物理行含空行。 -->
 <!-- 刷新：go run ./internal/docgen -->
-与编排直接相关的包（batch / cluster / dispatch / dsl / engine / executor / plan / wiring）共 **24878** 行非测试代码，
-`internal/` 非测试代码合计 **136161** 行 —— 编排占 **18.3%**。
+与编排直接相关的包（batch / cluster / dispatch / dsl / engine / executor / plan / wiring）共 **24932** 行非测试代码，
+`internal/` 非测试代码合计 **136252** 行 —— 编排占 **18.3%**。
 <!-- END GENERATED: code-scale -->
 其余是支撑一套系统所需的
 平台能力：身份与授权（auth / permission ABAC / credential 加密 / tenant）、

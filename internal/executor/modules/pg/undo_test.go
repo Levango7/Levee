@@ -180,3 +180,26 @@ func TestGeneratePGUndoColumnCollateChangeRefused(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not in the safe subset")
 }
+
+func TestGeneratePGUndoColumnRenameRefused(t *testing.T) {
+	// A rename keeps the definition but changes the name.
+	// Inverting it as DROP+ADD would destroy the renamed
+	// column's data, so the generator refuses.
+	_, err := GeneratePGUndo(
+		snapshotWithCols("id integer NOT NULL,\n    name text"),
+		snapshotWithCols("id integer NOT NULL,\n    full_name text"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "probable column rename")
+}
+
+func TestGeneratePGUndoDropAddDifferentDefsStillInverted(t *testing.T) {
+	// A genuine drop+add of differently-defined columns is
+	// not a rename and stays invertible.
+	ddl, err := GeneratePGUndo(
+		snapshotWithCols("id integer NOT NULL,\n    name text"),
+		snapshotWithCols("id integer NOT NULL,\n    nickname varchar(64)"))
+	require.NoError(t, err)
+	require.Len(t, ddl, 2)
+	assert.Equal(t, "ALTER TABLE public.users DROP COLUMN nickname;", ddl[0])
+	assert.Equal(t, "ALTER TABLE public.users ADD COLUMN name text;", ddl[1])
+}

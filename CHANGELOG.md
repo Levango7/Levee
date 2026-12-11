@@ -11,6 +11,13 @@
 - 实测 master `8a0e6855`：`docgen -check` 报 `README.md` 与 `docs/product-positioning.md` 过期——README 声称 `internal/` 非测试代码 **132226** 行，生成器实测 **134505** 行（漂 **2279** 行）——而 CI 是绿的，因为 `leveelang-spec.md` 恰好没漂。`web/src/types/vocabulary.ts` 是前端词表，它一旦漂移，界面显示的状态名/动作名会与后端不一致，这是用户直接看到的功能错误。
 - 修法：drift check 去掉路径过滤（将来 docgen 新增目标时自动覆盖，不必再改这个 workflow），并刷新两处过期块。新增 `scripts/test_ci_docgen_gate.py` 四例钉住——仍先重写再 diff、`-check` 步骤在、drift check 不带路径限定、docgen 仍拥有 ≥4 个目标；变异实测（把 `-- docs/leveelang-spec.md` 加回）抓红。该 suite 已加入 CI 的 name list。
 
+### 修复（D-5 PG 第四刀：列重命名拒绝，关闭静默丢数据洞）
+
+- `pg.schema_undo` 生成器此前对共享列按名字做差集，**列重命名会被误判成「DROP 新列 + ADD 旧列」**，应用时静默销毁被重命名列的数据——这是已交付功能里的活洞，违背产品「假成功零容忍」口径。
+- 本刀在列差集前加 `refuseProbableRename`：before-only 列的定义签名（类型/非空/默认值/其余约束）与 after-only 列一致时判为 probable rename 并 fail-closed 拒绝（提示「author the undo manually」），绝不猜逆变换。定义不同的真 drop+add 仍正常逆变换，能力不收窄。
+- 无新动作面，复用既有 `pg.schema_undo`/`pg.schema_undo_apply`，7 处登记与动作计数不变。
+- 验证：`internal/executor/modules/pg` 新增 2 个生成器用例（重命名拒绝、定义不同的真 drop+add 仍可逆）；`go build ./...`、`go vet`、`gofmt` 干净。
+
 ### 修复（D-5 PG 第三刀：列非空/默认值修改的可逆生成）
 
 - `pg.schema_undo` 生成器把共享列的「定义即拒绝」升级为结构化差分：列的**非空**与**默认值**修改现在可生成逆变换（`ALTER COLUMN ... SET/DROP NOT NULL`、`SET/DROP DEFAULT`），与既有列/索引增删一样经 `pg.schema_undo_apply` 就地回滚。
