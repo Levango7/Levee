@@ -448,7 +448,10 @@ func (e *Engine) retryChange(ctx context.Context, changeID string, replan bool, 
 		if legacy {
 			log.Warn("retry replan: authorising via legacy (empty plan_hash) approval; no plan binding", "change_id", changeID)
 		}
-		p, err = e.loadStoredPlan(ctx, changeID)
+		// The approval check above attested to stored.Hash; pin the reload so
+		// a concurrent PlanChange cannot substitute a different artifact
+		// between that check and execution.
+		p, err = e.loadStoredPlan(plan.WithExpectedPlanHash(ctx, stored.Hash), changeID)
 		if err != nil {
 			return err
 		}
@@ -981,6 +984,15 @@ func (e *Engine) loadStoredPlan(ctx context.Context, changeID string) (*plan.Pla
 	}
 	if run == nil {
 		return nil, fmt.Errorf("wiring: change %q not found", changeID)
+	}
+	// Execution pin: the caller's gate verified a specific artifact hash. A
+	// PlanChange between that gate and this reload can write a new plan and
+	// hash; comparing against the pin turns that into a refusal instead of
+	// executing an unapproved artifact.
+	if expected := plan.ExpectedPlanHash(ctx); expected != "" && expected != run.PlanHash {
+		return nil, failedPrecondition(fmt.Errorf(
+			"%w (change %q: gate approved %s, store now holds %s)",
+			ErrPlanDrift, changeID, expected, run.PlanHash))
 	}
 	if run.PlanJSON == "" {
 		// A state refusal the operator can act on: plan (and re-approve)
