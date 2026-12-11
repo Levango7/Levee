@@ -831,17 +831,25 @@ func (s *ChangeService) PlanChange(ctx context.Context, req *pb.PlanChangeReques
 				run.Status = runstatus.StatusDraft
 				run.ApprovalStatus = state.ApprovalStatusPending
 			}
-			// A targeted plan write: unlike a full-row UpdateRun it never
-			// touches status/approval_status, so persisting the new plan can
-			// not clobber a concurrent transition (settlement or apply that
-			// ran between the GetRun above and here).
-			if err := s.store.UpdateRunPlan(ctx, req.GetChangeId(), stored.JSON, stored.Hash, now); err != nil {
+			// A status-conditional plan write. The status CAS is the second
+			// half of the precheck: if a retry/apply moved the run out of the
+			// state we observed between precheck and here, the write matches
+			// no row and we abort before touching the artifact. A plain
+			// targeted UPDATE would still land after a concurrent
+			// failed->running transition.
+			expectedStatus := run.Status
+			if ok, err := s.store.UpdateRunPlanIfStatus(ctx, req.GetChangeId(),
+				expectedStatus, stored.JSON, stored.Hash, now); err != nil {
 				// Drop-in locking artifact not persisted: surfacing the
 				// failure is the honest outcome. Continuing would return a
 				// "planned" success while the durable state still holds the
 				// old plan — exactly the drift the plan artifact exists to
 				// rule out.
 				return nil, status.Errorf(codes.Internal, "persist plan on run: %v", err)
+			} else if !ok {
+				return nil, status.Errorf(codes.FailedPrecondition,
+					"change %q left status %q while re-planning; the new plan was not persisted",
+					req.GetChangeId(), expectedStatus)
 			}
 			// Mirror the persisted plan onto the in-memory run so the
 			// kickoff below signs and reads the CURRENT artifact (it
@@ -884,8 +892,16 @@ func (s *ChangeService) PlanChange(ctx context.Context, req *pb.PlanChangeReques
 			if s.approval == nil {
 				if tier := derivedApprovalTier(run); tier != "" && run.ApprovalLevel != tier {
 					run.ApprovalLevel = tier
-					if err := s.store.UpdateRun(ctx, run); err != nil {
+					// Targeted column write, not a full-row UpdateRun: the
+					// in-memory run still carries the status from before the
+					// plan write, and a concurrent retry may have moved it to
+					// running. The plan-hash condition also refuses to stamp
+					// this tier onto a newer artifact.
+					if ok, err := s.store.UpdateRunApprovalLevelIfPlanHash(ctx, run.ID, stored.Hash, tier, now); err != nil {
 						return nil, status.Errorf(codes.Internal, "record approval tier: %v", err)
+					} else if !ok {
+						return nil, status.Errorf(codes.FailedPrecondition,
+							"change %q superseded before its approval tier could be recorded", run.ID)
 					}
 				}
 			}
@@ -1088,12 +1104,19 @@ func (s *ChangeService) kickoffApproval(ctx context.Context, run *state.Run, man
 		return nil
 	}
 
-	// Record the effective tier on the run so the UI/CLI surface it.
+	// Record the effective tier on the run so the UI/CLI surface it. Targeted
+	// column write, never a full-row UpdateRun: the in-memory run carries the
+	// status from before the plan write, and a concurrent failed->running
+	// retry must not be overwritten back to failed. The plan-hash condition
+	// keeps a kickoff for a superseded artifact from stamping its tier onto
+	// the replacement.
 	if run.ApprovalLevel != tier {
 		run.ApprovalLevel = tier
 		run.UpdatedAt = time.Now().UTC()
-		if err := s.store.UpdateRun(ctx, run); err != nil {
+		if ok, err := s.store.UpdateRunApprovalLevelIfPlanHash(ctx, run.ID, run.PlanHash, tier, run.UpdatedAt); err != nil {
 			log.Warn("approval kickoff: persisting tier on run failed", "run_id", run.ID, "error", err)
+		} else if !ok {
+			log.Warn("approval kickoff: plan was superseded before its tier was recorded", "run_id", run.ID)
 		}
 	}
 

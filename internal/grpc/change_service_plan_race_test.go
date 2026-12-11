@@ -71,9 +71,9 @@ func (s *casLosingStore) UpdateRunApprovalStatusIf(context.Context, string, stri
 	return false, nil
 }
 
-func (s *casLosingStore) UpdateRunPlan(ctx context.Context, id, raw, hash string, at time.Time) error {
+func (s *casLosingStore) UpdateRunPlanIfStatus(ctx context.Context, id, status, raw, hash string, at time.Time) (bool, error) {
 	s.planWrites++
-	return s.Store.UpdateRunPlan(ctx, id, raw, hash, at)
+	return s.Store.UpdateRunPlanIfStatus(ctx, id, status, raw, hash, at)
 }
 
 func TestPlanChangeDoesNotWritePlanWhenResetCASLoses(t *testing.T) {
@@ -106,4 +106,109 @@ func TestPlanChangeDoesNotWritePlanWhenResetCASLoses(t *testing.T) {
 	run, gerr := base.GetRun(context.Background(), "run-plan-race")
 	require.NoError(t, gerr)
 	assert.Equal(t, "approved-plan-hash", run.PlanHash, "the approved artifact stays untouched")
+}
+
+// statusRaceStore simulates the residual retry race: PlanChange's precheck
+// observed "failed", then a retry CASes failed->running before the plan write.
+type statusRaceStore struct {
+	state.Store
+	transitioned bool
+}
+
+func (s *statusRaceStore) UpdateRunPlanIfStatus(ctx context.Context, id, expected, raw, hash string, at time.Time) (bool, error) {
+	if !s.transitioned {
+		ok, err := s.Store.UpdateRunStatusIf(ctx, id, runstatus.StatusFailed, runstatus.StatusRunning, at)
+		if err != nil {
+			return false, err
+		}
+		if !ok {
+			return false, context.Canceled
+		}
+		s.transitioned = true
+	}
+	return s.Store.UpdateRunPlanIfStatus(ctx, id, expected, raw, hash, at)
+}
+
+func TestPlanChangeDoesNotWritePlanWhenRetryStarts(t *testing.T) {
+	base := newTestStore(t)
+	store := &statusRaceStore{Store: base}
+	engine := &EngineAdapter{Plan: func(_ context.Context, _ string, _ []string) (*pb.Plan, *StoredPlan, error) {
+		p := testPlan()
+		p.ID = "plan-raced-retry"
+		raw, err := json.Marshal(p)
+		if err != nil {
+			return nil, nil, err
+		}
+		return &pb.Plan{ChangeId: "run-plan-retry"}, &StoredPlan{JSON: string(raw), Hash: plan.ComputeHash(p)}, nil
+	}}
+	svc := NewChangeService(store, engine, nil, nil)
+
+	now := time.Now().UTC()
+	require.NoError(t, base.CreateRun(context.Background(), &state.Run{
+		ID: "run-plan-retry", WorkflowName: "wf", Status: runstatus.StatusFailed,
+		Creator: "alice", CreatedAt: now, UpdatedAt: now, PlanHash: "approved-old-hash",
+	}))
+
+	_, err := svc.PlanChange(context.Background(), &pb.PlanChangeRequest{ChangeId: "run-plan-retry"})
+	require.Error(t, err, "the plan write must lose to a concurrent retry")
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	assert.Contains(t, err.Error(), "left status")
+	assert.True(t, store.transitioned, "the probe must actually simulate the retry CAS")
+
+	run, gerr := base.GetRun(context.Background(), "run-plan-retry")
+	require.NoError(t, gerr)
+	assert.Equal(t, runstatus.StatusRunning, run.Status, "the retry's running status must survive")
+	assert.Equal(t, "approved-old-hash", run.PlanHash, "the retry must keep the artifact it loaded")
+}
+
+// tierRaceStore simulates a retry CAS between the plan write and the
+// approval-tier write. The tier write must be a targeted column update, not a
+// full-row UpdateRun with the stale in-memory status.
+type tierRaceStore struct {
+	state.Store
+	transitioned bool
+}
+
+func (s *tierRaceStore) UpdateRunApprovalLevelIfPlanHash(ctx context.Context, id, hash, level string, at time.Time) (bool, error) {
+	if !s.transitioned {
+		ok, err := s.Store.UpdateRunStatusIf(ctx, id, runstatus.StatusFailed, runstatus.StatusRunning, at)
+		if err != nil {
+			return false, err
+		}
+		if !ok {
+			return false, context.Canceled
+		}
+		s.transitioned = true
+	}
+	return s.Store.UpdateRunApprovalLevelIfPlanHash(ctx, id, hash, level, at)
+}
+
+func TestPlanChangeTierWriteDoesNotClobberRetryStatus(t *testing.T) {
+	base := newTestStore(t)
+	store := &tierRaceStore{Store: base}
+	engine := &EngineAdapter{Plan: func(_ context.Context, _ string, _ []string) (*pb.Plan, *StoredPlan, error) {
+		p := testPlan()
+		p.ID = "plan-tier-race"
+		raw, err := json.Marshal(p)
+		if err != nil {
+			return nil, nil, err
+		}
+		return &pb.Plan{ChangeId: "run-tier-race"}, &StoredPlan{JSON: string(raw), Hash: plan.ComputeHash(p)}, nil
+	}}
+	svc := NewChangeService(store, engine, nil, nil)
+
+	now := time.Now().UTC()
+	require.NoError(t, base.CreateRun(context.Background(), &state.Run{
+		ID: "run-tier-race", WorkflowName: "wf", Status: runstatus.StatusFailed,
+		Creator: "alice", CreatedAt: now, UpdatedAt: now, PlanHash: "old-hash",
+	}))
+
+	_, err := svc.PlanChange(context.Background(), &pb.PlanChangeRequest{ChangeId: "run-tier-race"})
+	require.NoError(t, err)
+	assert.True(t, store.transitioned, "the probe must actually simulate the retry CAS")
+
+	run, gerr := base.GetRun(context.Background(), "run-tier-race")
+	require.NoError(t, gerr)
+	assert.Equal(t, runstatus.StatusRunning, run.Status, "the tier write must not resurrect the stale status")
+	assert.Equal(t, "standard", run.ApprovalLevel)
 }

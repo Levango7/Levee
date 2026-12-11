@@ -304,6 +304,28 @@ func (s *TenantStore) UpdateRunPlan(ctx context.Context, id, planJSON, planHash 
 	return s.base.UpdateRunPlan(ctx, id, planJSON, planHash, updatedAt)
 }
 
+func (s *TenantStore) UpdateRunPlanIfStatus(ctx context.Context, id, expectedStatus, planJSON, planHash string, updatedAt time.Time) (bool, error) {
+	ctx, tid, err := s.scope(ctx)
+	if err != nil {
+		return false, err
+	}
+	if _, err := s.ownRunByID(ctx, tid, id); err != nil {
+		return false, err
+	}
+	return s.base.UpdateRunPlanIfStatus(ctx, id, expectedStatus, planJSON, planHash, updatedAt)
+}
+
+func (s *TenantStore) UpdateRunApprovalLevelIfPlanHash(ctx context.Context, id, expectedPlanHash, level string, updatedAt time.Time) (bool, error) {
+	ctx, tid, err := s.scope(ctx)
+	if err != nil {
+		return false, err
+	}
+	if _, err := s.ownRunByID(ctx, tid, id); err != nil {
+		return false, err
+	}
+	return s.base.UpdateRunApprovalLevelIfPlanHash(ctx, id, expectedPlanHash, level, updatedAt)
+}
+
 func (s *TenantStore) MarkNonTerminalSteps(ctx context.Context, runID, marker string) (int64, error) {
 	ctx, tid, err := s.scope(ctx)
 	if err != nil {

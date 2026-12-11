@@ -438,6 +438,20 @@ type Store interface {
 	// clobber a concurrent state transition (e.g. settlement or apply that
 	// runs between a caller's GetRun and this write).
 	UpdateRunPlan(ctx context.Context, id string, planJSON string, planHash string, updatedAt time.Time) error
+	// UpdateRunPlanIfStatus is UpdateRunPlan guarded by a status CAS
+	// (WHERE id=? AND status=?). It returns (false, nil) when the run's status
+	// moved between the caller's read and this write. PlanChange uses it so a
+	// re-plan can never persist a new artifact after a concurrent retry has
+	// already CASed the run into "running" — the plan and its hash must change
+	// together with, or before, the state that will execute them.
+	UpdateRunPlanIfStatus(ctx context.Context, id string, expectedStatus string, planJSON string, planHash string, updatedAt time.Time) (bool, error)
+	// UpdateRunApprovalLevelIfPlanHash sets only approval_level (and
+	// updated_at) when the run still carries expectedPlanHash. It exists so
+	// approval kickoff and tier recording cannot use a full-row UpdateRun with
+	// a stale in-memory run: that write could clobber a concurrent
+	// failed->running retry transition. Returns (false, nil) when the plan
+	// changed underneath the caller.
+	UpdateRunApprovalLevelIfPlanHash(ctx context.Context, id string, expectedPlanHash string, level string, updatedAt time.Time) (bool, error)
 	// MarkNonTerminalSteps flips every step row of the run whose status
 	// is a non-terminal vocabulary (running/pending) to the given
 	// terminal marker, and returns the number of rows flipped. It is the
