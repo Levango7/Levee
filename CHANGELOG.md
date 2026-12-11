@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 修复（D-5 PG 第三刀：列非空/默认值修改的可逆生成）
+
+- `pg.schema_undo` 生成器把共享列的「定义即拒绝」升级为结构化差分：列的**非空**与**默认值**修改现在可生成逆变换（`ALTER COLUMN ... SET/DROP NOT NULL`、`SET/DROP DEFAULT`），与既有列/索引增删一样经 `pg.schema_undo_apply` 就地回滚。
+- 安全子集边界不变：列**类型**修改、约束（PRIMARY KEY/UNIQUE/CHECK/REFERENCES）、COLLATE、序列、分区等改动仍 fail-closed 拒绝，必须人工或显式 rollback steps 处理——类型逆变换可能丢失数据，不猜。
+- 验证：`internal/executor/modules/pg` 新增 8 个生成器用例（非空加/减、默认值改/加/减、非空+默认值同时改、约束变更拒绝、COLLATE 变更拒绝）；`go build ./...`、`go vet`、`gofmt` 干净。
+
 ### 修复（D-5 PG 第二刀：pg.schema_undo_apply 接入 rollback）
 
 - 新增 `pg.schema_undo_apply` 动作：接收前后快照（`args["before"]` / `args["after"]`），内部调用 `GeneratePGUndo` 生成逆变换 DDL，经 **raw psql 单事务**（BEGIN/COMMIT + `ON_ERROR_STOP=1`）应用到目标。它存在的理由是生成的逆变换含 `DROP INDEX` / `ALTER ... DROP COLUMN`，而 `pg.query` 的破坏性守卫拒绝它们；该动作**只执行生成器输出、绝不接受作者 SQL**，守卫边界不变。
