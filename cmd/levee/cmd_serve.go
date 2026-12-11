@@ -2292,6 +2292,20 @@ func loadTLSConfig(certPath, keyPath string) (*tls.Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load x509 key pair: %w", err)
 	}
+	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		return nil, fmt.Errorf("parse server certificate: %w", err)
+	}
+	cert.Leaf = leaf
+	now := time.Now().UTC()
+	if !leaf.NotAfter.After(now) {
+		return nil, fmt.Errorf("server TLS certificate expired at %s", leaf.NotAfter.UTC().Format(time.RFC3339))
+	}
+	if leaf.NotAfter.Before(now.Add(30 * 24 * time.Hour)) {
+		log.Warn("server TLS certificate expires within 30 days",
+			"not_after", leaf.NotAfter.UTC().Format(time.RFC3339),
+			"days_left", int(leaf.NotAfter.Sub(now).Hours()/24))
+	}
 	return &tls.Config{Certificates: []tls.Certificate{cert}}, nil
 }
 

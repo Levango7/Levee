@@ -71,3 +71,39 @@ func TestGatewayTLSConfigRejectsInvalidCA(t *testing.T) {
 	_, err := gatewayTLSConfig(base, caPath)
 	require.ErrorContains(t, err, "contains no certificates")
 }
+
+func writeSelfSignedServerCert(t *testing.T, notBefore, notAfter time.Time) (certPath, keyPath string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()),
+		Subject:      pkix.Name{CommonName: "levee-test-server"},
+		NotBefore:    notBefore,
+		NotAfter:     notAfter,
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	require.NoError(t, err)
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	require.NoError(t, err)
+
+	dir := t.TempDir()
+	certPath = filepath.Join(dir, "server.pem")
+	keyPath = filepath.Join(dir, "server.key")
+	require.NoError(t, os.WriteFile(certPath,
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600))
+	require.NoError(t, os.WriteFile(keyPath,
+		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600))
+	return certPath, keyPath
+}
+
+func TestLoadTLSConfigRejectsExpiredServerCertificate(t *testing.T) {
+	now := time.Now()
+	certPath, keyPath := writeSelfSignedServerCert(t, now.Add(-2*time.Hour), now.Add(-time.Hour))
+
+	_, err := loadTLSConfig(certPath, keyPath)
+	require.ErrorContains(t, err, "server TLS certificate expired",
+		"an expired server identity must fail at startup, not at the first TLS handshake")
+}
