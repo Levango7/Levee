@@ -19,6 +19,7 @@
     "pg.schema_snapshot_full": {"environments": {"postgres16": "real-single", "windows": "unsupported"}, "evidence": ["scripts/replay_pg_schema.py", "REAL_PG_FULL_REPLAY"]},
     "pg.schema_restore": {"environments": {"postgres16": "real-single", "windows": "unsupported"}, "evidence": ["scripts/replay_pg_schema.py", "REAL_PG_REPLAY", "REAL_PG_SET_REPLAY", "REAL_PG_FULL_REPLAY"]},
     "pg.schema_undo": {"environments": {"postgres16": "unit", "windows": "unsupported"}, "evidence": ["internal/executor/modules/pg"]},
+    "pg.schema_undo_apply": {"environments": {"postgres16": "unit", "windows": "unsupported"}, "evidence": ["internal/executor/modules/pg"]},
     "pg.preflight": {"environments": {"postgres16": "unit", "windows": "unsupported"}, "evidence": ["internal/executor/modules/pg"]},
     "pkg.install": {"environments": {"apt": "unit", "dnf": "unit", "yum": "unit", "apk": "real-single", "windows": "unsupported"}, "evidence": ["scripts/replay_pg_schema.py --suite pkg-alpine", "PKG_APK_REPLAY"]},
     "pkg.remove": {"environments": {"apt": "unit", "dnf": "unit", "yum": "unit", "apk": "real-single", "windows": "unsupported"}, "evidence": ["scripts/replay_pg_schema.py --suite pkg-alpine", "PKG_APK_REPLAY"]},

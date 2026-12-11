@@ -146,7 +146,7 @@ func buildActions(ctx context.Context, ch channel.Channel, r *Report) []Action {
 	add(Unknown, "replica_switch requires a live replica topology; this probe cannot validate it", "mysql.replica_switch")
 
 	psqlStatus, psqlReason := toolStatus(r.Tools["psql"] != "", "psql not detected", "psql detected")
-	add(psqlStatus, psqlReason, "pg.query", "pg.schema_snapshot", "pg.preflight")
+	add(psqlStatus, psqlReason, "pg.query", "pg.schema_snapshot", "pg.preflight", "pg.schema_undo_apply")
 	restrict := commandOutput(ctx, ch, "pg_dump --help")
 	ddlStatus, ddlReason := Unsupported, "pg_dump with --restrict-key support is required"
 	if r.Tools["pg_dump"] != "" && strings.Contains(restrict, "--restrict-key") {

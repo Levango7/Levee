@@ -946,7 +946,7 @@ levee capabilities [host] [--target <host>] [--json] [--quiet]
 **说明**
 
 - 复用执行链的 inventory、credential resolver 与 `Engine.Dial`，不是另建一条旁路。
-- 探测 OS、apt/dnf/yum/apk、systemd/sysvinit、psql/pg_dump/mysql/pt-online-schema-change，以及 31 个动作的支持状态。
+- 探测 OS、apt/dnf/yum/apk、systemd/sysvinit、psql/pg_dump/mysql/pt-online-schema-change，以及 32 个动作的支持状态。
 - 只执行 `which`、`--version`、`--help`、`uname`、`cat /etc/os-release`、`test` 等只读命令，不安装包、不启动服务、不修改数据库。
 - 输出分 `supported` / `unsupported` / `unknown`；unknown 不计为支持。`mysql.replica_switch` 缺真实拓扑时即属此列。
 - 这是 **live-probe（当前观测）**，不是生产验收结论；完整证据等级见 `docs/compatibility-matrix.md`。

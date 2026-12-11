@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 修复（D-5 PG 第二刀：pg.schema_undo_apply 接入 rollback）
+
+- 新增 `pg.schema_undo_apply` 动作：接收前后快照（`args["before"]` / `args["after"]`），内部调用 `GeneratePGUndo` 生成逆变换 DDL，经 **raw psql 单事务**（BEGIN/COMMIT + `ON_ERROR_STOP=1`）应用到目标。它存在的理由是生成的逆变换含 `DROP INDEX` / `ALTER ... DROP COLUMN`，而 `pg.query` 的破坏性守卫拒绝它们；该动作**只执行生成器输出、绝不接受作者 SQL**，守卫边界不变。
+- snapshotter 接线：`CaptureAfterForStep` 增加 PG 分支（捕获 `pg.schema_snapshot_ddl` 版本化清单为 after 态）；`RestoreForStep` 为 PG 增加就地回滚分支——目标表仍存在时用 `pg.schema_undo_apply` 逆变换还原，缺失时仍走整表 `pg.schema_restore`；多表 set 恢复仅在全部缺失时执行。
+- 同步登记 7 处：`pg.Actions()`、`Execute` 分发、`internal/dsl` 动作签名、`internal/targetcap` 探针、能力计数测试（31→32）、兼容性矩阵、文档动作计数。
+- 验证：pg 模块单测 + wiring 就地回滚/缺表重建用例；`go build ./...`、`go vet`、`gofmt`、`scripts/test_compatibility_matrix.py`、`scripts/check_doc_declarations.py` 通过。
+
 ### 安全（执行工件固定：PlanChange 运行态守卫 + 引擎 execution pin）
 
 - `PlanChange` 拒绝重计划 `running` / `paused` / `rolling_back` 的变更：计划是执行引擎钉住的工件，执行中替换它会让“审批 v1、执行 v2”重新出现。

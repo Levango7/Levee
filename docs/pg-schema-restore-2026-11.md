@@ -2,7 +2,7 @@
 
 | 元信息项 | 内容 |
 | --- | --- |
-| 范围 | `pg.schema_snapshot_ddl`、`pg.schema_snapshot_full`、`pg.schema_restore`、rollback snapshotter 接线 |
+| 范围 | `pg.schema_snapshot_ddl`、`pg.schema_snapshot_full`、`pg.schema_restore`、`pg.schema_undo`、`pg.schema_undo_apply`、rollback snapshotter 接线 |
 | 目标 | 用独立、严格校验的版本化格式恢复整表 DDL/行基线，并证明真实 PostgreSQL 可回放 |
 | 实测环境 | PostgreSQL 16.15、真实 SSH channel、一次性隔离容器 |
 | 边界 | 整表基线恢复，不是通用 undo 或库级一致性快照；现存表仅允许显式纯 DML 恢复，不含生产 HA 证明 |
@@ -41,7 +41,7 @@
 ## 4. 明确不支持
 
 - 分区/继承、视图、库级 DDL，以及自定义 IDENTITY 序列选项。表组只覆盖组内 FK，不声称库级一致性。
-- schema-only 路径覆盖或修补仍存在的表。例如 `ALTER TABLE ... DROP COLUMN` 后表仍存在，该路径会拒绝，必须人工或用显式 rollback steps 处理。
+- schema-only 路径本身不覆盖或修补仍存在的表：`pg.schema_restore` 仅在关系缺失时重建。现存表的列/索引增删由 `pg.schema_undo_apply` 用前后快照生成的逆变换就地回滚（仅列增删、索引增删子集）；列类型/非空/默认值/约束/序列/分区等改动仍拒绝，必须人工或用显式 rollback steps 处理。
 - 带用户触发器或入向 CASCADE/SET NULL/SET DEFAULT 副作用的 full DML 恢复；这些关系可能改写快照外表，捕获和恢复执行前均拒绝。
 - 不支持的形态不是“尽力恢复”，而是捕获/恢复失败并保留人工处理入口。
 

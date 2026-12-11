@@ -85,6 +85,12 @@ func (c *pgSchemaChannel) Exec(_ context.Context, cmd string) (*channel.ExecResu
 			return &channel.ExecResult{ExitCode: 0, Stdout: "f\n"}, nil
 		}
 		return &channel.ExecResult{ExitCode: 0, Stdout: "t\n"}, nil
+	case strings.HasPrefix(sql, "SELECT to_regclass") && strings.HasSuffix(sql, "IS NOT NULL"):
+		table := relationFromCommand(sql)
+		if row := c.fake.tables[table]; row != nil && row.exists {
+			return &channel.ExecResult{ExitCode: 0, Stdout: "t\n"}, nil
+		}
+		return &channel.ExecResult{ExitCode: 0, Stdout: "f\n"}, nil
 	case strings.HasPrefix(sql, "SET statement_timeout"):
 		c.fake.exists = true
 		return &channel.ExecResult{ExitCode: 0}, nil
@@ -123,6 +129,18 @@ func (f *pgSchemaFake) execSet(cmd string) (*channel.ExecResult, error) {
 			return &channel.ExecResult{ExitCode: 0, Stdout: table + "\n"}, nil
 		}
 		return &channel.ExecResult{ExitCode: 0, Stdout: "\n"}, nil
+	case strings.HasPrefix(sql, "SELECT to_regclass") && strings.HasSuffix(sql, "IS NOT NULL"):
+		table := relationFromCommand(sql)
+		if row := f.tables[table]; row != nil && row.exists {
+			return &channel.ExecResult{ExitCode: 0, Stdout: "t\n"}, nil
+		}
+		return &channel.ExecResult{ExitCode: 0, Stdout: "f\n"}, nil
+	case strings.HasPrefix(sql, "SELECT to_regclass") && strings.HasSuffix(sql, "IS NULL"):
+		table := relationFromCommand(sql)
+		if row := f.tables[table]; row != nil && row.exists {
+			return &channel.ExecResult{ExitCode: 0, Stdout: "f\n"}, nil
+		}
+		return &channel.ExecResult{ExitCode: 0, Stdout: "t\n"}, nil
 	case strings.HasPrefix(sql, "SELECT COALESCE(to_regclass"):
 		wantPipes := strings.Count(sql, "to_regclass(") - 1
 		for _, row := range f.tables {
@@ -132,6 +150,11 @@ func (f *pgSchemaFake) execSet(cmd string) (*channel.ExecResult, error) {
 		}
 		return &channel.ExecResult{ExitCode: 0, Stdout: strings.Repeat("|", wantPipes) + "\n"}, nil
 	case strings.HasPrefix(sql, "SELECT 'trigger:'"):
+		return &channel.ExecResult{ExitCode: 0}, nil
+	case strings.HasPrefix(sql, "SET statement_timeout"):
+		for _, row := range f.tables {
+			row.exists = true
+		}
 		return &channel.ExecResult{ExitCode: 0}, nil
 	case strings.HasPrefix(sql, "BEGIN;"):
 		for _, row := range f.tables {
@@ -267,6 +290,66 @@ func TestPGSnapshotterRestoresCrossTableSetInOneTransaction(t *testing.T) {
 	require.NotEmpty(t, script, "multiple PG payloads must use one transaction")
 	assert.Less(t, strings.LastIndex(script, "CREATE TABLE"), strings.Index(script, "ADD CONSTRAINT"))
 	assert.Contains(t, script, "COMMIT;")
+}
+
+func TestPGSnapshotterSchemaUndoInPlace(t *testing.T) {
+	// The change altered the table in place (name dropped, age
+	// added, indexes swapped). The table still exists, so rollback
+	// must revert it with the generated undo instead of refusing.
+	before := "SET default_table_access_method = heap;\n\nCREATE TABLE public.users (\n    id integer NOT NULL,\n    name text\n);\n\nCREATE INDEX idx_users_name ON public.users USING btree (name);\n"
+	after := "SET default_table_access_method = heap;\n\nCREATE TABLE public.users (\n    id integer NOT NULL,\n    age integer\n);\n\nCREATE INDEX idx_users_age ON public.users USING btree (age);\n"
+	fake := &pgSchemaFake{tables: map[string]*pgSchemaTable{
+		"public.users": {ddl: before, exists: true},
+	}}
+	s := newPGSchemaSnapshotter(t, fake)
+	step := pgSchemaStep("ALTER TABLE users DROP COLUMN name, ADD COLUMN age integer")
+
+	require.NoError(t, s.CaptureForStep(context.Background(), "run-apply", "web1", step))
+	fake.tables["public.users"].ddl = after
+	require.NoError(t, s.CaptureAfterForStep(context.Background(), "run-apply", "web1", step))
+
+	require.NoError(t, s.RestoreForStep(context.Background(), "run-rollback", "web1", step))
+
+	// The generated undo drops the added column and index and
+	// re-adds the dropped ones, applied as one transaction.
+	var script string
+	for _, sql := range fake.execs {
+		if strings.HasPrefix(sql, "BEGIN;") {
+			script = sql
+			break
+		}
+	}
+	require.NotEmpty(t, script, "a present table is reverted in place")
+	assert.Contains(t, script, "ALTER TABLE public.users DROP COLUMN age;")
+	assert.Contains(t, script, "ALTER TABLE public.users ADD COLUMN name text;")
+	assert.Contains(t, script, "DROP INDEX idx_users_age;")
+	assert.Contains(t, script, "CREATE INDEX idx_users_name ON public.users USING btree (name);")
+	assert.Contains(t, script, "COMMIT;")
+	assert.NotContains(t, script, "CREATE TABLE", "a present table is reverted in place, not rebuilt")
+}
+
+func TestPGSnapshotterRestoresMissingTableWholeInsteadOfUndo(t *testing.T) {
+	// The table was dropped: there is no in-place undo, so the
+	// rollback rebuilds it whole from the before snapshot.
+	fake := &pgSchemaFake{tables: map[string]*pgSchemaTable{
+		"public.users": {ddl: pgRestoreFixtureDDL, exists: true},
+	}}
+	s := newPGSchemaSnapshotter(t, fake)
+	step := pgSchemaStep("DROP TABLE users")
+	require.NoError(t, s.CaptureForStep(context.Background(), "run-apply", "web1", step))
+
+	fake.tables["public.users"].exists = false
+	require.NoError(t, s.RestoreForStep(context.Background(), "run-rollback", "web1", step))
+	assert.True(t, fake.tables["public.users"].exists)
+	var script string
+	for _, sql := range fake.execs {
+		if strings.HasPrefix(sql, "SET statement_timeout") {
+			script = sql
+			break
+		}
+	}
+	require.NotEmpty(t, script, "a missing table is rebuilt whole")
+	assert.Contains(t, script, "CREATE TABLE public.users")
 }
 
 func TestPGSnapshotterCapturesAndRestoresRowsForDML(t *testing.T) {

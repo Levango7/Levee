@@ -42,11 +42,11 @@ type Snapshotter interface {
 	// CaptureAfterForStep records the post-execution state of step on
 	// target, once per (runID, target, step) AFTER the step succeeds.
 	// It pairs with CaptureForStep's before-state so a snapshot-strategy
-	// rollback can revert an in-place change (mysql DDL) instead of only
-	// rebuilding a missing table. It is best-effort: a capture failure is
-	// logged, not fatal — the before-state still enables whole-table
-	// restore. It must be a no-op (returning nil) for steps that declare
-	// no snapshot payload.
+	// rollback can revert an in-place change (mysql or PostgreSQL DDL)
+	// instead of only rebuilding a missing table. It is best-effort: a
+	// capture failure is logged, not fatal — the before-state still
+	// enables whole-table restore. It must be a no-op (returning nil)
+	// for steps that declare no snapshot payload.
 	CaptureAfterForStep(ctx context.Context, runID, target string, step plan.PlanStep) error
 
 	// RestoreForStep restores the snapshot recorded for step on target.

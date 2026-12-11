@@ -210,3 +210,12 @@ func literal(s string) string {
 func quoteLiteral(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
+
+// ExistenceProbe renders a read-only statement that reports whether
+// the named relation resolves on the connection's search_path: the
+// output is "t" when the relation exists, "f" when it does not.
+// The wiring layer uses it to choose between in-place undo (table
+// present) and whole-table restore (table missing).
+func ExistenceProbe(table string) string {
+	return fmt.Sprintf("SELECT to_regclass(%s) IS NOT NULL", quoteLiteral(regclassLiteral(table, "")))
+}
