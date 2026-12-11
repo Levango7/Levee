@@ -117,7 +117,7 @@ type statusRaceStore struct {
 
 func (s *statusRaceStore) UpdateRunPlanIfStatus(ctx context.Context, id, expected, raw, hash string, at time.Time) (bool, error) {
 	if !s.transitioned {
-		ok, err := s.Store.UpdateRunStatusIf(ctx, id, runstatus.StatusFailed, runstatus.StatusRunning, at)
+		ok, err := s.UpdateRunStatusIf(ctx, id, runstatus.StatusFailed, runstatus.StatusRunning, at)
 		if err != nil {
 			return false, err
 		}
@@ -171,7 +171,7 @@ type tierRaceStore struct {
 
 func (s *tierRaceStore) UpdateRunApprovalLevelIfPlanHash(ctx context.Context, id, hash, level string, at time.Time) (bool, error) {
 	if !s.transitioned {
-		ok, err := s.Store.UpdateRunStatusIf(ctx, id, runstatus.StatusFailed, runstatus.StatusRunning, at)
+		ok, err := s.UpdateRunStatusIf(ctx, id, runstatus.StatusFailed, runstatus.StatusRunning, at)
 		if err != nil {
 			return false, err
 		}

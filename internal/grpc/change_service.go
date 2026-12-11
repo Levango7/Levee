@@ -748,6 +748,55 @@ func rejectInFlightReplan(run *state.Run, changeID string) error {
 	return nil
 }
 
+// persistReplannedArtifact writes a re-planned artifact only while the run is
+// still in the status the precheck observed. Keeping the CAS and its governed
+// refusals in one helper preserves PlanChange's cyclomatic budget; the write
+// must not land after a retry/apply has moved the run.
+func (s *ChangeService) persistReplannedArtifact(ctx context.Context, changeID, expectedStatus, planJSON, planHash string, now time.Time) error {
+	ok, err := s.store.UpdateRunPlanIfStatus(ctx, changeID, expectedStatus, planJSON, planHash, now)
+	if err != nil {
+		return status.Errorf(codes.Internal, "persist plan on run: %v", err)
+	}
+	if !ok {
+		return status.Errorf(codes.FailedPrecondition,
+			"change %q left status %q while re-planning; the new plan was not persisted",
+			changeID, expectedStatus)
+	}
+	return nil
+}
+
+// recordPlanTier writes the approval tier as a targeted column update. It
+// returns an error rather than logging because PlanChange treats an
+// unrecordable tier as fatal: the apply auto-approval gate reads this column.
+func (s *ChangeService) recordPlanTier(ctx context.Context, run *state.Run, tier, expectedPlanHash string, now time.Time) error {
+	run.ApprovalLevel = tier
+	ok, err := s.store.UpdateRunApprovalLevelIfPlanHash(ctx, run.ID, expectedPlanHash, tier, now)
+	if err != nil {
+		return status.Errorf(codes.Internal, "record approval tier: %v", err)
+	}
+	if !ok {
+		return status.Errorf(codes.FailedPrecondition,
+			"change %q superseded before its approval tier could be recorded", run.ID)
+	}
+	return nil
+}
+
+// recordKickoffTier is the best-effort tier write used after an approval chain
+// exists. It logs rather than fails: the chain is already durable, and a
+// superseded plan must not turn a successful kickoff into an error.
+func (s *ChangeService) recordKickoffTier(ctx context.Context, run *state.Run, tier string) {
+	if run.ApprovalLevel == tier {
+		return
+	}
+	run.ApprovalLevel = tier
+	run.UpdatedAt = time.Now().UTC()
+	if ok, err := s.store.UpdateRunApprovalLevelIfPlanHash(ctx, run.ID, run.PlanHash, tier, run.UpdatedAt); err != nil {
+		log.Warn("approval kickoff: persisting tier on run failed", "run_id", run.ID, "error", err)
+	} else if !ok {
+		log.Warn("approval kickoff: plan was superseded before its tier was recorded", "run_id", run.ID)
+	}
+}
+
 func (s *ChangeService) PlanChange(ctx context.Context, req *pb.PlanChangeRequest) (*pb.Plan, error) {
 	if s.store == nil {
 		return nil, status.Error(codes.Internal, "store not configured")
@@ -834,22 +883,10 @@ func (s *ChangeService) PlanChange(ctx context.Context, req *pb.PlanChangeReques
 			// A status-conditional plan write. The status CAS is the second
 			// half of the precheck: if a retry/apply moved the run out of the
 			// state we observed between precheck and here, the write matches
-			// no row and we abort before touching the artifact. A plain
-			// targeted UPDATE would still land after a concurrent
-			// failed->running transition.
-			expectedStatus := run.Status
-			if ok, err := s.store.UpdateRunPlanIfStatus(ctx, req.GetChangeId(),
-				expectedStatus, stored.JSON, stored.Hash, now); err != nil {
-				// Drop-in locking artifact not persisted: surfacing the
-				// failure is the honest outcome. Continuing would return a
-				// "planned" success while the durable state still holds the
-				// old plan — exactly the drift the plan artifact exists to
-				// rule out.
-				return nil, status.Errorf(codes.Internal, "persist plan on run: %v", err)
-			} else if !ok {
-				return nil, status.Errorf(codes.FailedPrecondition,
-					"change %q left status %q while re-planning; the new plan was not persisted",
-					req.GetChangeId(), expectedStatus)
+			// no row and we abort before touching the artifact.
+			if err := s.persistReplannedArtifact(ctx, req.GetChangeId(), run.Status,
+				stored.JSON, stored.Hash, now); err != nil {
+				return nil, err
 			}
 			// Mirror the persisted plan onto the in-memory run so the
 			// kickoff below signs and reads the CURRENT artifact (it
@@ -891,17 +928,13 @@ func (s *ChangeService) PlanChange(ctx context.Context, req *pb.PlanChangeReques
 			// as a tier by accident.)
 			if s.approval == nil {
 				if tier := derivedApprovalTier(run); tier != "" && run.ApprovalLevel != tier {
-					run.ApprovalLevel = tier
 					// Targeted column write, not a full-row UpdateRun: the
 					// in-memory run still carries the status from before the
 					// plan write, and a concurrent retry may have moved it to
 					// running. The plan-hash condition also refuses to stamp
 					// this tier onto a newer artifact.
-					if ok, err := s.store.UpdateRunApprovalLevelIfPlanHash(ctx, run.ID, stored.Hash, tier, now); err != nil {
-						return nil, status.Errorf(codes.Internal, "record approval tier: %v", err)
-					} else if !ok {
-						return nil, status.Errorf(codes.FailedPrecondition,
-							"change %q superseded before its approval tier could be recorded", run.ID)
+					if err := s.recordPlanTier(ctx, run, tier, stored.Hash, now); err != nil {
+						return nil, err
 					}
 				}
 			}
@@ -1104,21 +1137,11 @@ func (s *ChangeService) kickoffApproval(ctx context.Context, run *state.Run, man
 		return nil
 	}
 
-	// Record the effective tier on the run so the UI/CLI surface it. Targeted
-	// column write, never a full-row UpdateRun: the in-memory run carries the
-	// status from before the plan write, and a concurrent failed->running
-	// retry must not be overwritten back to failed. The plan-hash condition
-	// keeps a kickoff for a superseded artifact from stamping its tier onto
-	// the replacement.
-	if run.ApprovalLevel != tier {
-		run.ApprovalLevel = tier
-		run.UpdatedAt = time.Now().UTC()
-		if ok, err := s.store.UpdateRunApprovalLevelIfPlanHash(ctx, run.ID, run.PlanHash, tier, run.UpdatedAt); err != nil {
-			log.Warn("approval kickoff: persisting tier on run failed", "run_id", run.ID, "error", err)
-		} else if !ok {
-			log.Warn("approval kickoff: plan was superseded before its tier was recorded", "run_id", run.ID)
-		}
-	}
+	// Record the effective tier on the run so the UI/CLI surface it. The
+	// helper performs a targeted approval_level write (see recordKickoffTier):
+	// a full-row UpdateRun here would carry the pre-plan status and could
+	// overwrite a concurrent failed->running retry.
+	s.recordKickoffTier(ctx, run, tier)
 
 	// The outcome is that the chain exists; the derived tier is NOT written
 	// here. It used to be (`Result: tier`, a value that is neither an outcome
