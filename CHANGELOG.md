@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 修复（D-5 PG 第四刀：列重命名拒绝，关闭静默丢数据洞）
+
+- `pg.schema_undo` 生成器此前对共享列按名字做差集，**列重命名会被误判成「DROP 新列 + ADD 旧列」**，应用时静默销毁被重命名列的数据——这是已交付功能里的活洞，违背产品「假成功零容忍」口径。
+- 本刀在列差集前加 `refuseProbableRename`：before-only 列的定义签名（类型/非空/默认值/其余约束）与 after-only 列一致时判为 probable rename 并 fail-closed 拒绝（提示「author the undo manually」），绝不猜逆变换。定义不同的真 drop+add 仍正常逆变换，能力不收窄。
+- 无新动作面，复用既有 `pg.schema_undo`/`pg.schema_undo_apply`，7 处登记与动作计数不变。
+- 验证：`internal/executor/modules/pg` 新增 2 个生成器用例（重命名拒绝、定义不同的真 drop+add 仍可逆）；`go build ./...`、`go vet`、`gofmt` 干净。
+
 ### 修复（D-5 PG 第三刀：列非空/默认值修改的可逆生成）
 
 - `pg.schema_undo` 生成器把共享列的「定义即拒绝」升级为结构化差分：列的**非空**与**默认值**修改现在可生成逆变换（`ALTER COLUMN ... SET/DROP NOT NULL`、`SET/DROP DEFAULT`），与既有列/索引增删一样经 `pg.schema_undo_apply` 就地回滚。

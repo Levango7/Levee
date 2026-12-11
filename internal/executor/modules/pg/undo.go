@@ -10,16 +10,17 @@ package pg
 // The generator is pure computation: it touches no database. It
 // is fail-closed by design — only the column add/drop, index
 // add/drop, and the in-place column nullability/default subsets
-// are inverted; anything else (column type changes, constraint
-// changes, sequences, partitions, table-level changes,
-// ALTER/DROP statements) is refused, never guessed. A reverse
-// ALTER that silently misses a change would leave the table in a
-// state that differs from the snapshot — the exact fake success
-// this product exists to prevent.
+// are inverted; anything else (column renames, column type
+// changes, constraint changes, sequences, partitions,
+// table-level changes, ALTER/DROP statements) is refused, never
+// guessed. A reverse ALTER that silently misses a change would
+// leave the table in a state that differs from the snapshot —
+// the exact fake success this product exists to prevent.
 
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	pg_query "github.com/sqlc-dev/oliphant"
@@ -86,6 +87,15 @@ func GeneratePGUndo(before, after string) ([]string, error) {
 	table := beforeTable
 
 	var ddl []string
+	// A rename must not be inverted as DROP+ADD: the DROP
+	// would destroy the renamed column's data, and there is
+	// no way to tell a rename from a genuine drop+add of
+	// identically-defined columns from the snapshots alone.
+	// When a before-only column's definition matches an
+	// after-only column's, refuse instead of guessing.
+	if err := refuseProbableRename(beforeCols, afterCols); err != nil {
+		return nil, err
+	}
 	// Columns: added in after -> DROP; dropped in after -> ADD
 	// with the before definition. A shared column whose
 	// definition changed is reverted in place for the safe
@@ -403,6 +413,50 @@ func columnReverseDDL(table string, before, after columnSpec) ([]string, error) 
 		}
 	}
 	return ddl, nil
+}
+
+// refuseProbableRename reports an error when a before-only
+// column's definition matches an after-only column's, which
+// is the signature of a column rename. Inverting a rename as
+// DROP (new name) + ADD (old name) would destroy the renamed
+// column's data, so the generator refuses instead of guessing.
+func refuseProbableRename(beforeCols, afterCols map[string]string) error {
+	var beforeOnly, afterOnly []string
+	for name := range beforeCols {
+		if _, ok := afterCols[name]; !ok {
+			beforeOnly = append(beforeOnly, name)
+		}
+	}
+	for name := range afterCols {
+		if _, ok := beforeCols[name]; !ok {
+			afterOnly = append(afterOnly, name)
+		}
+	}
+	for _, b := range beforeOnly {
+		bSpec, err := parseColumnDef(beforeCols[b])
+		if err != nil {
+			return fmt.Errorf("pg.schema_undo: column %q: %w", b, err)
+		}
+		for _, a := range afterOnly {
+			aSpec, err := parseColumnDef(afterCols[a])
+			if err != nil {
+				return fmt.Errorf("pg.schema_undo: column %q: %w", a, err)
+			}
+			if columnSignature(bSpec) == columnSignature(aSpec) {
+				return fmt.Errorf("pg.schema_undo: probable column rename %q -> %q (identical definition, different name); rename inversion is not in the safe subset — author the undo manually", b, a)
+			}
+		}
+	}
+	return nil
+}
+
+// columnSignature is the name-independent part of a column
+// definition: a rename preserves type, nullability, default
+// and every other constraint, so two columns that differ only
+// in name share a signature.
+func columnSignature(spec columnSpec) string {
+	return spec.typeText + "\x00" + spec.otherText + "\x00" +
+		strconv.FormatBool(spec.notNull) + "\x00" + spec.defaultText
 }
 
 // lastMatchingParen returns the index of the ')' matching the
