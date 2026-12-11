@@ -270,6 +270,29 @@ func (s *TenantStore) UpdateRunStatusIf(ctx context.Context, id, from, to string
 	return s.base.UpdateRunStatusIf(ctx, id, from, to, updatedAt)
 }
 
+func (s *TenantStore) UpdateRunStatusIfPlanHash(ctx context.Context, id, from, to, expectedPlanHash string, updatedAt time.Time) (bool, error) {
+	ctx, tid, err := s.scope(ctx)
+	if err != nil {
+		return false, err
+	}
+	if _, err := s.ownRunByID(ctx, tid, id); err != nil {
+		return false, err
+	}
+	limit, err := s.concurrentChangeLimit(tid)
+	if err != nil {
+		return false, err
+	}
+	if limit > 0 && from != runstatus.StatusRunning && to == runstatus.StatusRunning {
+		quotaStore, ok := s.base.(state.RunQuotaStore)
+		if !ok {
+			return false, fmt.Errorf("tenant: base store cannot enforce concurrent change quota")
+		}
+		ok, err := quotaStore.UpdateRunStatusIfPlanHashQuota(ctx, id, from, to, expectedPlanHash, updatedAt, tid, limit)
+		return ok, s.quotaTransitionError(err)
+	}
+	return s.base.UpdateRunStatusIfPlanHash(ctx, id, from, to, expectedPlanHash, updatedAt)
+}
+
 func (s *TenantStore) UpdateRunApprovalStatusIf(ctx context.Context, id, from, to, approvalStatus string, updatedAt time.Time) (bool, error) {
 	ctx, tid, err := s.scope(ctx)
 	if err != nil {
@@ -302,6 +325,28 @@ func (s *TenantStore) UpdateRunPlan(ctx context.Context, id, planJSON, planHash 
 		return err
 	}
 	return s.base.UpdateRunPlan(ctx, id, planJSON, planHash, updatedAt)
+}
+
+func (s *TenantStore) UpdateRunPlanIfStatus(ctx context.Context, id, expectedStatus, planJSON, planHash string, updatedAt time.Time) (bool, error) {
+	ctx, tid, err := s.scope(ctx)
+	if err != nil {
+		return false, err
+	}
+	if _, err := s.ownRunByID(ctx, tid, id); err != nil {
+		return false, err
+	}
+	return s.base.UpdateRunPlanIfStatus(ctx, id, expectedStatus, planJSON, planHash, updatedAt)
+}
+
+func (s *TenantStore) UpdateRunApprovalLevelIfPlanHash(ctx context.Context, id, expectedPlanHash, level string, updatedAt time.Time) (bool, error) {
+	ctx, tid, err := s.scope(ctx)
+	if err != nil {
+		return false, err
+	}
+	if _, err := s.ownRunByID(ctx, tid, id); err != nil {
+		return false, err
+	}
+	return s.base.UpdateRunApprovalLevelIfPlanHash(ctx, id, expectedPlanHash, level, updatedAt)
 }
 
 func (s *TenantStore) MarkNonTerminalSteps(ctx context.Context, runID, marker string) (int64, error) {

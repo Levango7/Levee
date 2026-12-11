@@ -289,6 +289,24 @@ func (s *PGStore) UpdateRunStatusIf(ctx context.Context, id string, from string,
 	return n > 0, nil
 }
 
+// UpdateRunStatusIfPlanHash is UpdateRunStatusIf bound to the artifact the
+// caller loaded. See the Store interface for why retry/apply must not
+// transition a run whose plan changed in flight.
+func (s *PGStore) UpdateRunStatusIfPlanHash(ctx context.Context, id, from, to, expectedPlanHash string, updatedAt time.Time) (bool, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE runs SET status=$1, updated_at=$2 WHERE id=$3 AND status=$4 AND plan_hash=$5`,
+		to, updatedAt, id, from, expectedPlanHash,
+	)
+	if err != nil {
+		return false, fmt.Errorf("state: update run status %q %s->%s for plan %s: %w", id, from, to, expectedPlanHash, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("state: update run status %q for plan: rows affected: %w", id, err)
+	}
+	return n > 0, nil
+}
+
 // UpdateRunApprovalStatusIf atomically transitions a run's status and
 // approval_status in one compare-and-set (WHERE status = from). See the Store
 // interface for the rationale: approval settlement writes both columns as one
@@ -324,6 +342,42 @@ func (s *PGStore) UpdateRunPlan(ctx context.Context, id string, planJSON string,
 		return fmt.Errorf("state: update run plan %q: not found", id)
 	}
 	return nil
+}
+
+// UpdateRunPlanIfStatus is the status-CAS variant of UpdateRunPlan. See the
+// Store interface for why PlanChange must not write a plan after the run has
+// left the status the precheck observed.
+func (s *PGStore) UpdateRunPlanIfStatus(ctx context.Context, id, expectedStatus, planJSON, planHash string, updatedAt time.Time) (bool, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE runs SET plan_json=$1, plan_hash=$2, updated_at=$3 WHERE id=$4 AND status=$5`,
+		planJSON, planHash, updatedAt, id, expectedStatus,
+	)
+	if err != nil {
+		return false, fmt.Errorf("state: update run plan %q if status %q: %w", id, expectedStatus, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("state: update run plan %q if status: rows affected: %w", id, err)
+	}
+	return n > 0, nil
+}
+
+// UpdateRunApprovalLevelIfPlanHash sets only approval_level and updated_at.
+// It is conditional on the plan hash so a kickoff for a superseded artifact
+// cannot rewrite the tier of the artifact that replaced it.
+func (s *PGStore) UpdateRunApprovalLevelIfPlanHash(ctx context.Context, id, expectedPlanHash, level string, updatedAt time.Time) (bool, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE runs SET approval_level=$1, updated_at=$2 WHERE id=$3 AND plan_hash=$4`,
+		level, updatedAt, id, expectedPlanHash,
+	)
+	if err != nil {
+		return false, fmt.Errorf("state: update run approval level %q: %w", id, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("state: update run approval level %q: rows affected: %w", id, err)
+	}
+	return n > 0, nil
 }
 
 // MarkNonTerminalSteps flips the run's non-terminal step rows

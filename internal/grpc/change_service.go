@@ -748,6 +748,58 @@ func rejectInFlightReplan(run *state.Run, changeID string) error {
 	return nil
 }
 
+// persistReplannedArtifact writes a re-planned artifact only while the run is
+// still in the status the precheck observed. Keeping the CAS and its governed
+// refusals in one helper preserves PlanChange's cyclomatic budget; the write
+// must not land after a retry/apply has moved the run.
+func (s *ChangeService) persistReplannedArtifact(ctx context.Context, changeID, expectedStatus, planJSON, planHash string, now time.Time) error {
+	ok, err := s.store.UpdateRunPlanIfStatus(ctx, changeID, expectedStatus, planJSON, planHash, now)
+	if err != nil {
+		return status.Errorf(codes.Internal, "persist plan on run: %v", err)
+	}
+	if !ok {
+		return status.Errorf(codes.FailedPrecondition,
+			"change %q left status %q while re-planning; the new plan was not persisted",
+			changeID, expectedStatus)
+	}
+	return nil
+}
+
+// recordPlanTier writes the approval tier as a targeted column update. It
+// returns an error rather than logging because PlanChange treats an
+// unrecordable tier as fatal: the apply auto-approval gate reads this column.
+func (s *ChangeService) recordPlanTier(ctx context.Context, run *state.Run, tier, expectedPlanHash string, now time.Time) error {
+	run.ApprovalLevel = tier
+	ok, err := s.store.UpdateRunApprovalLevelIfPlanHash(ctx, run.ID, expectedPlanHash, tier, now)
+	if err != nil {
+		return status.Errorf(codes.Internal, "record approval tier: %v", err)
+	}
+	if !ok {
+		return status.Errorf(codes.FailedPrecondition,
+			"change %q superseded before its approval tier could be recorded", run.ID)
+	}
+	return nil
+}
+
+// claimKickoffTier is the plan-hash gate for approval kickoff. It runs
+// BEFORE any pending chain is expired or a new one is created: a plan that
+// was superseded between parse and kickoff must not get a chain bound to the
+// old hash, and the current artifact must not lose its pending approval to a
+// stale kickoff. A 0-row CAS is therefore an error, not a log line.
+func (s *ChangeService) claimKickoffTier(ctx context.Context, run *state.Run, tier string) error {
+	now := time.Now().UTC()
+	ok, err := s.store.UpdateRunApprovalLevelIfPlanHash(ctx, run.ID, run.PlanHash, tier, now)
+	if err != nil {
+		return fmt.Errorf("persist approval tier: %w", err)
+	}
+	if !ok {
+		return fmt.Errorf("plan was superseded before approval kickoff")
+	}
+	run.ApprovalLevel = tier
+	run.UpdatedAt = now
+	return nil
+}
+
 func (s *ChangeService) PlanChange(ctx context.Context, req *pb.PlanChangeRequest) (*pb.Plan, error) {
 	if s.store == nil {
 		return nil, status.Error(codes.Internal, "store not configured")
@@ -831,17 +883,13 @@ func (s *ChangeService) PlanChange(ctx context.Context, req *pb.PlanChangeReques
 				run.Status = runstatus.StatusDraft
 				run.ApprovalStatus = state.ApprovalStatusPending
 			}
-			// A targeted plan write: unlike a full-row UpdateRun it never
-			// touches status/approval_status, so persisting the new plan can
-			// not clobber a concurrent transition (settlement or apply that
-			// ran between the GetRun above and here).
-			if err := s.store.UpdateRunPlan(ctx, req.GetChangeId(), stored.JSON, stored.Hash, now); err != nil {
-				// Drop-in locking artifact not persisted: surfacing the
-				// failure is the honest outcome. Continuing would return a
-				// "planned" success while the durable state still holds the
-				// old plan — exactly the drift the plan artifact exists to
-				// rule out.
-				return nil, status.Errorf(codes.Internal, "persist plan on run: %v", err)
+			// A status-conditional plan write. The status CAS is the second
+			// half of the precheck: if a retry/apply moved the run out of the
+			// state we observed between precheck and here, the write matches
+			// no row and we abort before touching the artifact.
+			if err := s.persistReplannedArtifact(ctx, req.GetChangeId(), run.Status,
+				stored.JSON, stored.Hash, now); err != nil {
+				return nil, err
 			}
 			// Mirror the persisted plan onto the in-memory run so the
 			// kickoff below signs and reads the CURRENT artifact (it
@@ -883,9 +931,13 @@ func (s *ChangeService) PlanChange(ctx context.Context, req *pb.PlanChangeReques
 			// as a tier by accident.)
 			if s.approval == nil {
 				if tier := derivedApprovalTier(run); tier != "" && run.ApprovalLevel != tier {
-					run.ApprovalLevel = tier
-					if err := s.store.UpdateRun(ctx, run); err != nil {
-						return nil, status.Errorf(codes.Internal, "record approval tier: %v", err)
+					// Targeted column write, not a full-row UpdateRun: the
+					// in-memory run still carries the status from before the
+					// plan write, and a concurrent retry may have moved it to
+					// running. The plan-hash condition also refuses to stamp
+					// this tier onto a newer artifact.
+					if err := s.recordPlanTier(ctx, run, tier, stored.Hash, now); err != nil {
+						return nil, err
 					}
 				}
 			}
@@ -898,7 +950,7 @@ func (s *ChangeService) PlanChange(ctx context.Context, req *pb.PlanChangeReques
 			// A chain that cannot meet its own tier aborts the plan:
 			// handing back a plan whose approval is pre-satisfied by its
 			// author is worse than refusing to plan.
-			if kerr := s.kickoffApproval(ctx, run, ""); kerr != nil {
+			if kerr := s.kickoffApproval(ctx, run, "", prevHash); kerr != nil {
 				return nil, status.Errorf(codes.FailedPrecondition, "%v", kerr)
 			}
 		}
@@ -960,7 +1012,36 @@ func withoutIdentity(approvers []string, identity string) []string {
 // The exception is a governance refusal — a chain that cannot satisfy its
 // own tier returns ErrApprovalUnderprovisioned, because letting the plan
 // through would hand the caller a rubber stamp.
-func (s *ChangeService) kickoffApproval(ctx context.Context, run *state.Run, manifestDigest string) error {
+// supersedePendingApprovals expires the pending rows that belong to the plan
+// version a re-plan/takeover just replaced. Rows for a different non-empty
+// hash are left alone: a concurrent re-plan may already have installed a
+// pending chain for a newer artifact, and expiring it would leave the current
+// plan with no approval. Legacy empty-hash rows are expired as before.
+func (s *ChangeService) supersedePendingApprovals(ctx context.Context, run *state.Run, supersededPlanHash string) {
+	approvals, err := s.store.ListApprovals(ctx, state.ApprovalFilter{RunID: run.ID, Status: "pending"})
+	if err != nil {
+		return
+	}
+	for _, old := range approvals {
+		if supersededPlanHash != "" && old.PlanHash != "" && old.PlanHash != supersededPlanHash {
+			continue
+		}
+		// Mark the superseded row expired so the pending list stays clean;
+		// the audit trail keeps both (the old row is updated, not deleted).
+		now := time.Now().UTC()
+		old.Status = "expired"
+		old.ActedAt = &now
+		if err := approval.MarkSuperseded(old, "superseded by re-plan"); err != nil {
+			log.Warn("approval kickoff: superseded row's chain metadata unreadable; reason not recorded",
+				"run_id", run.ID, "approval_id", old.ID, "error", err)
+		}
+		if err := s.store.UpdateApproval(ctx, old); err != nil {
+			log.Warn("approval kickoff: superseding old pending approval failed", "run_id", run.ID, "approval_id", old.ID, "error", err)
+		}
+	}
+}
+
+func (s *ChangeService) kickoffApproval(ctx context.Context, run *state.Run, manifestDigest, supersededPlanHash string) error {
 	if s.approval == nil || run == nil || run.PlanJSON == "" {
 		return nil
 	}
@@ -1048,29 +1129,16 @@ func (s *ChangeService) kickoffApproval(ctx context.Context, run *state.Run, man
 			ErrApprovalUnderprovisioned, tier, minApprovers, len(votable), approvers)
 	}
 
-	// Supersede any pending approval from an earlier plan of this run.
-	approvals, err := s.store.ListApprovals(ctx, state.ApprovalFilter{RunID: run.ID, Status: "pending"})
-	if err == nil {
-		for _, old := range approvals {
-			// Mark the superseded row expired so the pending list stays
-			// clean; the audit trail keeps both (the old row is updated,
-			// not deleted). ActedAt records when the supersession
-			// happened; the reason goes INSIDE the chain JSON
-			// (MarkSuperseded), never on the comment column directly —
-			// that column is the chain's sole carrier, and a human string
-			// there makes the row decode-fail on every read path.
-			now := time.Now().UTC()
-			old.Status = "expired"
-			old.ActedAt = &now
-			if err := approval.MarkSuperseded(old, "superseded by re-plan"); err != nil {
-				log.Warn("approval kickoff: superseded row's chain metadata unreadable; reason not recorded",
-					"run_id", run.ID, "approval_id", old.ID, "error", err)
-			}
-			if err := s.store.UpdateApproval(ctx, old); err != nil {
-				log.Warn("approval kickoff: superseding old pending approval failed", "run_id", run.ID, "approval_id", old.ID, "error", err)
-			}
-		}
+	// Claim this kickoff against the plan version it parsed. The check is a
+	// CAS on plan_hash and runs before any pending chain is touched: a stale
+	// kickoff must not expire the newer plan's approval or create a chain
+	// bound to an artifact the run no longer holds.
+	if err := s.claimKickoffTier(ctx, run, tier); err != nil {
+		return fmt.Errorf("approval kickoff: %w", err)
 	}
+
+	// Supersede pending approvals for the version this kickoff replaced.
+	s.supersedePendingApprovals(ctx, run, supersededPlanHash)
 
 	created, err := s.approval.Create(ctx, approval.CreateRequest{
 		RunID:            run.ID,
@@ -1088,16 +1156,8 @@ func (s *ChangeService) kickoffApproval(ctx context.Context, run *state.Run, man
 		return nil
 	}
 
-	// Record the effective tier on the run so the UI/CLI surface it.
-	if run.ApprovalLevel != tier {
-		run.ApprovalLevel = tier
-		run.UpdatedAt = time.Now().UTC()
-		if err := s.store.UpdateRun(ctx, run); err != nil {
-			log.Warn("approval kickoff: persisting tier on run failed", "run_id", run.ID, "error", err)
-		}
-	}
-
-	// The outcome is that the chain exists; the derived tier is NOT written
+	// The outcome is that the chain exists; the derived tier was already
+	// recorded by claimKickoffTier as a targeted approval_level write.
 	// here. It used to be (`Result: tier`, a value that is neither an outcome
 	// nor a run status), and it is not lost by dropping it: this row's Target
 	// IS the approval id, whose row carries `level`, and the run carries
@@ -2471,6 +2531,13 @@ func (s *ChangeService) RetryChange(ctx context.Context, req *pb.RetryRequest) (
 	}
 
 	if s.engine != nil && s.engine.Retry != nil {
+		// Only the executing path needs the approval/plan binding; the
+		// no-engine fallback below merely resets the run to draft.
+		if !req.GetReplan() {
+			if err := s.requireApprovedPlan(ctx, run); err != nil {
+				return nil, err
+			}
+		}
 		if err := s.engine.Retry(ctx, req.GetChangeId(), req.GetReplan(), req.GetTargetHosts()); err != nil {
 			// A re-plan that no approved approval covers is a governance
 			// outcome, not an engine fault: the engine persisted the fresh
@@ -2482,6 +2549,12 @@ func (s *ChangeService) RetryChange(ctx context.Context, req *pb.RetryRequest) (
 				return nil, status.Errorf(codes.ResourceExhausted, "concurrent change quota exceeded: %v", err)
 			}
 			if errors.Is(err, ErrReplanNeedsApproval) {
+				return nil, status.Errorf(codes.FailedPrecondition, "%v", err)
+			}
+			// The engine's retry transition is a plan-hash-bound CAS. A lost
+			// CAS is a governed conflict (the stored plan changed under the
+			// retry), not an internal fault: preserve the engine's 412 code.
+			if st, ok := status.FromError(err); ok && st.Code() == codes.FailedPrecondition {
 				return nil, status.Errorf(codes.FailedPrecondition, "%v", err)
 			}
 			return nil, status.Errorf(codes.Internal, "engine retry: %v", err)
@@ -2522,13 +2595,19 @@ func (s *ChangeService) RetryChange(ctx context.Context, req *pb.RetryRequest) (
 	// and re-applied, matching this function's contract — claiming "running"
 	// without an executor left the change stuck in a state nothing would
 	// ever finish.
-	newStatus := "draft"
+	newStatus := runstatus.StatusDraft
 	now := time.Now().UTC()
-	run.Status = newStatus
-	run.UpdatedAt = now
-	if err := s.store.UpdateRun(ctx, run); err != nil {
+	ok, err := s.store.UpdateRunStatusIf(ctx, run.ID, oldStatus, newStatus, now)
+	if err != nil {
 		return nil, status.Errorf(codes.Internal, "update run: %v", err)
 	}
+	if !ok {
+		return nil, status.Errorf(codes.FailedPrecondition,
+			"change %q left status %q while retrying; the outcome was not recorded",
+			run.ID, oldStatus)
+	}
+	run.Status = newStatus
+	run.UpdatedAt = now
 
 	s.recordAudit(ctx, &state.Audit{
 		ID:        newID("aud-"),
@@ -2611,7 +2690,15 @@ func (s *ChangeService) RetryHost(ctx context.Context, req *pb.RetryHostRequest)
 	ctx = plan.WithExpectedPlanHash(ctx, run.PlanHash)
 
 	if s.engine != nil && s.engine.Retry != nil {
+		// The no-engine path only records retry intent; only an actual
+		// execution must prove an approved plan for the current hash.
+		if err := s.requireApprovedPlan(ctx, run); err != nil {
+			return nil, err
+		}
 		if err := s.engine.Retry(ctx, req.GetChangeId(), false, req.GetHosts()); err != nil {
+			if st, ok := status.FromError(err); ok && st.Code() == codes.FailedPrecondition {
+				return nil, status.Errorf(codes.FailedPrecondition, "%v", err)
+			}
 			return nil, status.Errorf(codes.Internal, "engine retry-host: %v", err)
 		}
 	}
@@ -2730,11 +2817,21 @@ func (s *ChangeService) RollbackChange(ctx context.Context, req *pb.RollbackRequ
 			log.Warn("manual rollback did not fully restore the targets; status records the outcome",
 				"change_id", run.ID, "error", err)
 		}
-		run.Status = newStatus
-		run.UpdatedAt = time.Now().UTC()
-		if err := s.store.UpdateRun(ctx, run); err != nil {
+		now := time.Now().UTC()
+		// Bind the terminal write to the plan the engine compensated. A
+		// PlanChange is allowed while a failed/completed run is rolled back;
+		// matching only status would record a plan that never ran.
+		ok, err := s.store.UpdateRunStatusIfPlanHash(ctx, run.ID, oldStatus, newStatus, run.PlanHash, now)
+		if err != nil {
 			return nil, status.Errorf(codes.Internal, "update run after rollback: %v", err)
 		}
+		if !ok {
+			return nil, status.Errorf(codes.FailedPrecondition,
+				"change %q left status %q while rolling back; the outcome was not recorded",
+				run.ID, oldStatus)
+		}
+		run.Status = newStatus
+		run.UpdatedAt = now
 
 		s.recordAudit(ctx, &state.Audit{
 			ID:        newID("aud-"),
@@ -2778,11 +2875,17 @@ func (s *ChangeService) RollbackChange(ctx context.Context, req *pb.RollbackRequ
 			Message: "rollback preview: no execution engine is wired, so the rollback would only mark the change rolled back; no host would be compensated",
 		}, nil
 	}
-	run.Status = "rolled_back"
-	run.UpdatedAt = now
-	if err := s.store.UpdateRun(ctx, run); err != nil {
+	ok, err := s.store.UpdateRunStatusIfPlanHash(ctx, run.ID, oldStatus, runstatus.StatusRolledBack, run.PlanHash, now)
+	if err != nil {
 		return nil, status.Errorf(codes.Internal, "update run: %v", err)
 	}
+	if !ok {
+		return nil, status.Errorf(codes.FailedPrecondition,
+			"change %q left status %q while rolling back; the outcome was not recorded",
+			run.ID, oldStatus)
+	}
+	run.Status = runstatus.StatusRolledBack
+	run.UpdatedAt = now
 
 	// Honour caller-supplied run scoping: when the request identifies the
 	// original execution run, record the rollback against it so audits and
@@ -2995,6 +3098,38 @@ func (s *ChangeService) SettleApproval(ctx context.Context, runID string) (Settl
 		// Only expired/superseded rows: nothing decidable.
 		return SettleExpired, nil
 	}
+}
+
+// requireApprovedPlan is the retry-side twin of ApplyChange's approval/plan
+// binding. A retry executes the stored artifact without going through the
+// apply status guard, so it must still prove that an approved row attests to
+// the CURRENT plan hash. Without this, a re-plan of a failed run could be
+// executed by retry before the new plan is approved. The legacy empty-hash
+// rule stays compatible and is logged, matching apply.
+func (s *ChangeService) requireApprovedPlan(ctx context.Context, run *state.Run) error {
+	if s.approval == nil || run == nil {
+		return nil
+	}
+	approvals, err := s.store.ListApprovals(ctx, state.ApprovalFilter{RunID: run.ID, Status: "approved"})
+	if err != nil {
+		return status.Errorf(codes.Internal, "list approvals: %v", err)
+	}
+	matched, legacy := false, false
+	for _, a := range approvals {
+		if ok, lg := approvalPlanMatch(a, run.PlanHash); ok {
+			matched, legacy = true, lg
+			break
+		}
+	}
+	if !matched {
+		return status.Errorf(codes.FailedPrecondition,
+			"change %q has no approved approval matching the current plan version %q; approve the current plan before retrying",
+			run.ID, run.PlanHash)
+	}
+	if legacy {
+		log.Warn("retry: authorising via legacy (empty plan_hash) approval; no plan binding", "run_id", run.ID)
+	}
+	return nil
 }
 
 // approvalPlanMatch reports whether an approval row authorises the given plan
