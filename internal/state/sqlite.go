@@ -320,6 +320,24 @@ func (s *SQLiteStore) UpdateRunStatusIf(ctx context.Context, id string, from str
 	return n > 0, nil
 }
 
+// UpdateRunStatusIfPlanHash is UpdateRunStatusIf bound to the artifact the
+// caller loaded. See the Store interface for why retry/apply must not
+// transition a run whose plan changed in flight.
+func (s *SQLiteStore) UpdateRunStatusIfPlanHash(ctx context.Context, id, from, to, expectedPlanHash string, updatedAt time.Time) (bool, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE runs SET status=?, updated_at=? WHERE id=? AND status=? AND plan_hash=?`,
+		to, updatedAt, id, from, expectedPlanHash,
+	)
+	if err != nil {
+		return false, fmt.Errorf("state: update run status %q %s->%s for plan %s: %w", id, from, to, expectedPlanHash, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("state: update run status %q for plan: rows affected: %w", id, err)
+	}
+	return n > 0, nil
+}
+
 // UpdateRunApprovalStatusIf atomically transitions a run's status and
 // approval_status in one compare-and-set (WHERE status = from). See the Store
 // interface for the rationale: approval settlement writes both columns as one

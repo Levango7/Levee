@@ -289,6 +289,24 @@ func (s *PGStore) UpdateRunStatusIf(ctx context.Context, id string, from string,
 	return n > 0, nil
 }
 
+// UpdateRunStatusIfPlanHash is UpdateRunStatusIf bound to the artifact the
+// caller loaded. See the Store interface for why retry/apply must not
+// transition a run whose plan changed in flight.
+func (s *PGStore) UpdateRunStatusIfPlanHash(ctx context.Context, id, from, to, expectedPlanHash string, updatedAt time.Time) (bool, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE runs SET status=$1, updated_at=$2 WHERE id=$3 AND status=$4 AND plan_hash=$5`,
+		to, updatedAt, id, from, expectedPlanHash,
+	)
+	if err != nil {
+		return false, fmt.Errorf("state: update run status %q %s->%s for plan %s: %w", id, from, to, expectedPlanHash, err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("state: update run status %q for plan: rows affected: %w", id, err)
+	}
+	return n > 0, nil
+}
+
 // UpdateRunApprovalStatusIf atomically transitions a run's status and
 // approval_status in one compare-and-set (WHERE status = from). See the Store
 // interface for the rationale: approval settlement writes both columns as one

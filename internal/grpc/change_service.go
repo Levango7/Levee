@@ -781,20 +781,23 @@ func (s *ChangeService) recordPlanTier(ctx context.Context, run *state.Run, tier
 	return nil
 }
 
-// recordKickoffTier is the best-effort tier write used after an approval chain
-// exists. It logs rather than fails: the chain is already durable, and a
-// superseded plan must not turn a successful kickoff into an error.
-func (s *ChangeService) recordKickoffTier(ctx context.Context, run *state.Run, tier string) {
-	if run.ApprovalLevel == tier {
-		return
+// claimKickoffTier is the plan-hash gate for approval kickoff. It runs
+// BEFORE any pending chain is expired or a new one is created: a plan that
+// was superseded between parse and kickoff must not get a chain bound to the
+// old hash, and the current artifact must not lose its pending approval to a
+// stale kickoff. A 0-row CAS is therefore an error, not a log line.
+func (s *ChangeService) claimKickoffTier(ctx context.Context, run *state.Run, tier string) error {
+	now := time.Now().UTC()
+	ok, err := s.store.UpdateRunApprovalLevelIfPlanHash(ctx, run.ID, run.PlanHash, tier, now)
+	if err != nil {
+		return fmt.Errorf("persist approval tier: %w", err)
+	}
+	if !ok {
+		return fmt.Errorf("plan was superseded before approval kickoff")
 	}
 	run.ApprovalLevel = tier
-	run.UpdatedAt = time.Now().UTC()
-	if ok, err := s.store.UpdateRunApprovalLevelIfPlanHash(ctx, run.ID, run.PlanHash, tier, run.UpdatedAt); err != nil {
-		log.Warn("approval kickoff: persisting tier on run failed", "run_id", run.ID, "error", err)
-	} else if !ok {
-		log.Warn("approval kickoff: plan was superseded before its tier was recorded", "run_id", run.ID)
-	}
+	run.UpdatedAt = now
+	return nil
 }
 
 func (s *ChangeService) PlanChange(ctx context.Context, req *pb.PlanChangeRequest) (*pb.Plan, error) {
@@ -1097,6 +1100,14 @@ func (s *ChangeService) kickoffApproval(ctx context.Context, run *state.Run, man
 			ErrApprovalUnderprovisioned, tier, minApprovers, len(votable), approvers)
 	}
 
+	// Claim this kickoff against the plan version it parsed. The check is a
+	// CAS on plan_hash and runs before any pending chain is touched: a stale
+	// kickoff must not expire the newer plan's approval or create a chain
+	// bound to an artifact the run no longer holds.
+	if err := s.claimKickoffTier(ctx, run, tier); err != nil {
+		return fmt.Errorf("approval kickoff: %w", err)
+	}
+
 	// Supersede any pending approval from an earlier plan of this run.
 	approvals, err := s.store.ListApprovals(ctx, state.ApprovalFilter{RunID: run.ID, Status: "pending"})
 	if err == nil {
@@ -1137,13 +1148,8 @@ func (s *ChangeService) kickoffApproval(ctx context.Context, run *state.Run, man
 		return nil
 	}
 
-	// Record the effective tier on the run so the UI/CLI surface it. The
-	// helper performs a targeted approval_level write (see recordKickoffTier):
-	// a full-row UpdateRun here would carry the pre-plan status and could
-	// overwrite a concurrent failed->running retry.
-	s.recordKickoffTier(ctx, run, tier)
-
-	// The outcome is that the chain exists; the derived tier is NOT written
+	// The outcome is that the chain exists; the derived tier was already
+	// recorded by claimKickoffTier as a targeted approval_level write.
 	// here. It used to be (`Result: tier`, a value that is neither an outcome
 	// nor a run status), and it is not lost by dropping it: this row's Target
 	// IS the approval id, whose row carries `level`, and the run carries
@@ -2530,6 +2536,12 @@ func (s *ChangeService) RetryChange(ctx context.Context, req *pb.RetryRequest) (
 			if errors.Is(err, ErrReplanNeedsApproval) {
 				return nil, status.Errorf(codes.FailedPrecondition, "%v", err)
 			}
+			// The engine's retry transition is a plan-hash-bound CAS. A lost
+			// CAS is a governed conflict (the stored plan changed under the
+			// retry), not an internal fault: preserve the engine's 412 code.
+			if st, ok := status.FromError(err); ok && st.Code() == codes.FailedPrecondition {
+				return nil, status.Errorf(codes.FailedPrecondition, "%v", err)
+			}
 			return nil, status.Errorf(codes.Internal, "engine retry: %v", err)
 		}
 		// The engine retried synchronously and owns the run's status
@@ -2568,13 +2580,19 @@ func (s *ChangeService) RetryChange(ctx context.Context, req *pb.RetryRequest) (
 	// and re-applied, matching this function's contract — claiming "running"
 	// without an executor left the change stuck in a state nothing would
 	// ever finish.
-	newStatus := "draft"
+	newStatus := runstatus.StatusDraft
 	now := time.Now().UTC()
-	run.Status = newStatus
-	run.UpdatedAt = now
-	if err := s.store.UpdateRun(ctx, run); err != nil {
+	ok, err := s.store.UpdateRunStatusIf(ctx, run.ID, oldStatus, newStatus, now)
+	if err != nil {
 		return nil, status.Errorf(codes.Internal, "update run: %v", err)
 	}
+	if !ok {
+		return nil, status.Errorf(codes.FailedPrecondition,
+			"change %q left status %q while retrying; the outcome was not recorded",
+			run.ID, oldStatus)
+	}
+	run.Status = newStatus
+	run.UpdatedAt = now
 
 	s.recordAudit(ctx, &state.Audit{
 		ID:        newID("aud-"),
@@ -2658,6 +2676,9 @@ func (s *ChangeService) RetryHost(ctx context.Context, req *pb.RetryHostRequest)
 
 	if s.engine != nil && s.engine.Retry != nil {
 		if err := s.engine.Retry(ctx, req.GetChangeId(), false, req.GetHosts()); err != nil {
+			if st, ok := status.FromError(err); ok && st.Code() == codes.FailedPrecondition {
+				return nil, status.Errorf(codes.FailedPrecondition, "%v", err)
+			}
 			return nil, status.Errorf(codes.Internal, "engine retry-host: %v", err)
 		}
 	}
@@ -2776,11 +2797,18 @@ func (s *ChangeService) RollbackChange(ctx context.Context, req *pb.RollbackRequ
 			log.Warn("manual rollback did not fully restore the targets; status records the outcome",
 				"change_id", run.ID, "error", err)
 		}
-		run.Status = newStatus
-		run.UpdatedAt = time.Now().UTC()
-		if err := s.store.UpdateRun(ctx, run); err != nil {
+		now := time.Now().UTC()
+		ok, err := s.store.UpdateRunStatusIf(ctx, run.ID, oldStatus, newStatus, now)
+		if err != nil {
 			return nil, status.Errorf(codes.Internal, "update run after rollback: %v", err)
 		}
+		if !ok {
+			return nil, status.Errorf(codes.FailedPrecondition,
+				"change %q left status %q while rolling back; the outcome was not recorded",
+				run.ID, oldStatus)
+		}
+		run.Status = newStatus
+		run.UpdatedAt = now
 
 		s.recordAudit(ctx, &state.Audit{
 			ID:        newID("aud-"),
@@ -2824,11 +2852,17 @@ func (s *ChangeService) RollbackChange(ctx context.Context, req *pb.RollbackRequ
 			Message: "rollback preview: no execution engine is wired, so the rollback would only mark the change rolled back; no host would be compensated",
 		}, nil
 	}
-	run.Status = "rolled_back"
-	run.UpdatedAt = now
-	if err := s.store.UpdateRun(ctx, run); err != nil {
+	ok, err := s.store.UpdateRunStatusIf(ctx, run.ID, oldStatus, runstatus.StatusRolledBack, now)
+	if err != nil {
 		return nil, status.Errorf(codes.Internal, "update run: %v", err)
 	}
+	if !ok {
+		return nil, status.Errorf(codes.FailedPrecondition,
+			"change %q left status %q while rolling back; the outcome was not recorded",
+			run.ID, oldStatus)
+	}
+	run.Status = runstatus.StatusRolledBack
+	run.UpdatedAt = now
 
 	// Honour caller-supplied run scoping: when the request identifies the
 	// original execution run, record the rollback against it so audits and

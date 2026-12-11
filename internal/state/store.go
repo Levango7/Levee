@@ -424,6 +424,12 @@ type Store interface {
 	// guard state-machine transitions (e.g. only "approved" runs may
 	// become "running") against concurrent racers.
 	UpdateRunStatusIf(ctx context.Context, id string, from string, to string, updatedAt time.Time) (bool, error)
+	// UpdateRunStatusIfPlanHash is UpdateRunStatusIf with an additional
+	// expected plan hash. A retry/apply must bind its execution transition to
+	// the artifact it loaded: if a concurrent PlanChange wrote a different
+	// plan while the transition was in flight, the update matches no row and
+	// the caller refuses to execute the stale artifact.
+	UpdateRunStatusIfPlanHash(ctx context.Context, id string, from string, to string, expectedPlanHash string, updatedAt time.Time) (bool, error)
 	// UpdateRunApprovalStatusIf atomically transitions a run's status from
 	// `from` to `to` AND sets approval_status, stamping updated_at. It
 	// returns (true, nil) when the row matched and was updated, (false, nil)

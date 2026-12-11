@@ -9,9 +9,11 @@
 - `PlanChange` 拒绝重计划 `running` / `paused` / `rolling_back` 的变更：计划是执行引擎钉住的工件，执行中替换它会让“审批 v1、执行 v2”重新出现。
 - `approved` 变更的重计划改为**先赢 `approved → draft` 的 CAS，再写新计划**。CAS 输给并发 apply 时直接 412 且不落盘；旧实现先写计划再 CAS，输掉后会在 running 的 run 上留下未经审批的新计划。
 - 重规划的计划写入再改为**状态条件 CAS**（`UpdateRunPlanIfStatus`）：precheck 之后 retry 把 `failed→running` 抢走时，写入 0 行并 412；不再出现“retry 执行旧计划、库里 hash 被换成新计划”。
-- 审批 kickoff / 无 approval 分支的 tier 写入改为只更新 `approval_level`（且条件 `plan_hash` 匹配），不再用内存里的旧 `run` 做全行 `UpdateRun`；该全行写会把并发 retry 的 `running` 覆盖回 `failed`。
+- retry 的 `failed→running` 转换再绑定加载时的 `plan_hash`（`UpdateRunStatusIfPlanHash`，含租户配额版本）：PlanChange 先写新计划、retry 后 CAS 的反向顺序同样失败；retry 不能执行已经换掉的工件。
+- 审批 kickoff 在任何 pending 链被 expire / 新链创建**之前**用 `plan_hash` CAS 认领；计划已被替换时中止，不再创建绑定旧 hash 的链或误伤新计划的 pending 审批。
+- retry replan、re-enter approval、rollback 终态与 no-engine retry fallback 都改用定向状态/审批 CAS，不再用内存旧 `run` 做全行 `UpdateRun`；并发状态迁移不会被回写覆盖。
 - apply、非 replan retry、retry-host、rollback 与 replan 都把门禁/审批刚验证过的 `plan_hash` 作为 execution pin 传给引擎；`loadStoredPlan` 发现 store 中的 hash 与 pin 不一致时返回 `ErrPlanDrift`（412），不再相信“重载时自洽”的新计划。
-- 验证：新增 `TestPlanChangeRejectsRunningRun`、`TestPlanChangeDoesNotWritePlanWhenResetCASLoses`、`TestPlanChangeDoesNotWritePlanWhenRetryStarts`、`TestPlanChangeTierWriteDoesNotClobberRetryStatus`、`TestLoadStoredPlanHonoursExecutionPin`；`internal/grpc`、`internal/state`、`internal/tenant`、`internal/wiring`、`cmd/levee` 全量测试通过。
+- 验证：新增 `TestPlanChangeRejectsRunningRun`、`TestPlanChangeDoesNotWritePlanWhenResetCASLoses`、`TestPlanChangeDoesNotWritePlanWhenRetryStarts`、`TestPlanChangeTierWriteDoesNotClobberRetryStatus`、`TestRetryRefusesWhenPlanChangedBeforeStatusCAS`、`TestLoadStoredPlanHonoursExecutionPin`；`internal/grpc`、`internal/state`、`internal/tenant`、`internal/wiring`、`cmd/levee` 全量测试通过。
 
 ### 安全（Go 1.26.12 + x/net v0.64.0：收口新标准库与 idna 公告）
 

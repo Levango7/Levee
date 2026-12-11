@@ -401,6 +401,11 @@ func (e *Engine) retryChange(ctx context.Context, changeID string, replan bool, 
 	if err != nil {
 		return err
 	}
+	// Hash of the artifact this retry loaded. The status CAS below is bound
+	// to it: PlanChange can win the inverse ordering (write a new plan while
+	// the run is still failed, then this retry CASes failed->running) unless
+	// the transition also requires the plan hash it loaded.
+	loadedHash := plan.ComputeHash(p)
 
 	if replan {
 		hosts := targetHosts
@@ -427,12 +432,18 @@ func (e *Engine) retryChange(ctx context.Context, changeID string, replan bool, 
 		if err != nil || run == nil {
 			return fmt.Errorf("wiring: get run for replan: %w", err)
 		}
+		now := utcNow()
+		ok, uerr := e.store.UpdateRunPlanIfStatus(ctx, changeID, run.Status, stored.JSON, stored.Hash, now)
+		if uerr != nil {
+			return fmt.Errorf("wiring: persist replan: %w", uerr)
+		}
+		if !ok {
+			return failedPrecondition(fmt.Errorf(
+				"wiring: persist replan refused: change %q left status %q concurrently", changeID, run.Status))
+		}
 		run.PlanJSON = stored.JSON
 		run.PlanHash = stored.Hash
-		run.UpdatedAt = utcNow()
-		if err := e.store.UpdateRun(ctx, run); err != nil {
-			return fmt.Errorf("wiring: persist replan: %w", err)
-		}
+		run.UpdatedAt = now
 		if !authorised {
 			// Fail closed. The new plan is durable (the operator asked
 			// for it and may want to inspect it), but it is NOT executed:
@@ -455,6 +466,7 @@ func (e *Engine) retryChange(ctx context.Context, changeID string, replan bool, 
 		if err != nil {
 			return err
 		}
+		loadedHash = stored.Hash
 	} else if len(targetHosts) == 0 {
 		return fmt.Errorf("wiring: retry without replan requires an explicit host subset (retry with target_hosts, or replan=true)")
 	} else {
@@ -490,12 +502,14 @@ func (e *Engine) retryChange(ctx context.Context, changeID string, replan bool, 
 		})
 	}
 
-	ok, err := e.store.UpdateRunStatusIf(ctx, changeID, old, runstatus.StatusRunning, utcNow())
+	ok, err := e.store.UpdateRunStatusIfPlanHash(ctx, changeID, old, runstatus.StatusRunning, loadedHash, utcNow())
 	if err != nil {
 		return fmt.Errorf("wiring: retry transition: %w", err)
 	}
 	if !ok {
-		return fmt.Errorf("wiring: retry refused: change %q status changed concurrently (no longer %q)", changeID, old)
+		return failedPrecondition(fmt.Errorf(
+			"wiring: retry refused: change %q status or plan changed concurrently (no longer %q / %s)",
+			changeID, old, loadedHash))
 	}
 
 	// A retry out of "interrupted" resumes from where the crashed execution
@@ -577,12 +591,20 @@ func (e *Engine) planAuthorised(ctx context.Context, changeID, planHash string) 
 // misrepresent the change as re-planned.
 func (e *Engine) reenterApprovalFlow(ctx context.Context, run *state.Run) error {
 	now := utcNow()
-	run.Status = "draft"
-	run.ApprovalStatus = state.ApprovalStatusPending
-	run.UpdatedAt = now
-	if err := e.store.UpdateRun(ctx, run); err != nil {
+	oldStatus := run.Status
+	ok, err := e.store.UpdateRunApprovalStatusIf(ctx, run.ID, oldStatus,
+		runstatus.StatusDraft, state.ApprovalStatusPending, now)
+	if err != nil {
 		return fmt.Errorf("wiring: re-enter approval flow for %q: %w", run.ID, err)
 	}
+	if !ok {
+		return failedPrecondition(fmt.Errorf(
+			"wiring: re-enter approval flow refused: change %q left status %q concurrently",
+			run.ID, oldStatus))
+	}
+	run.Status = runstatus.StatusDraft
+	run.ApprovalStatus = state.ApprovalStatusPending
+	run.UpdatedAt = now
 	approvals, err := e.store.ListApprovals(ctx, state.ApprovalFilter{RunID: run.ID, Status: "pending"})
 	if err != nil {
 		return fmt.Errorf("wiring: list pending approvals for %q: %w", run.ID, err)

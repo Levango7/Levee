@@ -263,6 +263,26 @@ func (s *RunEventStore) UpdateRunStatusIfQuota(ctx context.Context, id, from, to
 	return ok, err
 }
 
+func (s *RunEventStore) UpdateRunStatusIfPlanHash(ctx context.Context, id, from, to, expectedPlanHash string, updatedAt time.Time) (bool, error) {
+	ok, err := s.Store.UpdateRunStatusIfPlanHash(ctx, id, from, to, expectedPlanHash, updatedAt)
+	if ok {
+		s.emit(id, from, to, updatedAt)
+	}
+	return ok, err
+}
+
+func (s *RunEventStore) UpdateRunStatusIfPlanHashQuota(ctx context.Context, id, from, to, expectedPlanHash string, updatedAt time.Time, tenantID string, limit int) (bool, error) {
+	store, err := s.quotaStore()
+	if err != nil {
+		return false, err
+	}
+	ok, err := store.UpdateRunStatusIfPlanHashQuota(ctx, id, from, to, expectedPlanHash, updatedAt, tenantID, limit)
+	if ok {
+		s.emit(id, from, to, updatedAt)
+	}
+	return ok, err
+}
+
 func (s *RunEventStore) UpdateRunApprovalStatusIfQuota(ctx context.Context, id, from, to, approvalStatus string, updatedAt time.Time, tenantID string, limit int) (bool, error) {
 	store, err := s.quotaStore()
 	if err != nil {

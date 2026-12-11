@@ -17,6 +17,7 @@ var errChangeClaimStatusLost = errors.New("state: change execution status CAS lo
 type RunQuotaStore interface {
 	UpdateRunIfQuota(ctx context.Context, run *Run, fromStatus, tenantID string, limit int) error
 	UpdateRunStatusIfQuota(ctx context.Context, id, from, to string, updatedAt time.Time, tenantID string, limit int) (bool, error)
+	UpdateRunStatusIfPlanHashQuota(ctx context.Context, id, from, to, expectedPlanHash string, updatedAt time.Time, tenantID string, limit int) (bool, error)
 	UpdateRunApprovalStatusIfQuota(ctx context.Context, id, from, to, approvalStatus string, updatedAt time.Time, tenantID string, limit int) (bool, error)
 	ClaimChangeExecutionQuota(ctx context.Context, record *ChangeIdempotency, fromStatus, toStatus string, updatedAt time.Time, tenantID string, limit int) (already, transitioned bool, err error)
 }
@@ -100,6 +101,35 @@ func (s *SQLiteStore) UpdateRunStatusIfQuota(ctx context.Context, id, from, to s
 	})
 	if err != nil {
 		return false, fmt.Errorf("state: update run status %q %s->%s: %w", id, from, to, err)
+	}
+	return changed, nil
+}
+
+func (s *SQLiteStore) UpdateRunStatusIfPlanHashQuota(ctx context.Context, id, from, to, expectedPlanHash string, updatedAt time.Time, tenantID string, limit int) (bool, error) {
+	if !needsRunQuota(from, to, limit) {
+		return s.UpdateRunStatusIfPlanHash(ctx, id, from, to, expectedPlanHash, updatedAt)
+	}
+	var changed bool
+	err := s.writeTx(ctx, func(conn *sql.Conn) error {
+		var running int
+		if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE tenant_id=? AND status=?`, tenantID, runstatus.StatusRunning).Scan(&running); err != nil {
+			return err
+		}
+		if running >= limit {
+			return fmt.Errorf("%w: tenant=%s running=%d limit=%d", ErrConcurrentChangeQuota, tenantID, running, limit)
+		}
+		result, err := conn.ExecContext(ctx,
+			`UPDATE runs SET status=?, updated_at=? WHERE id=? AND status=? AND plan_hash=? AND tenant_id=?`,
+			to, updatedAt, id, from, expectedPlanHash, tenantID)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		changed = n > 0
+		return err
+	})
+	if err != nil {
+		return false, fmt.Errorf("state: update run status %q %s->%s for plan: %w", id, from, to, err)
 	}
 	return changed, nil
 }
@@ -257,6 +287,37 @@ func (s *PGStore) UpdateRunStatusIfQuota(ctx context.Context, id, from, to strin
 		return false, err
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE runs SET status=$1, updated_at=$2 WHERE id=$3 AND status=$4 AND tenant_id=$5`, to, updatedAt, id, from, tenantID)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+func (s *PGStore) UpdateRunStatusIfPlanHashQuota(ctx context.Context, id, from, to, expectedPlanHash string, updatedAt time.Time, tenantID string, limit int) (bool, error) {
+	if !needsRunQuota(from, to, limit) {
+		return s.UpdateRunStatusIfPlanHash(ctx, id, from, to, expectedPlanHash, updatedAt)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, tenantID); err != nil {
+		return false, err
+	}
+	if err := checkRunningQuota(ctx, tx, tenantID, limit); err != nil {
+		return false, err
+	}
+	result, err := tx.ExecContext(ctx,
+		`UPDATE runs SET status=$1, updated_at=$2 WHERE id=$3 AND status=$4 AND plan_hash=$5 AND tenant_id=$6`,
+		to, updatedAt, id, from, expectedPlanHash, tenantID)
 	if err != nil {
 		return false, err
 	}
