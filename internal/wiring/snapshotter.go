@@ -278,23 +278,9 @@ func (s *remoteSnapshotter) RestoreForStep(ctx context.Context, runID, target st
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	// A PostgreSQL table that still exists was altered in place:
-	// its rollback is the generated undo, not a whole-table
-	// rebuild. Probe existence up front so the multi-table set
-	// restore only runs when every schema table is missing.
-	pgExisting := map[string]bool{}
-	if isPGSchemaStep(step) {
-		for _, key := range keys {
-			table, ok := strings.CutPrefix(key, pgSchemaPayloadPrefix)
-			if !ok {
-				continue
-			}
-			exists, err := s.pgTableExists(ctx, ch, targetDesc, table)
-			if err != nil {
-				return fmt.Errorf("probe PostgreSQL schema %q existence on %q: %w", table, target, err)
-			}
-			pgExisting[table] = exists
-		}
+	pgExisting, err := s.pgExistingTables(ctx, ch, targetDesc, target, step, keys)
+	if err != nil {
+		return err
 	}
 	pgFullRestored, err := restorePGFullPayloads(ctx, ch, targetDesc, step, keys, payloads)
 	if err != nil {
@@ -307,6 +293,49 @@ func (s *remoteSnapshotter) RestoreForStep(ctx context.Context, runID, target st
 			return err
 		}
 	}
+	if err := s.restorePayloads(ctx, ch, targetDesc, target, step, keys, payloads, pgExisting, pgFullRestored, pgRestoredAsSet); err != nil {
+		return err
+	}
+	log.Info("snapshot restored",
+		"run_id", runID,
+		"change_id", s.key,
+		"target", target,
+		"step", step.Name,
+		"files", len(payloads),
+		"snapshot_id", snap.ID)
+	return nil
+}
+
+// pgExistingTables probes which PostgreSQL schema relations still
+// exist on the target. A present relation was altered in place, so
+// its rollback is the generated undo rather than a whole-table
+// rebuild; probing up front also lets the multi-table set restore
+// run only when every schema relation is missing.
+func (s *remoteSnapshotter) pgExistingTables(ctx context.Context, ch channel.Channel, targetDesc channel.Target, target string, step plan.PlanStep, keys []string) (map[string]bool, error) {
+	existing := map[string]bool{}
+	if !isPGSchemaStep(step) {
+		return existing, nil
+	}
+	for _, key := range keys {
+		table, ok := strings.CutPrefix(key, pgSchemaPayloadPrefix)
+		if !ok {
+			continue
+		}
+		present, err := s.pgTableExists(ctx, ch, targetDesc, table)
+		if err != nil {
+			return nil, fmt.Errorf("probe PostgreSQL schema %q existence on %q: %w", table, target, err)
+		}
+		existing[table] = present
+	}
+	return existing, nil
+}
+
+// restorePayloads writes each captured payload back to the target.
+// PostgreSQL schema payloads revert in place when the relation
+// still exists and are rebuilt whole when it is missing; MySQL
+// schema payloads do the same via mysql.schema_undo; anything else
+// is a plain file restore.
+func (s *remoteSnapshotter) restorePayloads(ctx context.Context, ch channel.Channel, targetDesc channel.Target, target string, step plan.PlanStep, keys []string, payloads map[string]string, pgExisting map[string]bool, pgFullRestored, pgRestoredAsSet bool) error {
 	for _, origPath := range keys {
 		content := payloads[origPath]
 		if _, ok := strings.CutPrefix(origPath, pgFullPayloadPrefix); ok && pgFullRestored {
@@ -374,13 +403,6 @@ func (s *remoteSnapshotter) RestoreForStep(ctx context.Context, runID, target st
 			return fmt.Errorf("restore %q on %q: %w", origPath, target, err)
 		}
 	}
-	log.Info("snapshot restored",
-		"run_id", runID,
-		"change_id", s.key,
-		"target", target,
-		"step", step.Name,
-		"files", len(payloads),
-		"snapshot_id", snap.ID)
 	return nil
 }
 
