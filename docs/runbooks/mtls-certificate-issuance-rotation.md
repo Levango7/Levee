@@ -113,6 +113,10 @@ curl -sS --cert opsmesh-client.pem --key opsmesh-client.key \
   https://levee.example:8443/api/v1/ai-change/proposals
 ```
 
+启动预检：LEVEE 在加载服务端证书、OpsMesh 在加载客户端证书时会解析 leaf；已过期
+直接启动失败，剩余有效期不足 30 天会 WARN（含 `not_after` 与剩余天数）。预检不会
+热加载证书，过期前仍按第 6 节轮换并重启。
+
 负例验收：
 
 - 同证书 + `X-Tenant-ID: other` → 403；

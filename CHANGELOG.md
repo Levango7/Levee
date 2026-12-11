@@ -10,6 +10,11 @@
 - snapshotter 接线：`CaptureAfterForStep` 增加 PG 分支（捕获 `pg.schema_snapshot_ddl` 版本化清单为 after 态）；`RestoreForStep` 为 PG 增加就地回滚分支——目标表仍存在时用 `pg.schema_undo_apply` 逆变换还原，缺失时仍走整表 `pg.schema_restore`；多表 set 恢复仅在全部缺失时执行。
 - 同步登记 7 处：`pg.Actions()`、`Execute` 分发、`internal/dsl` 动作签名、`internal/targetcap` 探针、能力计数测试（31→32）、兼容性矩阵、文档动作计数。
 - 验证：pg 模块单测 + wiring 就地回滚/缺表重建用例；`go build ./...`、`go vet`、`gofmt`、`scripts/test_compatibility_matrix.py`、`scripts/check_doc_declarations.py` 通过。
+### 安全（mTLS 证书过期预检）
+
+- `loadTLSConfig` 启动时解析服务端证书 leaf：已过期直接 fail closed（不再等到第一次握手才报错）；剩余有效期不足 30 天时 WARN，点名 `not_after` 与剩余天数。客户端证书由 OpsMesh 侧同样在启动时预检（见 OpsMesh 对应提交）。
+- 不改变热加载语义：证书轮换仍需重启，预检只把“过期”从运行期故障前移到启动期。
+- 验证：新增 `TestLoadTLSConfigRejectsExpiredServerCertificate`；`cmd/levee` 既有 TLS 测试继续通过。
 
 ### 安全（执行工件固定：PlanChange 运行态守卫 + 引擎 execution pin）
 
