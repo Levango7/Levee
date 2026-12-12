@@ -10,6 +10,14 @@
 - `build` 矩阵把**产物身份**（`matrix.os`）与**执行位置**（`matrix.runner`）拆开：darwin 两腿改为在 `ubuntu-latest` 上设 `GOOS=darwin` 交叉编译；构建本就是 `CGO_ENABLED=0` 的纯 Go、不依赖任何 macOS SDK，产物名 `levee-macos-latest-*` 不变，六个目标（3 OS × 2 arch）一个不少。macOS runner 需求 3 → 1，原生 macOS 覆盖仍由 `test (macos-latest)` 的 `go test -race` 提供。
 - 本机在 `be0034be` 实测 `GOOS=darwin GOARCH=amd64|arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" ./cmd/levee` 均 rc=0（44,317,504 B / 41,266,018 B）。新增 `scripts/test_ci_build_matrix.py` 六例守卫，变异实测：把 darwin runner 改回 `macos-latest`、或把 `runs-on` 改回 `matrix.os`，均抓红；已加入 CI suite 名单。
 
+### 文档（定位 v1.5：执行与回滚控制面，数据库楔子）
+
+- 对外第一身份由 v1.4「跨资产高危变更治理」改为「**面向生产高危变更的执行与回滚控制面**」：先讲「不可换的工件、可回滚的执行、可出示的证据」，治理降为内建约束。
+- 首销楔子明确为 **MySQL/PostgreSQL 核心库高危变更**；主机/中间件/网络设备是路线图，不是首销话术。
+- 新增 [`ADR-011`](docs/adr/ADR-011-execution-control-plane-positioning.md)：ICP、冻结清单、验收指标与止损判据；`docs/product-positioning.md` 升至 v1.5，README 首屏与路线图顶部同步。
+- 新增 [`docs/pilot/db-change-package-2026-12.md`](docs/pilot/db-change-package-2026-12.md)：30 分钟真实命令演示、证据包、安装/升级/回滚检查单、设计伙伴访谈提纲。
+- 边界：这不是 AI/集群/插件/跨资产新功能的开工许可；冻结面新增项需产品负责人批准。
+
 ### 修复（文档生成门禁只守了四个目标里的一个）
 
 - `docs regenerate check` 的 job 先 `go run ./internal/docgen -root .` **重写**全部四个生成目标（`README.md`、`docs/product-positioning.md`、`docs/leveelang-spec.md`、`web/src/types/vocabulary.ts`），第二步却只 `git diff --exit-code -- docs/leveelang-spec.md`。另外三个可以无限漂移而 CI 全绿。
