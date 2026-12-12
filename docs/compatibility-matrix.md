@@ -48,5 +48,5 @@ levee capabilities db01.prod --json
 
 - WinRM 通道存在，不代表 `file/pkg/svc/user/shell` 自动支持 Windows；JSON 中这些动作的 Windows 栏均为 `unsupported`。
 - apk 已有真实实现，不再只是注释；探测顺序仍为 apt→dnf→yum→apk。
-- PG DDL 与行恢复已有真实单实例证据；plain IDENTITY、表组跨表 FK、纯 DML 的整表基线恢复已覆盖。自定义 IDENTITY 序列选项、混合 DDL+DML、用户触发器/入向级联副作用、分区和生产 HA 仍不在范围。
+- PG DDL 与行恢复已有真实单实例证据；plain IDENTITY、表组跨表 FK、纯 DML 的整表基线恢复、混合 DDL+DML 按表恢复已覆盖。自定义 IDENTITY 序列选项、用户触发器/入向级联副作用、分区和生产 HA 仍不在范围。
 - MySQL `replica_switch` 已有三容器真实拓扑证据，但只覆盖已提升新主的默认 GTID 通道改指向；自动选主/提升、旧主 fencing、双主防护和生产 HA 仍未验证。

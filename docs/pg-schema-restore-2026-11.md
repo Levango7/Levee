@@ -33,7 +33,7 @@
 
 ## 3. snapshotter 生命周期
 
-- `pg.query + strategy: snapshot` 先经 `ReviewPostgres`：DDL 使用 schema-only 负载，纯 INSERT/UPDATE/DELETE 使用 full 负载；混合 DDL+DML、DBDDL、影响面不完整或无受影响表均 fail-closed。
+- `pg.query + strategy: snapshot` 先经 `ReviewPostgres`：DDL 使用 schema-only 负载，纯 INSERT/UPDATE/DELETE 使用 full 负载；混合 DDL+DML 按表同时捕获两种负载（schema 负载驱动就地 undo，full 负载恢复行基线）；DBDDL、影响面不完整或无受影响表仍 fail-closed。
 - 每个写目标捕获一份 `__pg_schema__/<schema.table>` 或 `__pg_full__/<schema.table>` 负载；失败捕获会删除新建空记录。
 - 自动回滚与手动 RollbackChange 都按 change id 选择最新捕获；多份负载按表名确定性处理。
 - 历史空记录、旧内省记录或缺少 `__pg_schema__` 负载的记录，恢复时仍失败，不会重新变成 no-op 成功。
@@ -91,6 +91,14 @@ plain IDENTITY 支持 ALWAYS 与 BY DEFAULT，包括 pg_dump 的 ADD/SET GENERAT
 - 按 manifest 中的约束名先 drop 全部自引用/跨表 FK，再 DELETE 当前行、INSERT 基线行、setval、补回全部 FK；
 - 全部在同一事务内，失败即回滚。关系不存在时仍走原缺表创建路径，不额外 DELETE。
 
-snapshotter 对纯 INSERT/UPDATE/DELETE 自动捕获 full payload 并开启该选项；混合 DDL+DML 仍拒绝，避免把两种恢复语义混成一个不真实的事务。
+snapshotter 对纯 INSERT/UPDATE/DELETE 自动捕获 full payload 并开启该选项；混合 DDL+DML 按表同时捕获 schema 与 full 负载，恢复时先就地 undo 把 schema 还原到基线，再恢复行基线（full 恢复要求当前 DDL 与基线一致，故顺序不可颠倒）。
 
 真实回放 `REAL_PG_FULL_REPLAY PASS` 覆盖：两行/NULL/JSONB/bytea/数组/负数、`nextval` 序列状态、跨表与自引用 FK、缺表恢复，以及 UPDATE 后现存表回滚。还验证了合法 NULL 关系修改后约束按名称 drop/delete/insert/re-add，最终 2 PK + 2 FK 和行内容均恢复。新增真实 ON DELETE CASCADE 回归：旧实现错误接受父表单表快照而变红，加入目录检查后转绿；真实 AFTER INSERT 触发器也在捕获时拒绝。捕获后新增级联依赖的恢复前拒绝由定向单测覆盖。
+
+## 8. 2026-12-12 混合 DDL+DML 恢复
+
+此前 snapshotter 对同一步内既有 DDL 又有 DML 的步骤整体拒绝（「PostgreSQL restore cannot mix DDL and DML」）。本切片把拒绝降为按表捕获：`ReviewPostgres` 分类后，每个受影响表按其被触及的方式捕获负载——纯 DDL 表捕获 schema-only 负载，纯 DML 表捕获 full 负载，混合步骤中同一张表同时捕获 schema 与 full 两份负载（schema 负载驱动就地 undo，full 负载恢复行基线）。
+
+恢复顺序固定为：存在探测 →（全缺表时）schema 组恢复 → schema 负载就地 undo 或整表重建 → full 负载行恢复。顺序不可颠倒：full 恢复的安全守卫要求现存关系的当前 DDL 与基线逐字一致，而混合表在 undo 之前仍处于 after 状态，故行基线必须在 schema 还原之后写入。缺表的混合表先由 schema 负载重建基线表，再由 full 负载写入基线行。
+
+安全边界不变：full 捕获与恢复前的副作用检查（用户触发器、入向 CASCADE/SET NULL/SET DEFAULT 外键）仍对每张表独立执行；undo 生成器仍对列类型/约束/序列/分区/重命名 fail-closed，混合步骤中不可逆的 DDL 改动会让整个恢复失败并保留人工处理入口，而不是降级为部分恢复。无新动作面，复用 `pg.schema_snapshot_ddl`/`schema_snapshot_full`/`schema_restore`/`schema_undo_apply`，动作计数不变。混合捕获与「schema 先于行恢复」的顺序由定向单测覆盖。

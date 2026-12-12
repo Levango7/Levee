@@ -36,9 +36,10 @@ type pgSchemaFake struct {
 }
 
 type pgSchemaTable struct {
-	ddl    string
-	rows   string
-	exists bool
+	ddl      string
+	rows     string
+	baseline string
+	exists   bool
 }
 
 type pgSchemaChannel struct{ fake *pgSchemaFake }
@@ -157,7 +158,22 @@ func (f *pgSchemaFake) execSet(cmd string) (*channel.ExecResult, error) {
 		}
 		return &channel.ExecResult{ExitCode: 0}, nil
 	case strings.HasPrefix(sql, "BEGIN;"):
+		if strings.Contains(sql, "DELETE FROM") {
+			// Row restore: the schema is already back at its
+			// baseline, so only rows are reloaded.
+			for _, row := range f.tables {
+				row.exists = true
+			}
+			return &channel.ExecResult{ExitCode: 0}, nil
+		}
+		// Schema undo apply: revert each table's DDL to its
+		// captured baseline, modelling what the reverse DDL does
+		// on a real target so the subsequent full-row restore's
+		// baseline guard sees the pre-change schema.
 		for _, row := range f.tables {
+			if row.baseline != "" {
+				row.ddl = row.baseline
+			}
 			row.exists = true
 		}
 		return &channel.ExecResult{ExitCode: 0}, nil
@@ -235,6 +251,12 @@ func TestPGSnapshotterSchemaRestoreAfterDrop(t *testing.T) {
 
 const schemaSnapshotFormatForTest = "levee.pg.schema/v1"
 
+const pgMixedBeforeDDL = "CREATE TABLE public.users (id integer PRIMARY KEY, email text NOT NULL);\n"
+
+const pgMixedAfterDDL = "CREATE TABLE public.users (id integer PRIMARY KEY, email text NOT NULL, age integer);\n"
+
+const pgMixedFixtureRows = "INSERT INTO public.users (id, email) VALUES (1, 'a@b.c');\n"
+
 func TestPGSnapshotterSchemaRestoreRefusesExistingTable(t *testing.T) {
 	fake := &pgSchemaFake{exists: true, ddl: pgRestoreFixtureDDL}
 	s := newPGSchemaSnapshotter(t, fake)
@@ -247,18 +269,26 @@ func TestPGSnapshotterSchemaRestoreRefusesExistingTable(t *testing.T) {
 	assert.Equal(t, 0, countSQL(&schemaFake{execs: fake.execs}, "SET statement_timeout"), "no recovery overwrite")
 }
 
-func TestPGSnapshotterCaptureRejectsMixedDMLAndLeavesNoRecord(t *testing.T) {
-	fake := &pgSchemaFake{exists: true, ddl: pgRestoreFixtureDDL}
+func TestPGSnapshotterCapturesBothPayloadsForMixedDDLAndDML(t *testing.T) {
+	// A single step that both alters the schema and changes rows
+	// must capture a schema payload (for the in-place undo) and a
+	// full payload (for the row baseline) for the same table,
+	// instead of refusing the whole step.
+	fake := &pgSchemaFake{tables: map[string]*pgSchemaTable{
+		"public.users": {ddl: pgRestoreFixtureDDL, rows: pgMixedFixtureRows, exists: true},
+	}}
 	s := newPGSchemaSnapshotter(t, fake)
-	step := pgSchemaStep("DROP TABLE users; UPDATE users SET active = true WHERE id = 1")
+	step := pgSchemaStep("ALTER TABLE users ADD COLUMN age integer; INSERT INTO users (id, email) VALUES (1, 'a@b.c')")
 
-	err := s.CaptureForStep(context.Background(), "run-apply", "web1", step)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "cannot mix DDL and DML")
-	snaps, listErr := s.mgr.Store().List(context.Background(), "chg-pg-schema", "web1")
-	require.NoError(t, listErr)
-	assert.Empty(t, snaps, "a failed capture must be deleted, not left as an audit-only baseline")
-	assert.Empty(t, fake.execs, "the SQL review refuses before touching the target")
+	require.NoError(t, s.CaptureForStep(context.Background(), "run-apply", "web1", step))
+
+	snaps, err := s.mgr.Store().List(context.Background(), "chg-pg-schema", "web1")
+	require.NoError(t, err)
+	require.Len(t, snaps, 1)
+	payloads, err := rollback.ReadSnapshotPayloads(snaps[0].Path)
+	require.NoError(t, err)
+	assert.Contains(t, payloads[pgSchemaPayloadPrefix+"public.users"], schemaSnapshotFormatForTest)
+	assert.Contains(t, payloads[pgFullPayloadPrefix+"public.users"], "levee.pg.full/v1")
 }
 
 func TestPGSnapshotterRestoresCrossTableSetInOneTransaction(t *testing.T) {
@@ -386,4 +416,49 @@ func TestPGSnapshotterCapturesAndRestoresRowsForDML(t *testing.T) {
 	assert.Contains(t, script, "setval('public.rows_full_id_seq', 1, true)")
 	assert.NotContains(t, script, "CREATE TABLE")
 	assert.True(t, fake.tables["public.rows_full"].exists)
+}
+
+func TestPGSnapshotterRestoresMixedDDLAndDML(t *testing.T) {
+	// A mixed DDL+DML step (ALTER + INSERT) captures both a
+	// schema payload and a full payload for the same table.
+	// Rollback must revert the schema in place FIRST and only
+	// then restore the row baseline, because the full-row
+	// restore guard requires the current schema to equal the
+	// baseline.
+	fake := &pgSchemaFake{tables: map[string]*pgSchemaTable{
+		"public.users": {ddl: pgMixedBeforeDDL, rows: pgMixedFixtureRows, baseline: pgMixedBeforeDDL, exists: true},
+	}}
+	s := newPGSchemaSnapshotter(t, fake)
+	step := pgSchemaStep("ALTER TABLE users ADD COLUMN age integer; INSERT INTO users (id, email) VALUES (1, 'a@b.c')")
+
+	require.NoError(t, s.CaptureForStep(context.Background(), "run-apply", "web1", step))
+	snaps, err := s.mgr.Store().List(context.Background(), "chg-pg-schema", "web1")
+	require.NoError(t, err)
+	require.Len(t, snaps, 1)
+	payloads, err := rollback.ReadSnapshotPayloads(snaps[0].Path)
+	require.NoError(t, err)
+	assert.Contains(t, payloads[pgSchemaPayloadPrefix+"public.users"], schemaSnapshotFormatForTest)
+	assert.Contains(t, payloads[pgFullPayloadPrefix+"public.users"], "levee.pg.full/v1")
+
+	// The change applied: the table now carries the new column.
+	fake.tables["public.users"].ddl = pgMixedAfterDDL
+	require.NoError(t, s.CaptureAfterForStep(context.Background(), "run-apply", "web1", step))
+
+	require.NoError(t, s.RestoreForStep(context.Background(), "run-rollback", "web1", step))
+	assert.True(t, fake.tables["public.users"].exists)
+
+	// The schema undo (DROP COLUMN age) must run before the
+	// row restore (DELETE + INSERT).
+	undoIdx, rowIdx := -1, -1
+	for i, sql := range fake.execs {
+		if strings.Contains(sql, "ALTER TABLE public.users DROP COLUMN age;") && undoIdx < 0 {
+			undoIdx = i
+		}
+		if strings.HasPrefix(sql, "BEGIN;") && strings.Contains(sql, "DELETE FROM") && rowIdx < 0 {
+			rowIdx = i
+		}
+	}
+	require.GreaterOrEqual(t, undoIdx, 0, "the schema change must be reverted in place")
+	require.GreaterOrEqual(t, rowIdx, 0, "the row baseline must be restored")
+	assert.Less(t, undoIdx, rowIdx, "schema must be reverted before rows are restored")
 }

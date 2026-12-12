@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 修复（D-5 PG 第五刀：混合 DDL+DML 恢复）
+
+- snapshotter 此前对同一步内既有 DDL 又有 DML 的步骤整体拒绝（「PostgreSQL restore cannot mix DDL and DML」）。本刀把拒绝降为按表捕获：`ReviewPostgres` 分类后，每个受影响表按其被触及的方式捕获负载——纯 DDL 表捕获 schema-only 负载，纯 DML 表捕获 full 负载，混合步骤中同一张表同时捕获 schema 与 full 两份负载。
+- 恢复顺序固定为：存在探测 →（全缺表时）schema 组恢复 → schema 负载就地 undo 或整表重建 → full 负载行恢复。顺序不可颠倒：full 恢复的安全守卫要求现存关系的当前 DDL 与基线逐字一致，而混合表在 undo 之前仍处于 after 状态，故行基线必须在 schema 还原之后写入。
+- 安全边界不变：full 捕获与恢复前的副作用检查（用户触发器、入向 CASCADE/SET NULL/SET DEFAULT 外键）仍对每张表独立执行；undo 生成器仍对列类型/约束/序列/分区/重命名 fail-closed，混合步骤中不可逆的 DDL 改动会让整个恢复失败并保留人工处理入口。
+- 无新动作面，复用 `pg.schema_snapshot_ddl`/`schema_snapshot_full`/`schema_restore`/`schema_undo_apply`，动作计数不变。
+- 验证：`internal/wiring` 新增混合捕获与「schema 先于行恢复」顺序用例；`go build ./...`、`go vet`、`gofmt` 干净。
+
 ### 修复（macOS runner 排队失败把 CI 门禁染红）
 
 - 近 40 次 CI run 中 2 次（5%）失败原因不是代码：`build (macos-latest/amd64)` 与 `build (macos-latest/arm64)` 被 GitHub 取消（`runner_id: 0`、`steps: []`，从未分到 runner），而 `check (all jobs passed)` 因 `needs: [build]` 随之变红，阻塞合并。

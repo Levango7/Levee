@@ -282,10 +282,6 @@ func (s *remoteSnapshotter) RestoreForStep(ctx context.Context, runID, target st
 	if err != nil {
 		return err
 	}
-	pgFullRestored, err := restorePGFullPayloads(ctx, ch, targetDesc, step, keys, payloads)
-	if err != nil {
-		return err
-	}
 	pgRestoredAsSet := false
 	if !anyTrue(pgExisting) {
 		pgRestoredAsSet, err = restorePGSchemaSet(ctx, ch, targetDesc, step, keys, payloads)
@@ -293,7 +289,15 @@ func (s *remoteSnapshotter) RestoreForStep(ctx context.Context, runID, target st
 			return err
 		}
 	}
-	if err := s.restorePayloads(ctx, ch, targetDesc, target, step, keys, payloads, pgExisting, pgFullRestored, pgRestoredAsSet); err != nil {
+	// Revert the schema (in-place undo or whole rebuild) BEFORE restoring
+	// rows: the full-row restore guard requires the current DDL to equal
+	// the baseline, which only holds once the schema change has been
+	// undone. A mixed DDL+DML table is still in its after-state until the
+	// schema payload reverts it, so the row baseline must come after.
+	if err := s.restorePayloads(ctx, ch, targetDesc, target, step, keys, payloads, pgExisting, pgRestoredAsSet); err != nil {
+		return err
+	}
+	if _, err := restorePGFullPayloads(ctx, ch, targetDesc, step, keys, payloads); err != nil {
 		return err
 	}
 	log.Info("snapshot restored",
@@ -334,11 +338,13 @@ func (s *remoteSnapshotter) pgExistingTables(ctx context.Context, ch channel.Cha
 // PostgreSQL schema payloads revert in place when the relation
 // still exists and are rebuilt whole when it is missing; MySQL
 // schema payloads do the same via mysql.schema_undo; anything else
-// is a plain file restore.
-func (s *remoteSnapshotter) restorePayloads(ctx context.Context, ch channel.Channel, targetDesc channel.Target, target string, step plan.PlanStep, keys []string, payloads map[string]string, pgExisting map[string]bool, pgFullRestored, pgRestoredAsSet bool) error {
+// is a plain file restore. Full row payloads are skipped here and
+// restored by restorePGFullPayloads after the schema has been
+// reverted, never uploaded as files.
+func (s *remoteSnapshotter) restorePayloads(ctx context.Context, ch channel.Channel, targetDesc channel.Target, target string, step plan.PlanStep, keys []string, payloads map[string]string, pgExisting map[string]bool, pgRestoredAsSet bool) error {
 	for _, origPath := range keys {
 		content := payloads[origPath]
-		if _, ok := strings.CutPrefix(origPath, pgFullPayloadPrefix); ok && pgFullRestored {
+		if strings.HasPrefix(origPath, pgFullPayloadPrefix) {
 			continue
 		}
 		if table, ok := strings.CutPrefix(origPath, pgSchemaPayloadPrefix); ok {
@@ -685,9 +691,13 @@ func (s *remoteSnapshotter) captureMySQLSchema(ctx context.Context, ch channel.C
 	return out, nil
 }
 
-// capturePGSchema records schema-only payloads for DDL and full DDL+rows
-// payloads for pure DML. Mixed DDL+DML, DBDDL and unread statements fail before
-// the apply starts because one snapshot cannot claim to cover those atomically.
+// capturePGSchema records one payload per affected table: a schema-only
+// payload for a table the step alters through DDL, a full DDL+rows payload
+// for a table whose rows the step changes through DML, and BOTH for a table
+// a mixed DDL+DML step touches — the schema payload drives the in-place
+// undo, the full payload restores the row baseline. DBDDL and unread
+// statements fail before the apply starts because one snapshot cannot claim
+// to cover those atomically.
 func capturePGSchema(ctx context.Context, ch channel.Channel, target channel.Target, step plan.PlanStep) (map[string]string, error) {
 	out := map[string]string{}
 	raw, _ := step.Args["sql"].(string)
@@ -715,57 +725,79 @@ func capturePGSchema(ctx context.Context, ch channel.Channel, target channel.Tar
 			tables = append(tables, statement.Impact.Writes...)
 		}
 	}
-	if len(dmlTables) > 0 {
-		if len(tables) > 0 {
-			return nil, fmt.Errorf("PostgreSQL restore cannot mix DDL and DML in one snapshot step: %q", step.Name)
-		}
-		for _, table := range sqlguard.SortedUnique(dmlTables) {
-			args := cloneStepArgs(step.Args)
-			args["tables"] = []any{table}
-			capture, err := pg.New().Execute(ctx, "schema_snapshot_full", executor.ModuleInput{
-				Action: "schema_snapshot_full", Args: args, Target: target, Channel: ch,
-			})
-			if err != nil {
-				return nil, fmt.Errorf("capture full snapshot for table %q: %w", table, err)
-			}
-			if capture.ExitCode != 0 {
-				return nil, fmt.Errorf("capture full snapshot for table %q failed: %s", table, strings.TrimSpace(capture.Stderr))
-			}
-			var header struct {
-				Table string `json:"table"`
-			}
-			if err := json.Unmarshal([]byte(capture.Stdout), &header); err != nil || header.Table == "" {
-				return nil, fmt.Errorf("capture full snapshot for table %q returned an invalid payload", table)
-			}
-			out[pgFullPayloadPrefix+header.Table] = capture.Stdout
-		}
-		return out, nil
+	ddlTables := sqlguard.SortedUnique(tables)
+	rowTables := sqlguard.SortedUnique(dmlTables)
+	ddlSet := make(map[string]bool, len(ddlTables))
+	for _, table := range ddlTables {
+		ddlSet[table] = true
 	}
-	tables = sqlguard.SortedUnique(tables)
-	if len(tables) == 0 {
+	rowSet := make(map[string]bool, len(rowTables))
+	for _, table := range rowTables {
+		rowSet[table] = true
+	}
+	all := sqlguard.SortedUnique(append(append([]string{}, ddlTables...), rowTables...))
+	if len(all) == 0 {
 		return nil, fmt.Errorf("PostgreSQL schema snapshot found no affected table in step %q; an audit-only record is not a restorable baseline", step.Name)
 	}
-	for _, table := range tables {
-		args := cloneStepArgs(step.Args)
-		args["tables"] = []any{table}
-		capture, err := pg.New().Execute(ctx, "schema_snapshot_ddl", executor.ModuleInput{
-			Action: "schema_snapshot_ddl", Args: args, Target: target, Channel: ch,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("capture PostgreSQL schema for table %q: %w", table, err)
+	for _, table := range all {
+		if ddlSet[table] {
+			if err := capturePGSchemaDDL(ctx, ch, target, step, table, out); err != nil {
+				return nil, err
+			}
 		}
-		if capture.ExitCode != 0 {
-			return nil, fmt.Errorf("capture PostgreSQL schema for table %q failed: %s", table, strings.TrimSpace(capture.Stderr))
+		if rowSet[table] {
+			if err := capturePGFullRows(ctx, ch, target, step, table, out); err != nil {
+				return nil, err
+			}
 		}
-		var header struct {
-			Table string `json:"table"`
-		}
-		if err := json.Unmarshal([]byte(capture.Stdout), &header); err != nil || header.Table == "" {
-			return nil, fmt.Errorf("capture PostgreSQL schema for table %q returned an invalid versioned payload", table)
-		}
-		out[pgSchemaPayloadPrefix+header.Table] = capture.Stdout
 	}
 	return out, nil
+}
+
+// capturePGSchemaDDL stores the schema-only baseline for one table.
+func capturePGSchemaDDL(ctx context.Context, ch channel.Channel, target channel.Target, step plan.PlanStep, table string, out map[string]string) error {
+	args := cloneStepArgs(step.Args)
+	args["tables"] = []any{table}
+	capture, err := pg.New().Execute(ctx, "schema_snapshot_ddl", executor.ModuleInput{
+		Action: "schema_snapshot_ddl", Args: args, Target: target, Channel: ch,
+	})
+	if err != nil {
+		return fmt.Errorf("capture PostgreSQL schema for table %q: %w", table, err)
+	}
+	if capture.ExitCode != 0 {
+		return fmt.Errorf("capture PostgreSQL schema for table %q failed: %s", table, strings.TrimSpace(capture.Stderr))
+	}
+	var header struct {
+		Table string `json:"table"`
+	}
+	if err := json.Unmarshal([]byte(capture.Stdout), &header); err != nil || header.Table == "" {
+		return fmt.Errorf("capture PostgreSQL schema for table %q returned an invalid versioned payload", table)
+	}
+	out[pgSchemaPayloadPrefix+header.Table] = capture.Stdout
+	return nil
+}
+
+// capturePGFullRows stores the full DDL+rows baseline for one table.
+func capturePGFullRows(ctx context.Context, ch channel.Channel, target channel.Target, step plan.PlanStep, table string, out map[string]string) error {
+	args := cloneStepArgs(step.Args)
+	args["tables"] = []any{table}
+	capture, err := pg.New().Execute(ctx, "schema_snapshot_full", executor.ModuleInput{
+		Action: "schema_snapshot_full", Args: args, Target: target, Channel: ch,
+	})
+	if err != nil {
+		return fmt.Errorf("capture full snapshot for table %q: %w", table, err)
+	}
+	if capture.ExitCode != 0 {
+		return fmt.Errorf("capture full snapshot for table %q failed: %s", table, strings.TrimSpace(capture.Stderr))
+	}
+	var header struct {
+		Table string `json:"table"`
+	}
+	if err := json.Unmarshal([]byte(capture.Stdout), &header); err != nil || header.Table == "" {
+		return fmt.Errorf("capture full snapshot for table %q returned an invalid payload", table)
+	}
+	out[pgFullPayloadPrefix+header.Table] = capture.Stdout
+	return nil
 }
 
 // fetchRemoteFiles pulls each path's contents from the target as base64
