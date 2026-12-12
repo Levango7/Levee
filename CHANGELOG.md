@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 修复（macOS runner 排队失败把 CI 门禁染红）
+
+- 近 40 次 CI run 中 2 次（5%）失败原因不是代码：`build (macos-latest/amd64)` 与 `build (macos-latest/arm64)` 被 GitHub 取消（`runner_id: 0`、`steps: []`，从未分到 runner），而 `check (all jobs passed)` 因 `needs: [build]` 随之变红，阻塞合并。
+- `build` 矩阵把**产物身份**（`matrix.os`）与**执行位置**（`matrix.runner`）拆开：darwin 两腿改为在 `ubuntu-latest` 上设 `GOOS=darwin` 交叉编译；构建本就是 `CGO_ENABLED=0` 的纯 Go、不依赖任何 macOS SDK，产物名 `levee-macos-latest-*` 不变，六个目标（3 OS × 2 arch）一个不少。macOS runner 需求 3 → 1，原生 macOS 覆盖仍由 `test (macos-latest)` 的 `go test -race` 提供。
+- 本机在 `be0034be` 实测 `GOOS=darwin GOARCH=amd64|arm64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" ./cmd/levee` 均 rc=0（44,317,504 B / 41,266,018 B）。新增 `scripts/test_ci_build_matrix.py` 六例守卫，变异实测：把 darwin runner 改回 `macos-latest`、或把 `runs-on` 改回 `matrix.os`，均抓红；已加入 CI suite 名单。
+
 ### 修复（文档生成门禁只守了四个目标里的一个）
 
 - `docs regenerate check` 的 job 先 `go run ./internal/docgen -root .` **重写**全部四个生成目标（`README.md`、`docs/product-positioning.md`、`docs/leveelang-spec.md`、`web/src/types/vocabulary.ts`），第二步却只 `git diff --exit-code -- docs/leveelang-spec.md`。另外三个可以无限漂移而 CI 全绿。

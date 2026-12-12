@@ -61,7 +61,7 @@ jobs:
           failures=""
           python -m unittest discover -s scripts -p 'test_*.py' -v 2>&1 | tee /tmp/py.log \
             || failures="unittest"
-          for suite in test_require_ci_release test_check_release_versions test_ci_aggregate test_release_workflow_budget test_changelog_structure test_release_gate_step test_landing_shape_step test_check_codeql_action_lockstep test_doc_anchors test_roadmap_status test_blocked_items test_ci_browser_shots test_check_doc_declarations test_ci_docgen_gate; do
+          for suite in test_require_ci_release test_check_release_versions test_ci_aggregate test_release_workflow_budget test_changelog_structure test_release_gate_step test_landing_shape_step test_check_codeql_action_lockstep test_doc_anchors test_roadmap_status test_blocked_items test_ci_browser_shots test_check_doc_declarations test_ci_docgen_gate test_ci_build_matrix; do
             grep -q "$suite" /tmp/py.log \
               || { echo "::error::discovery collected nothing for $suite (renamed or deleted?)"; failures="$failures missing:$suite"; }
           done
@@ -558,6 +558,15 @@ jobs:
   # ---------------------------------------------------------------------------
   # build: cross-platform binary build matrix. Produces artifacts for
   # Linux, macOS and Windows on amd64 + arm64.
+  #
+  # `os` is the artifact identity (levee-<os>-<arch>); `runner` is where the
+  # build executes. Darwin legs cross-compile from ubuntu: the build is pure
+  # Go (CGO_ENABLED=0) and does not use any macOS SDK, so running it on a
+  # macOS runner buys nothing but a second scarce runner to queue behind.
+  # 2 of the last 5 CI failures were build (macos-latest/*) jobs cancelled
+  # with runner_id=0 / steps=[] — GitHub never assigned a runner, while the
+  # aggregate `check` job still went red because it needs `build`. Native
+  # macOS coverage stays in `test (macos-latest)`, which runs `go test -race`.
   # ---------------------------------------------------------------------------
   build:
     name: build (${{ matrix.os }}/${{ matrix.arch }})
@@ -568,29 +577,41 @@ jobs:
         include:
           - os: ubuntu-latest
             arch: amd64
+            goos: linux
+            runner: ubuntu-latest
             goarch: amd64
             ext: ""
           - os: ubuntu-latest
             arch: arm64
+            goos: linux
+            runner: ubuntu-latest
             goarch: arm64
             ext: ""
           - os: macos-latest
             arch: amd64
+            goos: darwin
+            runner: ubuntu-latest
             goarch: amd64
             ext: ""
           - os: macos-latest
             arch: arm64
+            goos: darwin
+            runner: ubuntu-latest
             goarch: arm64
             ext: ""
           - os: windows-latest
             arch: amd64
+            goos: windows
+            runner: windows-latest
             goarch: amd64
             ext: ".exe"
           - os: windows-latest
             arch: arm64
+            goos: windows
+            runner: windows-latest
             goarch: arm64
             ext: ".exe"
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
     needs: [vet, lint, test]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -600,6 +621,7 @@ jobs:
           cache: true
       - name: go build
         env:
+          GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
         run: go build -trimpath -ldflags "-s -w" -o levee${{ matrix.ext }} ./cmd/levee
