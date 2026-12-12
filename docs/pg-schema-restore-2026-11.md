@@ -127,3 +127,17 @@ snapshotter 对纯 INSERT/UPDATE/DELETE 自动捕获 full payload 并开启该�
 - **动作面不变**：复用 `pg.schema_undo`/`pg.schema_undo_apply`；`schema_undo_apply` 只执行生成器输出，不接受作者自带 SQL。
 
 真实回放（同一 `replay_pg_schema.py`，`TestRealPostgresSchemaReplay` 内新增就地 undo 段）覆盖：建 `public.undo_users (id serial PRIMARY KEY, email text NOT NULL UNIQUE)` → 捕获 before → 变更加列 `age`、具名 CHECK `undo_users_age_check`、SERIAL 列 `nickname` → 捕获 after → `schema_undo` 断言逆变换含 `DROP CONSTRAINT undo_users_age_check`、`DROP COLUMN age`、`DROP COLUMN nickname` 且**不含**对级联序列的 `DROP SEQUENCE` → `schema_undo_apply` 应用 → 目录断言 `2|2|1`（列回到 id+email、PK+UNIQUE 约束、仅剩拥有的 id 序列）。最终日志 `REAL_PG_REPLAY` / `REAL_PG_SET_REPLAY` / `REAL_PG_PARTITION_REPLAY` / `REAL_PG_FULL_REPLAY` 全 PASS；容器与临时密钥自动清理。
+
+## 11. 2026-12-13 库级一致性快照与恢复
+
+此前每个恢复面都是**表级**的：`schema_snapshot_ddl` 按表捕获，分区树按树捕获。涉及多表、多 schema 的变更没有单一一致基准——N 次顺序 pg_dump 之间一个并发写入就能把基线撕裂。本切片补上**真库级**恢复面：一次 `pg_dump` 运行本身就是一个单事务一致点，整库所有表、序列、索引、schema 的定义在一份清单里。
+
+- **新动作对**：`pg.schema_snapshot_db`（捕获连接库的整体 schema，`args.database` 缺省时连上即用当前库）与 `pg.schema_restore_db`（仅在目标库**不存在**时重建）。
+- **清单格式**：`levee.pg.db/v1`，`{format, database, ddl, sha256}`，SHA-256 校验和、16 MiB 上限、`DisallowUnknownFields` 严格解码；`pg_dump --schema-only --no-owner --no-privileges --no-tablespaces --no-comments --no-security-labels --quote-all-identifiers --restrict-key=leveepgschema1` 一次运行捕获，base64 上线。
+- **恢复流程**：存在性探测（`pg_database`，连接维护库 `postgres`，绝不连目标库）→ `CREATE DATABASE` 单条 autocommit 语句（CREATE DATABASE 不能在事务块内运行）→ 清单 DDL 包在 `BEGIN;…COMMIT;` 单事务内应用 → 重新 `pg_dump` 整库并**逐字节比对**。库已存在时拒绝，绝不覆盖；`DROP DATABASE` 不可逆，SR-06 保持 fail-closed。
+- **校验边界**：整库 AST 白名单只接受 pg_dump 为「纯表/序列/索引/schema 库」产出的形态——`CREATE TABLE`（拒绝分区/继承/typed 表与 IDENTITY 列）、`CREATE SEQUENCE`、`CREATE INDEX`、`CREATE SCHEMA`、`ALTER TABLE ADD CONSTRAINT`、`ALTER COLUMN SET DEFAULT`、`ALTER SEQUENCE OWNED BY`，以及 pg_dump 的 SET 守卫与 `set_config('search_path', '', false)` SELECT。函数、触发器、扩展、类型、视图、策略、角色、库级 DDL 全部拒绝，不猜。
+- **安全边界**：与表级路径相同——凭证不上命令行（拒绝 `password` 参数）、SQL 只经 base64 管道、篡改清单在离线校验阶段被拒（限制对守卫 + AST 白名单双重把关）。
+- **snapshotter 不变**：工作流级快照继续拒绝库级 DDL（`KindDBDDL`），库级恢复只走这对显式动作，不接自动捕获。
+- **动作计数**：32 → 34（`probe.go` 把两个新动作归入 pg_dump 支持组）。
+
+真实回放（`scripts/replay_pg_schema.py --suite pg-db`，`TestRealPostgresDatabaseReplay`）覆盖：建 `app` schema + 拥有序列 + 表 + PK + 二级索引 + `public.standalone` 表 → `schema_snapshot_db` 捕获 2276 字节证据 → `DROP DATABASE levee_db_test` → `schema_restore_db` 重建 → 目录断言 `4|1|1`（app 内序列/表/PK 索引/二级索引、PK 约束、standalone 表）→ 现存库拒绝 → 限制对内走私 `DROP DATABASE` 的篡改清单在触达服务端前被拒。最终日志 `REAL_PG_DB_REPLAY PASS`；容器与临时密钥自动清理。
