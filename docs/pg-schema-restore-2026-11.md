@@ -26,7 +26,7 @@
 - JSON 只含格式声明的四个字段，限制 4 MiB，拒绝尾随数据、未知版本和表名不匹配。
 - 恰好一条目标表的 `CREATE TABLE`；允许其约束、索引、默认值和 pg_dump 的固定 SET/search_path 保护。
 - SERIAL 序列必须由 `ALTER SEQUENCE ... OWNED BY` 证明属于该表；不接受名字前缀猜测。
-- 自引用外键可接受；plain IDENTITY（ALWAYS/DEFAULT，含 pg_dump ADD/SET GENERATED）可接受。单表直接恢复不允许跨表外键；表组恢复只接受组内的 ALTER TABLE 形式跨表 FK。分区/继承/typed 表、自定义 IDENTITY 序列选项、DML、DROP、GRANT、跨表对象和其他语句类型拒绝。
+- 自引用外键可接受；plain IDENTITY（ALWAYS/DEFAULT，含 pg_dump ADD/SET GENERATED）可接受。单表直接恢复不允许跨表外键；表组恢复只接受组内的 ALTER TABLE 形式跨表 FK。继承/typed 表、自定义 IDENTITY 序列选项、DML、DROP、GRANT、跨表对象和其他语句类型拒绝。分区树不在此单表路径混入，走 §9 的专用清单路径。
 - schema-only 恢复要求目标关系不存在，`to_regclass` 返回任何现存关系都停止，绝不 DROP 后重建；full 纯 DML 的 `allow_existing` 例外见 §7。
 
 恢复执行后重新运行 pg_dump，要求新定义与快照逐字一致；执行或校验失败都不能记为成功，`Changed=true` 只在真实创建且验证通过时产生。
@@ -40,7 +40,7 @@
 
 ## 4. 明确不支持
 
-- 分区/继承、视图、库级 DDL，以及自定义 IDENTITY 序列选项。表组只覆盖组内 FK，不声称库级一致性。
+- 继承、视图、库级 DDL，以及自定义 IDENTITY 序列选项。表组只覆盖组内 FK，不声称库级一致性；分区树按 §9 整体处理，不拆分到表组。
 - schema-only 路径本身不覆盖或修补仍存在的表：`pg.schema_restore` 仅在关系缺失时重建。现存表的列/索引增删、列非空与默认值修改由 `pg.schema_undo_apply` 用前后快照生成的逆变换就地回滚（列增删、索引增删、非空/默认值修改子集）；列类型/约束/序列/分区等改动仍拒绝，必须人工或用显式 rollback steps 处理。**列重命名同样拒绝**：前后快照只存最终列名，无法把「重命名」与「删一列加一同定义列」区分开，逆变换若猜成 DROP+ADD 会销毁被重命名列的数据，故生成器对定义签名相同而列名不同的前后列判为 probable rename 并 fail-closed 拒绝。
 - 带用户触发器或入向 CASCADE/SET NULL/SET DEFAULT 副作用的 full DML 恢复；这些关系可能改写快照外表，捕获和恢复执行前均拒绝。
 - 不支持的形态不是“尽力恢复”，而是捕获/恢复失败并保留人工处理入口。
@@ -74,7 +74,7 @@ python scripts/replay_pg_schema.py
 3. 在一个 `BEGIN…COMMIT` 事务内先创建全部基础表/拥有序列/索引/自引用约束，再统一补跨表 FK，因此循环依赖也可恢复。`ON_ERROR_STOP=1` 保证任何语句失败时事务回滚。
 4. 逐表重新 `pg_dump`，要求与各自快照逐字一致，全部通过后才 `Changed=true`。
 
-plain IDENTITY 支持 ALWAYS 与 BY DEFAULT，包括 pg_dump 的 ADD/SET GENERATED 形式；自定义 IDENTITY 序列选项仍拒绝。本节仍是 schema-only 范围，行数据见 §7；分区、视图和库级 DDL 不在范围内。
+plain IDENTITY 支持 ALWAYS 与 BY DEFAULT，包括 pg_dump 的 ADD/SET GENERATED 形式；自定义 IDENTITY 序列选项仍拒绝。本节仍是 schema-only 范围，行数据见 §7；视图和库级 DDL 不在范围内，分区树见 §9。
 
 同一 `replay_pg_schema.py` 回放新增：IDENTITY + 双向循环 FK 的捕获→同时 DROP 两表→单事务恢复→2 个 PK + 2 个 FK 和 `attidentity=a` 验证→现存组拒绝→真实改写字节并重算校验和的组外 FK 拒绝。最终日志：`REAL_PG_SET_REPLAY PASS`，包含延迟 FK 类型不兼容时两张基础表均回滚为零的验证；容器与临时密钥自动清理。
 
@@ -102,3 +102,17 @@ snapshotter 对纯 INSERT/UPDATE/DELETE 自动捕获 full payload 并开启该�
 恢复顺序固定为：存在探测 →（全缺表时）schema 组恢复 → schema 负载就地 undo 或整表重建 → full 负载行恢复。顺序不可颠倒：full 恢复的安全守卫要求现存关系的当前 DDL 与基线逐字一致，而混合表在 undo 之前仍处于 after 状态，故行基线必须在 schema 还原之后写入。缺表的混合表先由 schema 负载重建基线表，再由 full 负载写入基线行。
 
 安全边界不变：full 捕获与恢复前的副作用检查（用户触发器、入向 CASCADE/SET NULL/SET DEFAULT 外键）仍对每张表独立执行；undo 生成器仍对列类型/约束/序列/分区/重命名 fail-closed，混合步骤中不可逆的 DDL 改动会让整个恢复失败并保留人工处理入口，而不是降级为部分恢复。无新动作面，复用 `pg.schema_snapshot_ddl`/`schema_snapshot_full`/`schema_restore`/`schema_undo_apply`，动作计数不变。混合捕获与「schema 先于行恢复」的顺序由定向单测覆盖。
+
+## 9. 2026-12-12 分区树捕获与恢复
+
+分区此前是恢复路径最大的洞：分区父表被 outright 拒绝，单独恢复一个普通子分区时没有父表可附着。本切片把**整棵分区树**作为一份清单捕获与恢复——父表 `CREATE ... PARTITION BY`、每个子表 `CREATE TABLE`、每个 `ATTACH PARTITION`、约束与索引附着，以及父表上的 `CREATE INDEX ON ONLY`，全部按 pg_dump 自己的规范顺序输出，恢复时单事务整体重放。
+
+- **路由**：`schema_snapshot_ddl` 的 resolve 查询返回 `schema.table|relkind`。`p`（分区父表）走分区路径，`r`（普通表，含叶子分区）走单表路径，其余 relkind（视图、序列、外部表等）拒绝。
+- **捕获**：`pg_dump --schema-only ... -t 父表 -t 成员1 ...` 一次调用输出整树，保留 pg_dump 的规范顺序与 `\restrict` 守卫对；成员由 `pg_partition_tree` 枚举（不含父表）。
+- **校验边界**：清单提及的每个关系必须是父表、成员或同一脚本内定义的索引；父表恰好一个 `CREATE TABLE ... PARTITION BY`；每个成员恰好一个普通 `CREATE TABLE`；`ATTACH PARTITION` 只把成员连到父表；`ALTER INDEX ... ATTACH PARTITION` 只连脚本自带索引；约束/索引不逸出树。任何越界（含内联跨表外键、继承/typed 表）拒绝。
+- **恢复**：存在性探测覆盖父表与全部成员；整树缺失时在一个 `BEGIN…COMMIT` 事务内应用全部 DDL（`ON_ERROR_STOP=1` 保证失败整体回滚），随后重新 `pg_dump` 整树并逐字节比对。树已存在时拒绝，绝不覆盖。
+- **表组中的分区树**：集合恢复把分区树作为整体应用（跳过 base/deferred 拆分），存在性探测与逐表校验同样覆盖父表与全部成员。
+- **仍拒绝**：`schema_snapshot_full` 对分区父表 fail-closed（行基线语义不覆盖分区树）；就地 undo 生成器对分区表保持 fail-closed（分区树的恢复走整树重放，不做列级逆变换）。
+- **动作面不变**：复用 `pg.schema_snapshot_ddl`/`schema_restore`，无新动作，计数不变。
+
+真实回放 `REAL_PG_PARTITION_REPLAY PASS` 覆盖：建 `events`（父表）+ `events_2026`/`events_2027`（范围分区）树，含主键与父表分区索引；捕获后 DROP 整树，单事务恢复后目录断言 `3|3|1`（分区树关系数 3、PK 约束 3、父表 `events_at_idx` 索引 1）；现存树恢复被拒绝；向树外附着分区的篡改清单在触达服务端前拒绝。容器与临时密钥自动清理。

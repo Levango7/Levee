@@ -35,7 +35,9 @@
 //     first captures a versioned pg_dump payload for one resolved table; the
 //     second accepts only that validated format and only when the relation is
 //     absent, then verifies a fresh dump. It never restores rows or overwrites
-//     an existing relation.
+//     an existing relation. A partitioned table is captured as one partition
+//     tree (parent + every descendant partition) and restored as a whole in a
+//     single transaction, so a partition is never left parentless.
 //
 //   - schema_undo / schema_undo_apply: the in-place recovery path for a
 //     relation that still exists. schema_undo diffs two snapshots and returns

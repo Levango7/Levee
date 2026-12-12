@@ -217,6 +217,67 @@ func TestRealPostgresSchemaReplay(t *testing.T) {
 	assert.Equal(t, "|", strings.TrimSpace(rollbackCheck.Stdout), "a deferred FK failure must roll back both base tables")
 	t.Log("REAL_PG_SET_REPLAY PASS: plain IDENTITY, cyclic FKs, one transaction, existing-set and out-of-set tamper refusal, deferred-failure rollback")
 
+	// Partitioned table: the whole tree is one snapshot, restored in a
+	// single transaction, and verified against a fresh multi-table dump.
+	seedPart, err := runPsql(ctx, ch, conn, `CREATE TABLE public.events (id integer NOT NULL, at timestamp without time zone NOT NULL) PARTITION BY RANGE (at);
+	CREATE TABLE public.events_2026 (id integer NOT NULL, at timestamp without time zone NOT NULL);
+	CREATE TABLE public.events_2027 (id integer NOT NULL, at timestamp without time zone NOT NULL);
+	ALTER TABLE ONLY public.events ATTACH PARTITION public.events_2026 FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');
+	ALTER TABLE ONLY public.events ATTACH PARTITION public.events_2027 FOR VALUES FROM ('2027-01-01') TO ('2028-01-01');
+	ALTER TABLE ONLY public.events ADD CONSTRAINT events_pkey PRIMARY KEY (id, at);
+	ALTER TABLE ONLY public.events_2026 ADD CONSTRAINT events_2026_pkey PRIMARY KEY (id, at);
+	ALTER TABLE ONLY public.events_2027 ADD CONSTRAINT events_2027_pkey PRIMARY KEY (id, at);
+	CREATE INDEX events_at_idx ON ONLY public.events USING btree (at);`)
+	require.NoError(t, err)
+	require.Zero(t, seedPart.ExitCode, seedPart.Stderr)
+	partCapture, err := New().Execute(ctx, "schema_snapshot_ddl", input(map[string]any{
+		"tables": []any{"events"}, "schema": "public",
+	}))
+	require.NoError(t, err)
+	var partManifest schemaSnapshot
+	require.NoError(t, json.Unmarshal([]byte(partCapture.Stdout), &partManifest))
+	assert.True(t, partManifest.Partitioned)
+	require.Len(t, partManifest.Members, 2)
+	assert.Contains(t, partManifest.Members, "public.events_2026")
+	assert.Contains(t, partManifest.Members, "public.events_2027")
+	_, err = runPsql(ctx, ch, conn, "DROP TABLE public.events")
+	require.NoError(t, err)
+	partRestored, err := New().Execute(ctx, "schema_restore", input(map[string]any{
+		"table": "public.events", "snapshot": partCapture.Stdout,
+	}))
+	require.NoError(t, err)
+	assert.True(t, partRestored.Changed)
+	partCheck, err := runPsqlRead(ctx, ch, conn, `SELECT
+		(SELECT count(*) FROM pg_partition_tree('public.events')),
+		(SELECT count(*) FROM pg_constraint WHERE conrelid IN ('public.events'::regclass, 'public.events_2026'::regclass, 'public.events_2027'::regclass) AND contype = 'p'),
+		(SELECT count(*) FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'events' AND indexname = 'events_at_idx')`)
+	require.NoError(t, err)
+	assert.Equal(t, "3|3|1", strings.TrimSpace(partCheck.Stdout), "parent + two partitions; three PKs; the partitioned secondary index on the parent")
+	_, err = New().Execute(ctx, "schema_restore", input(map[string]any{
+		"table": "public.events", "snapshot": partCapture.Stdout,
+	}))
+	require.ErrorContains(t, err, "already exists")
+
+	var partTampered map[string]any
+	require.NoError(t, json.Unmarshal([]byte(partCapture.Stdout), &partTampered))
+	partDDL := partTampered["ddl"].(string)
+	mutatedPartDDL := strings.Replace(partDDL,
+		`ATTACH PARTITION "public"."events_2026" FOR VALUES`,
+		`ATTACH PARTITION "public"."other" FOR VALUES`, 1)
+	require.NotEqual(t, partDDL, mutatedPartDDL, "the tamper test must change real pg_dump bytes")
+	partTampered["ddl"] = mutatedPartDDL
+	partSum := sha256.Sum256([]byte(mutatedPartDDL))
+	partTampered["sha256"] = hex.EncodeToString(partSum[:])
+	rawPartTampered, err := json.Marshal(partTampered)
+	require.NoError(t, err)
+	beforePart := ch.execs
+	_, err = New().Execute(ctx, "schema_restore", input(map[string]any{
+		"table": "public.events", "snapshot": string(rawPartTampered),
+	}))
+	require.ErrorContains(t, err, "not a member")
+	assert.Equal(t, beforePart, ch.execs, "an out-of-tree attach must be rejected before any server command")
+	t.Log("REAL_PG_PARTITION_REPLAY PASS: tree capture, drop, single-transaction restore, catalog checks, existing-tree refusal, out-of-tree attach refusal")
+
 	// Full row recovery: values and sequence state must survive a DROP, not just
 	// the table definition. This also exercises JSONB, bytea, arrays and NULLs.
 	seedFull, err := runPsql(ctx, ch, conn, `CREATE TABLE public.rows_full (

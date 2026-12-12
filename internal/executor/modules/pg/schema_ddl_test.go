@@ -72,7 +72,7 @@ func validManifestForTest(t *testing.T) string {
 
 func TestSchemaSnapshotDDLCapturesVersionedPayload(t *testing.T) {
 	ch := &scriptedPGChannel{results: []channel.ExecResult{
-		{ExitCode: 0, Stdout: "public.users\n"},
+		{ExitCode: 0, Stdout: "public.users|r\n"},
 		{ExitCode: 0, Stdout: base64.StdEncoding.EncodeToString([]byte(restoreTestDDL))},
 	}}
 	out, err := New().Execute(context.Background(), "schema_snapshot_ddl", pgInput(ch, map[string]any{
@@ -104,7 +104,7 @@ func TestSchemaSnapshotDDLRejectsMissingRelationBeforeDump(t *testing.T) {
 
 func TestSchemaSnapshotDDLRejectsEmptyDump(t *testing.T) {
 	ch := &scriptedPGChannel{results: []channel.ExecResult{
-		{ExitCode: 0, Stdout: "public.users\n"},
+		{ExitCode: 0, Stdout: "public.users|r\n"},
 		{ExitCode: 0, Stdout: "", Stderr: "pg_dump: unsupported option"},
 	}}
 	_, err := New().Execute(context.Background(), "schema_snapshot_ddl", pgInput(ch, map[string]any{
@@ -117,7 +117,7 @@ func TestSchemaSnapshotDDLRejectsEmptyDump(t *testing.T) {
 
 func TestSchemaSnapshotDDLRejectsUnsupportedDump(t *testing.T) {
 	ch := &scriptedPGChannel{results: []channel.ExecResult{
-		{ExitCode: 0, Stdout: "public.users\n"},
+		{ExitCode: 0, Stdout: "public.users|r\n"},
 		{ExitCode: 0, Stdout: base64.StdEncoding.EncodeToString([]byte("DROP TABLE public.users;\n"))},
 	}}
 	_, err := New().Execute(context.Background(), "schema_snapshot_ddl", pgInput(ch, map[string]any{
