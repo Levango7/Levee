@@ -41,7 +41,7 @@
 ## 4. 明确不支持
 
 - 继承、视图、库级 DDL，以及自定义 IDENTITY 序列选项。表组只覆盖组内 FK，不声称库级一致性；分区树按 §9 整体处理，不拆分到表组。
-- schema-only 路径本身不覆盖或修补仍存在的表：`pg.schema_restore` 仅在关系缺失时重建。现存表的列/索引增删、列非空与默认值修改由 `pg.schema_undo_apply` 用前后快照生成的逆变换就地回滚（列增删、索引增删、非空/默认值修改子集）；列类型/约束/序列/分区等改动仍拒绝，必须人工或用显式 rollback steps 处理。**列重命名同样拒绝**：前后快照只存最终列名，无法把「重命名」与「删一列加一同定义列」区分开，逆变换若猜成 DROP+ADD 会销毁被重命名列的数据，故生成器对定义签名相同而列名不同的前后列判为 probable rename 并 fail-closed 拒绝。
+- schema-only 路径本身不覆盖或修补仍存在的表：`pg.schema_restore` 仅在关系缺失时重建。现存表的列/索引/约束/拥有序列增删、列非空与默认值修改、序列所有权附着/分离由 `pg.schema_undo_apply` 用前后快照生成的逆变换就地回滚（见 §10）；列类型/约束/序列/所有权**重定义**、序列选项改动、复合 ALTER、分区改动仍拒绝，必须人工或用显式 rollback steps 处理。**列重命名同样拒绝**：前后快照只存最终列名，无法把「重命名」与「删一列加一同定义列」区分开，逆变换若猜成 DROP+ADD 会销毁被重命名列的数据，故生成器对定义签名相同而列名不同的前后列判为 probable rename 并 fail-closed 拒绝。
 - 带用户触发器或入向 CASCADE/SET NULL/SET DEFAULT 副作用的 full DML 恢复；这些关系可能改写快照外表，捕获和恢复执行前均拒绝。
 - 不支持的形态不是“尽力恢复”，而是捕获/恢复失败并保留人工处理入口。
 
@@ -116,3 +116,14 @@ snapshotter 对纯 INSERT/UPDATE/DELETE 自动捕获 full payload 并开启该�
 - **动作面不变**：复用 `pg.schema_snapshot_ddl`/`schema_restore`，无新动作，计数不变。
 
 真实回放 `REAL_PG_PARTITION_REPLAY PASS` 覆盖：建 `events`（父表）+ `events_2026`/`events_2027`（范围分区）树，含主键与父表分区索引；捕获后 DROP 整树，单事务恢复后目录断言 `3|3|1`（分区树关系数 3、PK 约束 3、父表 `events_at_idx` 索引 1）；现存树恢复被拒绝；向树外附着分区的篡改清单在触达服务端前拒绝。容器与临时密钥自动清理。
+
+## 10. 2026-12-12 就地 undo 子集扩展：约束、拥有序列与所有权
+
+此前 `pg.schema_undo` 的逆变换只覆盖列/索引增删与非空、默认值修改；任何**具名约束、SERIAL 序列或序列所有权**出现的前后快照都会被整体拒绝——而真实 pg_dump 输出恰恰总是包含这些（命名 PK/UNIQUE/FK 以独立 `ALTER TABLE ONLY ... ADD CONSTRAINT` 出现，CHECK 约束内联在 `CREATE TABLE` 体内，SERIAL 默认值拆成独立 `ALTER COLUMN SET DEFAULT`，拥有序列拆成 `CREATE SEQUENCE` + `ALTER SEQUENCE ... OWNED BY`）。也就是说生成器此前对一切真实快照都 fail-closed，就地 undo 形同虚设。本切片把这些形态纳入可逆子集。
+
+- **新增可逆形态**：约束增删（`ALTER TABLE ONLY t ADD CONSTRAINT name ...`，含内联 CHECK 的等价合成）、索引增删、拥有序列增删、所有权附着/分离（`ALTER SEQUENCE s OWNED BY t.c` / `OWNED BY NONE`）、SERIAL 列增删（列、其拥有序列、所有权附着与 `SET DEFAULT` 整体成组处理）。
+- **依赖顺序**：移除按 DROP CONSTRAINT → DROP INDEX → DROP COLUMN → DROP SEQUENCE → 共享列就地回退；重建按 CREATE SEQUENCE → ADD COLUMN → ADD CONSTRAINT → CREATE INDEX → SET DEFAULT 重附 → OWNED BY 重附/分离。**DROP COLUMN 级联带走其拥有序列**：序列归属一个仅出现在 after 的列时不再单独 `DROP SEQUENCE`（否则应用时序列已不存在而失败），同理其 `SET DEFAULT` 与所有权分离也一并省略。
+- **仍 fail-closed**：约束/索引/序列/所有权的**重定义**（同名但定义文本变化）、列类型或列级其他约束变化、复合 `ALTER TABLE`、多 `CREATE TABLE`、树外关系、OWNED BY 重指向、序列选项改动、分区表、表级改动、一切未命名形态，以及 probable rename（定义签名相同而列名不同）。
+- **动作面不变**：复用 `pg.schema_undo`/`pg.schema_undo_apply`；`schema_undo_apply` 只执行生成器输出，不接受作者自带 SQL。
+
+真实回放（同一 `replay_pg_schema.py`，`TestRealPostgresSchemaReplay` 内新增就地 undo 段）覆盖：建 `public.undo_users (id serial PRIMARY KEY, email text NOT NULL UNIQUE)` → 捕获 before → 变更加列 `age`、具名 CHECK `undo_users_age_check`、SERIAL 列 `nickname` → 捕获 after → `schema_undo` 断言逆变换含 `DROP CONSTRAINT undo_users_age_check`、`DROP COLUMN age`、`DROP COLUMN nickname` 且**不含**对级联序列的 `DROP SEQUENCE` → `schema_undo_apply` 应用 → 目录断言 `2|2|1`（列回到 id+email、PK+UNIQUE 约束、仅剩拥有的 id 序列）。最终日志 `REAL_PG_REPLAY` / `REAL_PG_SET_REPLAY` / `REAL_PG_PARTITION_REPLAY` / `REAL_PG_FULL_REPLAY` 全 PASS；容器与临时密钥自动清理。

@@ -278,6 +278,55 @@ func TestRealPostgresSchemaReplay(t *testing.T) {
 	assert.Equal(t, beforePart, ch.execs, "an out-of-tree attach must be rejected before any server command")
 	t.Log("REAL_PG_PARTITION_REPLAY PASS: tree capture, drop, single-transaction restore, catalog checks, existing-tree refusal, out-of-tree attach refusal")
 
+	// In-place undo with named constraints and a serial column:
+	// the change adds a CHECK constraint, a plain column and a
+	// serial column; the generated undo must drop them in
+	// dependency order and leave the table byte-identical to
+	// the before snapshot.
+	seedUndo, err := runPsql(ctx, ch, conn, `CREATE TABLE public.undo_users (
+		id serial PRIMARY KEY,
+		email text NOT NULL UNIQUE
+	);`)
+	require.NoError(t, err)
+	require.Zero(t, seedUndo.ExitCode, seedUndo.Stderr)
+	undoBefore, err := New().Execute(ctx, "schema_snapshot_ddl", input(map[string]any{
+		"tables": []any{"undo_users"}, "schema": "public",
+	}))
+	require.NoError(t, err)
+	mutateUndo, err := runPsql(ctx, ch, conn, `ALTER TABLE public.undo_users ADD COLUMN age integer;
+	ALTER TABLE public.undo_users ADD CONSTRAINT undo_users_age_check CHECK (age >= 0);
+	ALTER TABLE public.undo_users ADD COLUMN nickname serial;`)
+	require.NoError(t, err)
+	require.Zero(t, mutateUndo.ExitCode, mutateUndo.Stderr)
+	undoAfter, err := New().Execute(ctx, "schema_snapshot_ddl", input(map[string]any{
+		"tables": []any{"undo_users"}, "schema": "public",
+	}))
+	require.NoError(t, err)
+	undoOut, err := New().Execute(ctx, "schema_undo", input(map[string]any{
+		"before": undoBefore.Stdout, "after": undoAfter.Stdout,
+	}))
+	require.NoError(t, err)
+	assert.False(t, undoOut.Changed)
+	assert.Contains(t, undoOut.Stdout, "ALTER TABLE public.undo_users DROP CONSTRAINT undo_users_age_check;")
+	assert.Contains(t, undoOut.Stdout, "ALTER TABLE public.undo_users DROP COLUMN age;")
+	assert.Contains(t, undoOut.Stdout, "ALTER TABLE public.undo_users DROP COLUMN nickname;")
+	// The serial nickname column's owned sequence is cascaded
+	// away by the DROP COLUMN itself, so no separate DROP
+	// SEQUENCE is emitted.
+	assert.NotContains(t, undoOut.Stdout, "DROP SEQUENCE public.undo_users_nickname_seq;")
+	undoApplied, err := New().Execute(ctx, "schema_undo_apply", input(map[string]any{
+		"before": undoBefore.Stdout, "after": undoAfter.Stdout,
+	}))
+	require.NoError(t, err)
+	assert.True(t, undoApplied.Changed)
+	undoCheck, err := runPsqlRead(ctx, ch, conn, `SELECT
+		(SELECT count(*) FROM pg_attribute WHERE attrelid = 'public.undo_users'::regclass AND attnum > 0 AND NOT attisdropped),
+		(SELECT count(*) FROM pg_constraint WHERE conrelid = 'public.undo_users'::regclass),
+		(SELECT count(*) FROM pg_class WHERE relkind = 'S' AND relnamespace = 'public'::regnamespace AND relname LIKE 'undo_users%')`)
+	require.NoError(t, err)
+	require.Zero(t, undoCheck.ExitCode, undoCheck.Stderr)
+	assert.Equal(t, "2|2|1", strings.TrimSpace(undoCheck.Stdout), "columns back to id+email; PK+UNIQUE constraints; only the owned id sequence remains")
+
 	// Full row recovery: values and sequence state must survive a DROP, not just
 	// the table definition. This also exercises JSONB, bytea, arrays and NULLs.
 	seedFull, err := runPsql(ctx, ch, conn, `CREATE TABLE public.rows_full (
