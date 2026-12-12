@@ -194,6 +194,9 @@ func classifyDump(stmts []dumpStmt) (string, map[string]string, map[string]strin
 			if table != "" {
 				return "", nil, nil, fmt.Errorf("snapshot contains more than one CREATE TABLE")
 			}
+			if node.CreateStmt.GetPartspec() != nil || node.CreateStmt.GetPartbound() != nil {
+				return "", nil, nil, fmt.Errorf("snapshot contains a partitioned table; partitions are outside the safe undo subset — author the undo manually")
+			}
 			table = qualifiedName(node.CreateStmt.Relation)
 			for _, elt := range node.CreateStmt.TableElts {
 				cd := elt.GetColumnDef()

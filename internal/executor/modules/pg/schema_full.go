@@ -38,6 +38,9 @@ func (m *Module) schemaSnapshotFull(ctx context.Context, input executor.ModuleIn
 	if err := json.Unmarshal([]byte(captured.Stdout), &header); err != nil {
 		return nil, fmt.Errorf("pg.schema_snapshot_full: decode schema manifest: %w", err)
 	}
+	if header.Partitioned {
+		return nil, fmt.Errorf("pg.schema_snapshot_full: partitioned table %q is outside this recovery format; the schema tree is captured by pg.schema_snapshot_ddl, and row recovery for a partition tree is not in the safe subset — author the recovery manually", header.Table)
+	}
 	if err := checkFullSnapshotSideEffects(ctx, input.Channel, connFromArgs(input), header.Table); err != nil {
 		return nil, fmt.Errorf("pg.schema_snapshot_full: %w", err)
 	}

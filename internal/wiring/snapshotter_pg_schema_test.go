@@ -80,7 +80,7 @@ func (c *pgSchemaChannel) Exec(_ context.Context, cmd string) (*channel.ExecResu
 		if !c.fake.exists {
 			return &channel.ExecResult{ExitCode: 0, Stdout: "\n"}, nil
 		}
-		return &channel.ExecResult{ExitCode: 0, Stdout: "public.users\n"}, nil
+		return &channel.ExecResult{ExitCode: 0, Stdout: "public.users|r\n"}, nil
 	case strings.HasPrefix(sql, "SELECT to_regclass") && strings.HasSuffix(sql, "IS NULL"):
 		if c.fake.exists {
 			return &channel.ExecResult{ExitCode: 0, Stdout: "f\n"}, nil
@@ -127,7 +127,7 @@ func (f *pgSchemaFake) execSet(cmd string) (*channel.ExecResult, error) {
 	case strings.Contains(sql, "n.nspname || '.' || c.relname"):
 		table := relationFromCommand(sql)
 		if row := f.tables[table]; row != nil && row.exists {
-			return &channel.ExecResult{ExitCode: 0, Stdout: table + "\n"}, nil
+			return &channel.ExecResult{ExitCode: 0, Stdout: table + "|r\n"}, nil
 		}
 		return &channel.ExecResult{ExitCode: 0, Stdout: "\n"}, nil
 	case strings.HasPrefix(sql, "SELECT to_regclass") && strings.HasSuffix(sql, "IS NOT NULL"):

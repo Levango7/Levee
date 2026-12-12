@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 修复（D-5 PG 第六刀：分区树捕获与恢复）
+
+- 分区此前是恢复路径最大的洞：分区父表被 outright 拒绝，单独恢复一个普通子分区时没有父表可附着。本刀把整棵分区树作为一份清单捕获与恢复——父表 `CREATE ... PARTITION BY`、每个子表 `CREATE TABLE`、每个 `ATTACH PARTITION`、约束与索引附着，以及父表上的 `CREATE INDEX ON ONLY`，全部按 pg_dump 自己的规范顺序输出，恢复时单事务整体重放。
+- `schema_snapshot_ddl` 的 resolve 查询返回 `schema.table|relkind`：`p`（分区父表）走分区路径，`r`（普通表，含叶子分区）走单表路径，其余 relkind（视图、序列、外部表等）拒绝。
+- 捕获为一次 `pg_dump --schema-only ... -t 父表 -t 成员1 ...` 调用，成员由 `pg_partition_tree` 枚举；校验边界要求清单提及的每个关系必须是父表、成员或同一脚本内定义的索引，父表恰好一个 `PARTITION BY`，`ATTACH PARTITION` 只连树内成员。
+- 恢复：存在性探测覆盖父表与全部成员；整树缺失时单事务应用（`ON_ERROR_STOP=1` 保证失败整体回滚），重新 `pg_dump` 整树逐字节比对；树已存在时拒绝，绝不覆盖。表组恢复把分区树作为整体应用。
+- 仍 fail-closed：`schema_snapshot_full` 对分区父表拒绝；就地 undo 生成器对分区表保持拒绝（分区树走整树重放，不做列级逆变换）。
+- 无新动作面，复用 `pg.schema_snapshot_ddl`/`schema_restore`，动作计数不变。
+- 验证：`internal/executor/modules/pg` 新增 11 个分区用例；`internal/wiring` 同步 relkind 回答；真实 PostgreSQL 16 回放新增 `REAL_PG_PARTITION_REPLAY PASS`（建树→捕获→DROP→单事务恢复→目录 `3|3|1`→现存树拒绝→树外 ATTACH 篡改拒绝）；`go build/vet/gofmt` 干净，`golangci-lint run ./...` 0 issues。
+
 ### 修复（D-5 PG 第五刀：混合 DDL+DML 恢复）
 
 - snapshotter 此前对同一步内既有 DDL 又有 DML 的步骤整体拒绝（「PostgreSQL restore cannot mix DDL and DML」）。本刀把拒绝降为按表捕获：`ReviewPostgres` 分类后，每个受影响表按其被触及的方式捕获负载——纯 DDL 表捕获 schema-only 负载，纯 DML 表捕获 full 负载，混合步骤中同一张表同时捕获 schema 与 full 两份负载。

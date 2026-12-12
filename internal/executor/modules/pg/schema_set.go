@@ -10,6 +10,7 @@ import (
 
 	pg_query "github.com/sqlc-dev/oliphant"
 
+	"github.com/nexus/levee/internal/channel"
 	"github.com/nexus/levee/internal/executor"
 	"github.com/nexus/levee/internal/executor/sqlguard"
 )
@@ -198,6 +199,13 @@ func (m *Module) schemaRestoreSet(ctx context.Context, input executor.ModuleInpu
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].manifest.Table < entries[j].manifest.Table })
 	for i := range entries {
+		if entries[i].manifest.Partitioned {
+			// A partition tree is already in pg_dump's canonical
+			// order and self-contained; it is applied whole.
+			entries[i].base = entries[i].manifest.DDL
+			entries[i].deferred = nil
+			continue
+		}
 		base, deferred, err := splitSchemaRestoreSetScript(entries[i].manifest.DDL, entries[i].manifest.Table, targets)
 		if err != nil {
 			return nil, fmt.Errorf("pg.schema_restore: %w", err)
@@ -207,10 +215,7 @@ func (m *Module) schemaRestoreSet(ctx context.Context, input executor.ModuleInpu
 	}
 
 	conn := connFromArgs(input)
-	refs := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		refs = append(refs, "COALESCE(to_regclass("+quoteLiteral(regclassLiteral(entry.manifest.Table, ""))+")::text, '')")
-	}
+	refs := setExistenceProbeRefs(entries)
 	probe, err := runPsqlRead(ctx, input.Channel, conn, "SELECT "+strings.Join(refs, " || '|' || "))
 	if err != nil {
 		return nil, fmt.Errorf("pg.schema_restore: existence check: %w", err)
@@ -218,7 +223,7 @@ func (m *Module) schemaRestoreSet(ctx context.Context, input executor.ModuleInpu
 	if probe.ExitCode != 0 {
 		return nil, fmt.Errorf("pg.schema_restore: existence check failed: %s", strings.TrimSpace(probe.Stderr))
 	}
-	if strings.TrimSpace(probe.Stdout) != strings.Repeat("|", len(entries)-1) {
+	if strings.TrimSpace(probe.Stdout) != strings.Repeat("|", len(refs)-1) {
 		return nil, fmt.Errorf("pg.schema_restore: at least one relation in the snapshot set already exists; refusing to overwrite it")
 	}
 
@@ -243,7 +248,7 @@ func (m *Module) schemaRestoreSet(ctx context.Context, input executor.ModuleInpu
 		return out, fmt.Errorf("pg.schema_restore: apply snapshot set failed: %s", strings.TrimSpace(out.Stderr))
 	}
 	for _, entry := range entries {
-		verify, restoredDDL, err := captureSchemaDDL(ctx, input.Channel, conn, entry.manifest.Table)
+		verify, restoredDDL, err := verifySetEntry(ctx, input.Channel, conn, entry.manifest)
 		if err != nil {
 			return nil, fmt.Errorf("pg.schema_restore: verification failed for %q: %w", entry.manifest.Table, err)
 		}
@@ -255,4 +260,30 @@ func (m *Module) schemaRestoreSet(ctx context.Context, input executor.ModuleInpu
 	out.Stdout = raw
 	out.Changed = true
 	return out, nil
+}
+
+// setExistenceProbeRefs builds one to_regclass COALESCE per
+// restorable relation: a partition tree contributes its parent
+// and every member, a single table its own relation.
+func setExistenceProbeRefs(entries []schemaSetEntry) []string {
+	refs := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.manifest.Partitioned {
+			for _, rel := range append([]string{entry.manifest.Table}, entry.manifest.Members...) {
+				refs = append(refs, "COALESCE(to_regclass("+quoteLiteral(regclassLiteral(rel, ""))+")::text, '')")
+			}
+			continue
+		}
+		refs = append(refs, "COALESCE(to_regclass("+quoteLiteral(regclassLiteral(entry.manifest.Table, ""))+")::text, '')")
+	}
+	return refs
+}
+
+// verifySetEntry re-dumps a restored relation (or partition tree)
+// so it can be compared byte-for-byte against the manifest.
+func verifySetEntry(ctx context.Context, ch channel.Channel, conn pgConn, manifest *schemaSnapshot) (*executor.ModuleOutput, string, error) {
+	if manifest.Partitioned {
+		return capturePartitionSchemaDDL(ctx, ch, conn, manifest.Table, manifest.Members)
+	}
+	return captureSchemaDDL(ctx, ch, conn, manifest.Table)
 }

@@ -33,6 +33,12 @@ type schemaSnapshot struct {
 	Table  string `json:"table"`
 	DDL    string `json:"ddl"`
 	SHA256 string `json:"sha256"`
+	// Partitioned marks a partition-tree manifest: Table is the
+	// partitioned parent and Members lists every descendant
+	// partition. It is false (and Members empty) for the
+	// single-table manifests the format started with.
+	Partitioned bool     `json:"partitioned,omitempty"`
+	Members     []string `json:"members,omitempty"`
 }
 
 // schemaSnapshotDDL resolves one table server-side, captures pg_dump's
@@ -54,7 +60,7 @@ func (m *Module) schemaSnapshotDDL(ctx context.Context, input executor.ModuleInp
 	}
 	conn := connFromArgs(input)
 	ref := regclassLiteral(tables[0], schema)
-	resolveSQL := "SELECT n.nspname || '.' || c.relname FROM pg_class c " +
+	resolveSQL := "SELECT n.nspname || '.' || c.relname || '|' || c.relkind::text FROM pg_class c " +
 		"JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = to_regclass(" + quoteLiteral(ref) + ")"
 	resolved, err := runPsqlRead(ctx, input.Channel, conn, resolveSQL)
 	if err != nil {
@@ -63,8 +69,13 @@ func (m *Module) schemaSnapshotDDL(ctx context.Context, input executor.ModuleInp
 	if resolved.ExitCode != 0 {
 		return nil, fmt.Errorf("pg.schema_snapshot_ddl: resolve table failed: %s", strings.TrimSpace(resolved.Stderr))
 	}
-	canonical := strings.TrimSpace(resolved.Stdout)
-	if canonical == "" || strings.ContainsAny(canonical, "\r\n") {
+	resolvedLine := strings.TrimSpace(resolved.Stdout)
+	nameAndKind := strings.SplitN(resolvedLine, "|", 2)
+	if len(nameAndKind) != 2 {
+		return nil, fmt.Errorf("pg.schema_snapshot_ddl: relation %q does not exist or is not visible", tables[0])
+	}
+	canonical, kind := nameAndKind[0], nameAndKind[1]
+	if canonical == "" || strings.ContainsAny(canonical, "\r\n") || len(kind) != 1 {
 		return nil, fmt.Errorf("pg.schema_snapshot_ddl: relation %q does not exist or is not visible", tables[0])
 	}
 	valid, err := sqlguard.TableList(map[string]any{"tables": []any{canonical}}, "tables")
@@ -76,11 +87,7 @@ func (m *Module) schemaSnapshotDDL(ctx context.Context, input executor.ModuleInp
 		return nil, fmt.Errorf("pg.schema_snapshot_ddl: canonical relation %q is not schema-qualified", canonical)
 	}
 
-	out, ddl, err := captureSchemaDDL(ctx, input.Channel, conn, canonical)
-	if err != nil {
-		return nil, fmt.Errorf("pg.schema_snapshot_ddl: %w", err)
-	}
-	manifest, err := encodeSchemaSnapshot(canonical, ddl)
+	out, manifest, err := m.captureSnapshotForKind(ctx, input, conn, canonical, kind)
 	if err != nil {
 		return nil, fmt.Errorf("pg.schema_snapshot_ddl: %w", err)
 	}
@@ -88,6 +95,41 @@ func (m *Module) schemaSnapshotDDL(ctx context.Context, input executor.ModuleInp
 	out.Stderr = strings.TrimSpace(resolved.Stderr + "\n" + out.Stderr)
 	out.Changed = false
 	return out, nil
+}
+
+// captureSnapshotForKind routes the resolved relation by its pg_class
+// relkind: a partitioned parent is captured as one tree manifest, an
+// ordinary table as the single-table manifest, and anything else is
+// refused with an explicit relkind message.
+func (m *Module) captureSnapshotForKind(ctx context.Context, input executor.ModuleInput, conn pgConn, canonical, kind string) (*executor.ModuleOutput, string, error) {
+	switch kind {
+	case "p":
+		members, err := partitionMembers(ctx, input.Channel, conn, canonical)
+		if err != nil {
+			return nil, "", err
+		}
+		out, ddl, err := capturePartitionSchemaDDL(ctx, input.Channel, conn, canonical, members)
+		if err != nil {
+			return nil, "", err
+		}
+		manifest, err := encodePartitionSchemaSnapshot(canonical, members, ddl)
+		if err != nil {
+			return out, "", err
+		}
+		return out, manifest, nil
+	case "r":
+		out, ddl, err := captureSchemaDDL(ctx, input.Channel, conn, canonical)
+		if err != nil {
+			return nil, "", err
+		}
+		manifest, err := encodeSchemaSnapshot(canonical, ddl)
+		if err != nil {
+			return out, "", err
+		}
+		return out, manifest, nil
+	default:
+		return nil, "", fmt.Errorf("relation %q is not a table or partitioned table (relkind %q)", canonical, kind)
+	}
 }
 
 // captureSchemaDDL runs pg_dump against an already resolved, schema-qualified
@@ -145,6 +187,12 @@ func decodeSchemaSnapshot(raw, requestedTable string) (*schemaSnapshot, error) {
 	if err != nil {
 		return nil, err
 	}
+	if manifest.Partitioned {
+		if err := validatePartitionedSchemaRestoreScript(manifest.DDL, manifest.Table, manifest.Members); err != nil {
+			return nil, err
+		}
+		return manifest, nil
+	}
 	if err := validateSchemaRestoreScript(manifest.DDL, manifest.Table); err != nil {
 		return nil, err
 	}
@@ -180,6 +228,24 @@ func decodeSchemaSnapshotManifest(raw, requestedTable string) (*schemaSnapshot, 
 	want := sha256.Sum256([]byte(manifest.DDL))
 	if subtle.ConstantTimeCompare(got, want[:]) != 1 {
 		return nil, fmt.Errorf("snapshot SHA-256 mismatch: payload changed after capture")
+	}
+	if manifest.Partitioned {
+		if _, name := sqlguard.SplitQualifier(manifest.Table); name == manifest.Table {
+			return nil, fmt.Errorf("partition snapshot table %q must be schema-qualified", manifest.Table)
+		}
+		seen := map[string]bool{manifest.Table: true}
+		for _, member := range manifest.Members {
+			if _, name := sqlguard.SplitQualifier(member); name == member {
+				return nil, fmt.Errorf("partition member %q must be schema-qualified", member)
+			}
+			if seen[member] {
+				return nil, fmt.Errorf("partition member %q appears twice", member)
+			}
+			seen[member] = true
+		}
+		if len(manifest.Members) == 0 {
+			return nil, fmt.Errorf("partition snapshot for %q lists no members", manifest.Table)
+		}
 	}
 	return &manifest, nil
 }

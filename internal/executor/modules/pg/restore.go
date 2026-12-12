@@ -39,6 +39,9 @@ func (m *Module) schemaRestore(ctx context.Context, input executor.ModuleInput) 
 	if err := refuseSnapshotPassword(input.Args, "pg.schema_restore"); err != nil {
 		return nil, err
 	}
+	if manifest.Partitioned {
+		return m.restorePartitionedSnapshot(ctx, input, manifest)
+	}
 	conn := connFromArgs(input)
 	ref := regclassLiteral(tableArg, "")
 	probe, err := runPsqlRead(ctx, input.Channel, conn, "SELECT to_regclass("+quoteLiteral(ref)+") IS NULL")

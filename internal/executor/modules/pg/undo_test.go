@@ -74,6 +74,25 @@ func TestGeneratePGUndoUnparseableRefused(t *testing.T) {
 	assert.Contains(t, err.Error(), "before snapshot")
 }
 
+func TestGeneratePGUndoPartitionedTableRefused(t *testing.T) {
+	partitioned := "SET default_table_access_method = heap;\n" +
+		"\nCREATE TABLE public.events (\n" +
+		"    id integer NOT NULL,\n" +
+		"    at timestamp\n" +
+		") PARTITION BY RANGE (at);\n"
+	_, err := GeneratePGUndo(partitioned, partitioned)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "partitioned table")
+}
+
+func TestGeneratePGUndoPartitionOfRefused(t *testing.T) {
+	partitionOf := "SET default_table_access_method = heap;\n" +
+		"\nCREATE TABLE public.events_2026 PARTITION OF public.events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');\n"
+	_, err := GeneratePGUndo(partitionOf, partitionOf)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "partitioned table")
+}
+
 func TestSchemaUndoActionIsPure(t *testing.T) {
 	m := New()
 	out, err := m.schemaUndo(executor.ModuleInput{Args: map[string]any{

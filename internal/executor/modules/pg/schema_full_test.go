@@ -40,7 +40,7 @@ func fullManifestForTest(t *testing.T) string {
 
 func TestSchemaSnapshotFullAndRestoreRoundTrip(t *testing.T) {
 	ch := &scriptedPGChannel{results: []channel.ExecResult{
-		{ExitCode: 0, Stdout: "public.rows_full\n"},
+		{ExitCode: 0, Stdout: "public.rows_full|r\n"},
 		{ExitCode: 0, Stdout: base64.StdEncoding.EncodeToString([]byte(fullRowsDDL))},
 		{ExitCode: 0},
 		{ExitCode: 0, Stdout: base64.StdEncoding.EncodeToString([]byte(fullRowsData))},
@@ -115,7 +115,7 @@ func TestSchemaRestoreFullExistingRefusesSchemaMismatchBeforeDelete(t *testing.T
 
 func TestSchemaSnapshotFullRefusesInboundCascadeBeforeRows(t *testing.T) {
 	ch := &scriptedPGChannel{results: []channel.ExecResult{
-		{ExitCode: 0, Stdout: "public.rows_full\n"},
+		{ExitCode: 0, Stdout: "public.rows_full|r\n"},
 		{ExitCode: 0, Stdout: base64.StdEncoding.EncodeToString([]byte(fullRowsDDL))},
 		{ExitCode: 0, Stdout: "cascading foreign key:child_parent_fk\n"},
 	}}
