@@ -248,6 +248,14 @@ func (s *ChangeService) compileReservedProposal(ctx context.Context, store state
 			aichange.ApprovalNotCompiled, "", []aichange.ErrorItem{*issue})
 	}
 
+	// LEV-P1-01: MySQL 复制延迟提案模板门槛。无证据不编译、候选/确认缺失
+	// 拒绝 —— 运行时前置已由 executor 的 replicaSwitch 自身拒绝, 这里只拦
+	// 结构上就不该被计划的提案。详见 proposal_replica_template.go。
+	if issue := proposalReplicaTemplateIssue(wf, proposal); issue != nil {
+		return s.finishProposalCompilation(ctx, store, rec, owner, aichange.AcceptanceNeedsRepair,
+			aichange.ApprovalNotCompiled, "", []aichange.ErrorItem{*issue})
+	}
+
 	if run.PlanHash == "" {
 		_, perr := s.PlanChange(ctx, &pb.PlanChangeRequest{
 			ChangeId:    rec.ChangeID,
