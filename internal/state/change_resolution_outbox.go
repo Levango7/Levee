@@ -169,7 +169,7 @@ func (s *SQLiteStore) PendingChangeResolutions(ctx context.Context, limit int) (
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []*ChangeResolutionOutboxRecord
 	for rows.Next() {
 		rec, err := scanChangeResolutionOutbox(rows)
