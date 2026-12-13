@@ -29,12 +29,13 @@ func TestGeneratePGUndoAddDropColumnAndIndex(t *testing.T) {
 	ddl, err := GeneratePGUndo(pgBefore, pgAfter)
 	require.NoError(t, err)
 	require.Len(t, ddl, 4)
+	// idx_users_age was added -> drop it first: dropping the
+	// column would cascade the index away.
+	assert.Equal(t, "DROP INDEX idx_users_age;", ddl[0])
 	// age was added -> drop it.
-	assert.Equal(t, "ALTER TABLE public.users DROP COLUMN age;", ddl[0])
+	assert.Equal(t, "ALTER TABLE public.users DROP COLUMN age;", ddl[1])
 	// name was dropped -> re-add it with the before definition.
-	assert.Equal(t, "ALTER TABLE public.users ADD COLUMN name text;", ddl[1])
-	// idx_users_age was added -> drop it.
-	assert.Equal(t, "DROP INDEX idx_users_age;", ddl[2])
+	assert.Equal(t, "ALTER TABLE public.users ADD COLUMN name text;", ddl[2])
 	// idx_users_name was dropped -> recreate it.
 	assert.Equal(t, "CREATE INDEX idx_users_name ON public.users USING btree (name);", ddl[3])
 }

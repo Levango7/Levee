@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 修复（D-5 PG 第七刀：就地 undo 子集扩展——约束、拥有序列与所有权）
+
+- 此前 `pg.schema_undo` 对一切含具名约束、SERIAL 序列或序列所有权的真实 pg_dump 快照整体拒绝——而真实 pg_dump 输出必然包含这些形态（命名 PK/UNIQUE/FK、内联 CHECK、SERIAL 默认值拆出的 `ALTER COLUMN SET DEFAULT`、`CREATE SEQUENCE` + `ALTER SEQUENCE ... OWNED BY`），就地 undo 形同虚设。本刀把约束增删（含内联 CHECK 的等价合成）、索引增删、拥有序列增删、所有权附着/分离与 SERIAL 列增删纳入可逆子集。
+- 移除按依赖顺序 DROP CONSTRAINT → DROP INDEX → DROP COLUMN → DROP SEQUENCE（归属仅出现在 after 的列时级联省略，避免应用时序列已不存在而失败）→ 共享列就地回退；重建按 CREATE SEQUENCE → ADD COLUMN → ADD CONSTRAINT → CREATE INDEX → SET DEFAULT → OWNED BY 重附/分离。
+- 仍 fail-closed：约束/索引/序列/所有权重定义、列类型与列级其他约束变化、复合 ALTER、OWNED BY 重指向、序列选项改动、分区表、表级改动、未命名形态与 probable rename。
+- 无新动作面，复用 `pg.schema_undo`/`pg.schema_undo_apply`，动作计数不变。
+- 验证：`internal/executor/modules/pg` 新增 10 个约束/序列用例；真实 PostgreSQL 16 回放新增就地 undo 段（具名 CHECK + SERIAL 列的捕获→生成→应用→目录 `2|2|1`）；`go build/vet/gofmt` 干净，`golangci-lint run ./...` 0 issues。
+
 ### 修复（D-5 PG 第六刀：分区树捕获与恢复）
 
 - 分区此前是恢复路径最大的洞：分区父表被 outright 拒绝，单独恢复一个普通子分区时没有父表可附着。本刀把整棵分区树作为一份清单捕获与恢复——父表 `CREATE ... PARTITION BY`、每个子表 `CREATE TABLE`、每个 `ATTACH PARTITION`、约束与索引附着，以及父表上的 `CREATE INDEX ON ONLY`，全部按 pg_dump 自己的规范顺序输出，恢复时单事务整体重放。

@@ -9,13 +9,16 @@ package pg
 //
 // The generator is pure computation: it touches no database. It
 // is fail-closed by design — only the column add/drop, index
-// add/drop, and the in-place column nullability/default subsets
-// are inverted; anything else (column renames, column type
-// changes, constraint changes, sequences, partitions,
-// table-level changes, ALTER/DROP statements) is refused, never
-// guessed. A reverse ALTER that silently misses a change would
-// leave the table in a state that differs from the snapshot —
-// the exact fake success this product exists to prevent.
+// add/drop, constraint add/drop, owned-sequence add/drop and
+// ownership attach/detach, and the in-place column
+// nullability/default subsets are inverted; anything else
+// (column renames, column type changes, constraint or index or
+// ownership redefinition, sequence option changes, partitions,
+// table-level changes, other ALTER/DROP statements) is refused,
+// never guessed. A reverse ALTER that silently misses a change
+// would leave the table in a state that differs from the
+// snapshot — the exact fake success this product exists to
+// prevent.
 
 import (
 	"encoding/json"
@@ -72,11 +75,11 @@ func GeneratePGUndo(before, after string) ([]string, error) {
 		return nil, fmt.Errorf("pg.schema_undo: after snapshot: %w", err)
 	}
 
-	beforeTable, beforeCols, beforeIdx, err := classifyDump(beforeStmts)
+	beforeTable, beforeCols, beforeIdx, beforeCons, beforeSeqs, beforeOwned, beforeDefaults, err := classifyDump(beforeStmts)
 	if err != nil {
 		return nil, fmt.Errorf("pg.schema_undo: before snapshot: %w", err)
 	}
-	afterTable, afterCols, afterIdx, err := classifyDump(afterStmts)
+	afterTable, afterCols, afterIdx, afterCons, afterSeqs, afterOwned, afterDefaults, err := classifyDump(afterStmts)
 	if err != nil {
 		return nil, fmt.Errorf("pg.schema_undo: after snapshot: %w", err)
 	}
@@ -86,7 +89,6 @@ func GeneratePGUndo(before, after string) ([]string, error) {
 	}
 	table := beforeTable
 
-	var ddl []string
 	// A rename must not be inverted as DROP+ADD: the DROP
 	// would destroy the renamed column's data, and there is
 	// no way to tell a rename from a genuine drop+add of
@@ -96,20 +98,126 @@ func GeneratePGUndo(before, after string) ([]string, error) {
 	if err := refuseProbableRename(beforeCols, afterCols); err != nil {
 		return nil, err
 	}
-	// Columns: added in after -> DROP; dropped in after -> ADD
-	// with the before definition. A shared column whose
-	// definition changed is reverted in place for the safe
-	// subset (nullability, default); type and constraint
-	// changes are refused.
-	for name := range afterCols {
-		if _, ok := beforeCols[name]; !ok {
+	var ddl []string
+	// Removals run in dependency order: a constraint must go
+	// before the column it sits on, an index before the
+	// column it covers, and a column before the sequence it
+	// owns.
+	addAll(&ddl, dropAddedConstraints(beforeCons, afterCons, table))
+	addAll(&ddl, dropAddedIndexes(beforeIdx, afterIdx))
+	addAll(&ddl, dropAddedColumns(beforeCols, afterCols, table))
+	addAll(&ddl, dropAddedSequences(beforeSeqs, afterSeqs, afterOwned, afterCols))
+	// Shared columns whose definition changed are reverted in
+	// place for the safe subset (nullability, default); type
+	// and constraint changes are refused.
+	reverted, err := revertSharedColumns(table, beforeCols, afterCols)
+	if err != nil {
+		return nil, err
+	}
+	addAll(&ddl, reverted)
+	// Recreations run in the reverse dependency order:
+	// sequences before the columns that default to them,
+	// columns before the constraints and indexes that use
+	// them, ownership attachment last.
+	created, err := recreateDroppedSequences(beforeSeqs, afterSeqs)
+	if err != nil {
+		return nil, err
+	}
+	addAll(&ddl, created)
+	addAll(&ddl, addDroppedColumns(beforeCols, afterCols, table))
+	added, err := addDroppedConstraints(beforeCons, afterCons)
+	if err != nil {
+		return nil, err
+	}
+	addAll(&ddl, added)
+	recreated, err := recreateDroppedIndexes(beforeIdx, afterIdx)
+	if err != nil {
+		return nil, err
+	}
+	addAll(&ddl, recreated)
+	defaulted, err := diffDefaults(table, beforeDefaults, afterDefaults, afterCols)
+	if err != nil {
+		return nil, err
+	}
+	addAll(&ddl, defaulted)
+	owned, err := diffOwnership(beforeOwned, afterOwned, beforeSeqs)
+	if err != nil {
+		return nil, err
+	}
+	addAll(&ddl, owned)
+	return ddl, nil
+}
+
+func addAll(dst *[]string, src []string) {
+	*dst = append(*dst, src...)
+}
+
+// dropAddedConstraints emits DROP for constraints present
+// only in after.
+func dropAddedConstraints(before, after map[string]string, table string) []string {
+	var ddl []string
+	for name := range after {
+		if _, ok := before[name]; !ok {
+			ddl = append(ddl, fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT %s;", table, name))
+		}
+	}
+	return ddl
+}
+
+// dropAddedIndexes emits DROP for indexes present only in
+// after.
+func dropAddedIndexes(before, after map[string]string) []string {
+	var ddl []string
+	for name := range after {
+		if _, ok := before[name]; !ok {
+			ddl = append(ddl, fmt.Sprintf("DROP INDEX %s;", indexName(after[name])))
+		}
+	}
+	return ddl
+}
+
+// dropAddedColumns emits DROP COLUMN for columns present
+// only in after.
+func dropAddedColumns(before, after map[string]string, table string) []string {
+	var ddl []string
+	for name := range after {
+		if _, ok := before[name]; !ok {
 			ddl = append(ddl, fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s;", table, name))
 		}
 	}
+	return ddl
+}
+
+// dropAddedSequences emits DROP SEQUENCE for sequences
+// present only in after, skipping sequences owned by a
+// column the change added: dropping that column already
+// cascades the owned sequence away.
+func dropAddedSequences(beforeSeqs, afterSeqs, afterOwned map[string]string, afterCols map[string]string) []string {
+	var ddl []string
+	for name := range afterSeqs {
+		if _, ok := beforeSeqs[name]; ok {
+			continue
+		}
+		if owner, owned := afterOwned[name]; owned {
+			if col := ownedByColumn(owner); col != "" {
+				if _, colAdded := afterCols[col]; colAdded {
+					continue
+				}
+			}
+		}
+		ddl = append(ddl, fmt.Sprintf("DROP SEQUENCE %s;", name))
+	}
+	return ddl
+}
+
+// revertSharedColumns reverts in place the shared columns
+// whose definition changed, for the safe subset (nullability,
+// default); type and constraint changes are refused.
+func revertSharedColumns(table string, beforeCols, afterCols map[string]string) ([]string, error) {
+	var ddl []string
 	for name, def := range beforeCols {
 		afterDef, ok := afterCols[name]
 		if !ok {
-			ddl = append(ddl, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s;", table, def))
 			continue
 		}
 		if normalizeDumpText(def) == normalizeDumpText(afterDef) {
@@ -129,19 +237,123 @@ func GeneratePGUndo(before, after string) ([]string, error) {
 		}
 		ddl = append(ddl, rev...)
 	}
-	// Indexes: added in after -> DROP; dropped in after -> CREATE
-	// with the before statement.
-	for name, stmt := range afterIdx {
-		if _, ok := beforeIdx[name]; !ok {
-			ddl = append(ddl, fmt.Sprintf("DROP INDEX %s;", indexName(stmt)))
+	return ddl, nil
+}
+
+// recreateDroppedSequences emits CREATE for sequences
+// present only in before, with the before statement; a
+// redefined sequence is refused.
+func recreateDroppedSequences(beforeSeqs, afterSeqs map[string]string) ([]string, error) {
+	var ddl []string
+	for name, stmt := range beforeSeqs {
+		afterStmt, ok := afterSeqs[name]
+		if !ok {
+			ddl = append(ddl, ensureTerm(stmt))
+			continue
+		}
+		if normalizeDumpText(stmt) != normalizeDumpText(afterStmt) {
+			return nil, fmt.Errorf("pg.schema_undo: sequence %q changed (%q -> %q); sequence redefinition is not in the safe subset — author the undo manually", name, stmt, afterStmt)
 		}
 	}
+	return ddl, nil
+}
+
+// addDroppedColumns emits ADD COLUMN for columns present
+// only in before, with the before definition.
+func addDroppedColumns(beforeCols, afterCols map[string]string, table string) []string {
+	var ddl []string
+	for name, def := range beforeCols {
+		if _, ok := afterCols[name]; !ok {
+			ddl = append(ddl, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s;", table, def))
+		}
+	}
+	return ddl
+}
+
+// addDroppedConstraints emits ADD CONSTRAINT for constraints
+// present only in before, with the before statement; a
+// redefined constraint is refused.
+func addDroppedConstraints(beforeCons, afterCons map[string]string) ([]string, error) {
+	var ddl []string
+	for name, stmt := range beforeCons {
+		afterStmt, ok := afterCons[name]
+		if !ok {
+			ddl = append(ddl, ensureTerm(stmt))
+			continue
+		}
+		if normalizeDumpText(stmt) != normalizeDumpText(afterStmt) {
+			return nil, fmt.Errorf("pg.schema_undo: constraint %q changed (%q -> %q); constraint redefinition is not in the safe subset — author the undo manually", name, stmt, afterStmt)
+		}
+	}
+	return ddl, nil
+}
+
+// recreateDroppedIndexes emits CREATE INDEX for indexes
+// present only in before, with the before statement; a
+// redefined index is refused.
+func recreateDroppedIndexes(beforeIdx, afterIdx map[string]string) ([]string, error) {
+	var ddl []string
 	for name, stmt := range beforeIdx {
 		if _, ok := afterIdx[name]; !ok {
 			ddl = append(ddl, ensureTerm(stmt))
 		} else if normalizeDumpText(stmt) != normalizeDumpText(afterIdx[name]) {
 			return nil, fmt.Errorf("pg.schema_undo: index %q changed (%q -> %q); index redefinition is not in the safe subset — author the undo manually", name, stmt, afterIdx[name])
 		}
+	}
+	return ddl, nil
+}
+
+// diffDefaults re-attaches defaults removed by the change
+// and drops defaults added by it. pg_dump emits a serial
+// column's default as its own SET DEFAULT statement, so a
+// default removed by the change is re-attached with the
+// before statement (after the column exists); a default
+// added by the change is dropped, unless its column is being
+// dropped too — the DROP COLUMN already removed it. A
+// redefined default is refused.
+func diffDefaults(table string, beforeDefaults, afterDefaults, afterCols map[string]string) ([]string, error) {
+	var ddl []string
+	for name, stmt := range beforeDefaults {
+		if afterStmt, ok := afterDefaults[name]; ok {
+			if normalizeDumpText(stmt) != normalizeDumpText(afterStmt) {
+				return nil, fmt.Errorf("pg.schema_undo: default of column %q changed; default redefinition is not in the safe subset — author the undo manually", name)
+			}
+			continue
+		}
+		ddl = append(ddl, ensureTerm(stmt))
+	}
+	for name := range afterDefaults {
+		if _, ok := beforeDefaults[name]; ok {
+			continue
+		}
+		if _, afterOnly := afterCols[name]; afterOnly {
+			continue
+		}
+		ddl = append(ddl, fmt.Sprintf("ALTER TABLE %s ALTER COLUMN %s DROP DEFAULT;", table, name))
+	}
+	return ddl, nil
+}
+
+// diffOwnership re-attaches ownership detached by the change
+// and detaches ownership attached by it. A re-pointed
+// ownership is refused.
+func diffOwnership(beforeOwned, afterOwned, beforeSeqs map[string]string) ([]string, error) {
+	var ddl []string
+	for name, stmt := range beforeOwned {
+		if _, ok := afterOwned[name]; !ok {
+			ddl = append(ddl, ensureTerm(stmt))
+		} else if normalizeDumpText(stmt) != normalizeDumpText(afterOwned[name]) {
+			return nil, fmt.Errorf("pg.schema_undo: sequence %q ownership changed; ownership redefinition is not in the safe subset — author the undo manually", name)
+		}
+	}
+	for name := range afterOwned {
+		if _, ok := beforeOwned[name]; ok {
+			continue
+		}
+		if _, ok := beforeSeqs[name]; !ok {
+			continue
+		}
+		ddl = append(ddl, fmt.Sprintf("ALTER SEQUENCE %s OWNED BY NONE;", name))
 	}
 	return ddl, nil
 }
@@ -175,13 +387,22 @@ type dumpStmt struct {
 }
 
 // classifyDump splits a snapshot's statements into the table
-// name, its column definitions, and its indexes. Anything
-// outside CREATE TABLE / CREATE INDEX / UNIQUE INDEX / the
-// pg_dump SET guards is refused.
-func classifyDump(stmts []dumpStmt) (string, map[string]string, map[string]string, error) {
+// name, its column definitions, its indexes, its named
+// constraints, its owned sequences, the sequence ownership
+// attachments and the column-level SET DEFAULT statements
+// (pg_dump emits a serial column's default separately).
+// Anything outside CREATE TABLE / CREATE INDEX / UNIQUE
+// INDEX / CREATE SEQUENCE / ALTER TABLE ADD CONSTRAINT /
+// ALTER TABLE ALTER COLUMN SET DEFAULT / ALTER SEQUENCE
+// OWNED BY / the pg_dump SET guards is refused.
+func classifyDump(stmts []dumpStmt) (string, map[string]string, map[string]string, map[string]string, map[string]string, map[string]string, map[string]string, error) {
 	var table string
 	cols := map[string]string{}
 	idx := map[string]string{}
+	cons := map[string]string{}
+	seqs := map[string]string{}
+	owned := map[string]string{}
+	defaults := map[string]string{}
 	for _, s := range stmts {
 		switch node := s.node.(type) {
 		case *pg_query.Node_VariableSetStmt:
@@ -191,36 +412,119 @@ func classifyDump(stmts []dumpStmt) (string, map[string]string, map[string]strin
 			// pg_dump's set_config guard; ignore.
 			continue
 		case *pg_query.Node_CreateStmt:
-			if table != "" {
-				return "", nil, nil, fmt.Errorf("snapshot contains more than one CREATE TABLE")
-			}
-			if node.CreateStmt.GetPartspec() != nil || node.CreateStmt.GetPartbound() != nil {
-				return "", nil, nil, fmt.Errorf("snapshot contains a partitioned table; partitions are outside the safe undo subset — author the undo manually")
-			}
-			table = qualifiedName(node.CreateStmt.Relation)
-			for _, elt := range node.CreateStmt.TableElts {
-				cd := elt.GetColumnDef()
-				if cd == nil {
-					// A table constraint (PRIMARY KEY, etc.) is
-					// not in the safe subset.
-					return "", nil, nil, fmt.Errorf("snapshot contains a table constraint on %q; constraint changes are not in the safe subset — author the undo manually", table)
-				}
-				cols[cd.Colname] = columnDefText(s.text, cd.Colname)
+			if err := classifyCreateTable(node, s.text, &table, cols, cons); err != nil {
+				return "", nil, nil, nil, nil, nil, nil, err
 			}
 		case *pg_query.Node_IndexStmt:
 			name := node.IndexStmt.Idxname
 			if name == "" {
-				return "", nil, nil, fmt.Errorf("snapshot contains an unnamed index")
+				return "", nil, nil, nil, nil, nil, nil, fmt.Errorf("snapshot contains an unnamed index")
 			}
 			idx[name] = s.text
+		case *pg_query.Node_CreateSeqStmt:
+			name := qualifiedName(node.CreateSeqStmt.GetSequence())
+			if name == "" {
+				return "", nil, nil, nil, nil, nil, nil, fmt.Errorf("snapshot contains an unnamed sequence")
+			}
+			seqs[name] = s.text
+		case *pg_query.Node_AlterTableStmt:
+			if err := classifyAlterTable(node, s.text, table, cons, defaults); err != nil {
+				return "", nil, nil, nil, nil, nil, nil, err
+			}
+		case *pg_query.Node_AlterSeqStmt:
+			name := qualifiedName(node.AlterSeqStmt.GetSequence())
+			if name == "" {
+				return "", nil, nil, nil, nil, nil, nil, fmt.Errorf("snapshot contains an unnamed sequence")
+			}
+			opts := node.AlterSeqStmt.GetOptions()
+			if len(opts) != 1 {
+				return "", nil, nil, nil, nil, nil, nil, fmt.Errorf("snapshot contains an ALTER SEQUENCE on %q outside the safe undo subset", name)
+			}
+			de := opts[0].GetDefElem()
+			if de == nil || de.GetDefname() != "owned_by" {
+				return "", nil, nil, nil, nil, nil, nil, fmt.Errorf("snapshot contains an ALTER SEQUENCE option on %q outside the safe undo subset", name)
+			}
+			owned[name] = s.text
 		default:
-			return "", nil, nil, fmt.Errorf("snapshot contains a statement outside the safe undo subset (%T); author the undo manually", s.node)
+			return "", nil, nil, nil, nil, nil, nil, fmt.Errorf("snapshot contains a statement outside the safe undo subset (%T); author the undo manually", s.node)
 		}
 	}
 	if table == "" {
-		return "", nil, nil, fmt.Errorf("snapshot contains no CREATE TABLE")
+		return "", nil, nil, nil, nil, nil, nil, fmt.Errorf("snapshot contains no CREATE TABLE")
 	}
-	return table, cols, idx, nil
+	return table, cols, idx, cons, seqs, owned, defaults, nil
+}
+
+// classifyCreateTable records the table's columns and its
+// inline table constraints from a CREATE TABLE statement.
+// pg_dump inlines CHECK (and other table) constraints into
+// the CREATE TABLE body, so they are recorded by name so
+// the diff can invert their add/drop like the ALTER TABLE
+// form.
+func classifyCreateTable(node *pg_query.Node_CreateStmt, text string, table *string, cols, cons map[string]string) error {
+	if *table != "" {
+		return fmt.Errorf("snapshot contains more than one CREATE TABLE")
+	}
+	if node.CreateStmt.GetPartspec() != nil || node.CreateStmt.GetPartbound() != nil {
+		return fmt.Errorf("snapshot contains a partitioned table; partitions are outside the safe undo subset — author the undo manually")
+	}
+	*table = qualifiedName(node.CreateStmt.Relation)
+	for _, elt := range node.CreateStmt.TableElts {
+		cd := elt.GetColumnDef()
+		if cd != nil {
+			cols[cd.Colname] = columnDefText(text, cd.Colname)
+			continue
+		}
+		item := elt.GetConstraint()
+		if item == nil {
+			return fmt.Errorf("snapshot contains an unreadable table element on %q", *table)
+		}
+		name := item.GetConname()
+		if name == "" {
+			return fmt.Errorf("snapshot contains an unnamed table constraint on %q", *table)
+		}
+		body := constraintBodyText(text, name)
+		if body == "" {
+			return fmt.Errorf("snapshot contains an unreadable table constraint %q on %q", name, *table)
+		}
+		cons[name] = "ALTER TABLE ONLY " + *table + " ADD " + body + ";"
+	}
+	return nil
+}
+
+// classifyAlterTable records an ALTER TABLE statement on
+// the captured table: only ADD CONSTRAINT and ALTER COLUMN
+// SET DEFAULT are in the safe undo subset.
+func classifyAlterTable(node *pg_query.Node_AlterTableStmt, text, table string, cons, defaults map[string]string) error {
+	rel := qualifiedName(node.AlterTableStmt.GetRelation())
+	if rel != table {
+		return fmt.Errorf("snapshot alters relation %q outside the captured table %q", rel, table)
+	}
+	cmds := node.AlterTableStmt.GetCmds()
+	if len(cmds) != 1 {
+		return fmt.Errorf("snapshot contains a compound ALTER TABLE on %q", table)
+	}
+	cmd := cmds[0].GetAlterTableCmd()
+	if cmd == nil {
+		return fmt.Errorf("snapshot contains an unreadable ALTER TABLE command on %q", table)
+	}
+	switch cmd.GetSubtype().String() {
+	case "AT_AddConstraint":
+		name := cmd.GetDef().GetConstraint().GetConname()
+		if name == "" {
+			return fmt.Errorf("snapshot contains an unnamed constraint on %q", table)
+		}
+		cons[name] = text
+	case "AT_ColumnDefault":
+		name := cmd.GetName()
+		if name == "" {
+			return fmt.Errorf("snapshot contains an unnamed column default on %q", table)
+		}
+		defaults[name] = text
+	default:
+		return fmt.Errorf("snapshot contains an ALTER TABLE command outside the safe undo subset (%s)", cmd.GetSubtype().String())
+	}
+	return nil
 }
 
 // columnDefText extracts one column's definition text from the
@@ -239,6 +543,30 @@ func columnDefText(createText, column string) string {
 		// COLUMN needs the full "name type constraints" text.
 		if strings.HasPrefix(trimmed, column+" ") || trimmed == column {
 			return strings.TrimSuffix(trimmed, ",")
+		}
+	}
+	return ""
+}
+
+// constraintBodyText extracts one inline table
+// constraint's text from a CREATE TABLE body: the
+// "CONSTRAINT name ..." part, without the trailing
+// comma.
+func constraintBodyText(createText, name string) string {
+	start := strings.Index(createText, "(")
+	end := lastMatchingParen(createText)
+	if start < 0 || end <= start {
+		return ""
+	}
+	for _, part := range splitTopLevel(createText[start+1 : end]) {
+		trimmed := strings.TrimSpace(part)
+		trimmed = strings.TrimSuffix(trimmed, ",")
+		fields := strings.Fields(trimmed)
+		if len(fields) < 2 {
+			continue
+		}
+		if strings.ToUpper(fields[0]) == "CONSTRAINT" && strings.Trim(fields[1], `"`) == name {
+			return trimmed
 		}
 	}
 	return ""
@@ -521,6 +849,25 @@ func splitTopLevel(s string) []string {
 	}
 	out = append(out, s[start:])
 	return out
+}
+
+// ownedByColumn extracts the column an ALTER SEQUENCE
+// ... OWNED BY schema.table.column statement attaches
+// to; empty for OWNED BY NONE.
+func ownedByColumn(ownedStmt string) string {
+	i := strings.LastIndex(strings.ToUpper(ownedStmt), "OWNED BY")
+	if i < 0 {
+		return ""
+	}
+	target := strings.TrimSpace(ownedStmt[i+len("OWNED BY"):])
+	target = strings.TrimSuffix(strings.TrimSpace(target), ";")
+	fields := strings.Split(target, ".")
+	last := strings.TrimSpace(fields[len(fields)-1])
+	last = strings.Trim(last, `"`)
+	if strings.EqualFold(last, "none") {
+		return ""
+	}
+	return last
 }
 
 // indexName extracts the index name from a CREATE INDEX
