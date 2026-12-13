@@ -458,3 +458,110 @@ func TestRealPostgresSchemaReplay(t *testing.T) {
 	assert.Contains(t, strings.ToLower(err.Error()), "trig")
 	t.Log("REAL_PG_FULL_REPLAY PASS: rows, sequence setval, NULL/JSONB/bytea/array values, self+cross FK after rows, existing-table refusal, DML rollback, cascading-side-effect and trigger refusal")
 }
+
+// TestRealPostgresDatabaseReplay proves the whole-database recovery path
+// on a live server: one capture of every schema object in one database,
+// DROP DATABASE as the failed change's only recoverable end state, and a
+// restore that recreates the database and verifies a fresh dump.
+func TestRealPostgresDatabaseReplay(t *testing.T) {
+	if os.Getenv("LEVEE_PG_REPLAY") != "1" {
+		t.Skip("run scripts/replay_pg_schema.py --suite pg-db for the isolated real-server proof")
+	}
+	port, err := strconv.Atoi(os.Getenv("LEVEE_PG_REPLAY_PORT"))
+	require.NoError(t, err)
+	key := os.Getenv("LEVEE_PG_REPLAY_KEY")
+	knownHosts := os.Getenv("LEVEE_PG_REPLAY_KNOWN_HOSTS")
+	require.NotEmpty(t, key)
+	require.NotEmpty(t, knownHosts)
+
+	ctx := context.Background()
+	target := replayTarget{port: port, key: key}
+	transport, err := sshchannel.NewChannel(target, &sshchannel.Config{
+		StrictHostCheck: true,
+		KnownHostsPath:  knownHosts,
+		ConnectTimeout:  10 * time.Second,
+	})
+	require.NoError(t, err)
+	require.NoError(t, transport.Connect(ctx))
+	t.Cleanup(func() { _ = transport.Close() })
+	ch := &countingReplayChannel{Channel: transport}
+	root := pgConn{Host: "127.0.0.1", Port: "5432", User: "postgres", Database: "postgres"}
+	input := func(args map[string]any) executor.ModuleInput {
+		return executor.ModuleInput{Args: args, Target: target, Channel: ch}
+	}
+
+	// The failed change's only recoverable end state: the whole database
+	// is gone. Recovery needs one baseline over every object at once.
+	created, err := runPsql(ctx, ch, root, "CREATE DATABASE levee_db_test")
+	require.NoError(t, err)
+	require.Zero(t, created.ExitCode, created.Stderr)
+	dbConn := root
+	dbConn.Database = "levee_db_test"
+	seed, err := runPsql(ctx, ch, dbConn, `CREATE SCHEMA app;
+	CREATE SEQUENCE app.order_seq START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1;
+	CREATE TABLE app.orders (id integer DEFAULT nextval('app.order_seq'::regclass) NOT NULL, note text NOT NULL);
+	ALTER SEQUENCE app.order_seq OWNED BY app.orders.id;
+	ALTER TABLE ONLY app.orders ALTER COLUMN id SET DEFAULT nextval('app.order_seq'::regclass);
+	ALTER TABLE ONLY app.orders ADD CONSTRAINT orders_pkey PRIMARY KEY (id);
+	CREATE INDEX orders_note_idx ON app.orders USING btree (note);
+	CREATE TABLE public.standalone (id integer PRIMARY KEY, payload jsonb);`)
+	require.NoError(t, err)
+	require.Zero(t, seed.ExitCode, seed.Stderr)
+
+	capture, err := New().Execute(ctx, "schema_snapshot_db", input(map[string]any{
+		"database": "levee_db_test",
+	}))
+	require.NoError(t, err)
+	assert.False(t, capture.Changed, "capture is read-only")
+	manifest := capture.Stdout
+	assert.Contains(t, manifest, dbSnapshotFormat)
+	t.Logf("captured %d bytes of whole-database evidence", len(manifest))
+
+	dropped, err := runPsql(ctx, ch, root, "DROP DATABASE levee_db_test")
+	require.NoError(t, err)
+	require.Zero(t, dropped.ExitCode, dropped.Stderr)
+
+	restored, err := New().Execute(ctx, "schema_restore_db", input(map[string]any{
+		"database": "levee_db_test", "snapshot": manifest,
+	}))
+	require.NoError(t, err)
+	assert.True(t, restored.Changed)
+
+	check, err := runPsqlRead(ctx, ch, dbConn, `SELECT
+		(SELECT count(*) FROM pg_class WHERE relnamespace = 'app'::regnamespace AND relkind IN ('r','S','i')),
+		(SELECT count(*) FROM pg_constraint WHERE conrelid = 'app.orders'::regclass AND contype = 'p'),
+		(SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname = 'standalone')`)
+	require.NoError(t, err)
+	require.Zero(t, check.ExitCode, check.Stderr)
+	assert.Equal(t, "4|1|1", strings.TrimSpace(check.Stdout), "sequence, table, PK index, secondary index; PK constraint; standalone table")
+
+	_, err = New().Execute(ctx, "schema_restore_db", input(map[string]any{
+		"database": "levee_db_test", "snapshot": manifest,
+	}))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "already exists")
+
+	// Even a correctly re-checksummed malicious payload must fail offline,
+	// before another command reaches PostgreSQL. The DROP DATABASE is
+	// smuggled inside the pg_dump restrict pair so the whole-database
+	// AST whitelist — not the pair guard — is what must reject it.
+	var tampered map[string]any
+	require.NoError(t, json.Unmarshal([]byte(manifest), &tampered))
+	dump := tampered["ddl"].(string)
+	unrestrict := strings.Index(dump, "\\unrestrict")
+	require.GreaterOrEqual(t, unrestrict, 0, "capture carries the restrict pair")
+	dump = dump[:unrestrict] + "DROP DATABASE levee_db_test;\n" + dump[unrestrict:]
+	tampered["ddl"] = dump
+	sum := sha256.Sum256([]byte(tampered["ddl"].(string)))
+	tampered["sha256"] = hex.EncodeToString(sum[:])
+	rawTampered, err := json.Marshal(tampered)
+	require.NoError(t, err)
+	before := ch.execs
+	_, err = New().Execute(ctx, "schema_restore_db", input(map[string]any{
+		"database": "levee_db_test", "snapshot": string(rawTampered),
+	}))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "unsupported statement type")
+	require.Equal(t, before, ch.execs, "tampered input must not reach the server")
+	t.Log("REAL_PG_DB_REPLAY PASS: whole-database capture, DROP DATABASE, recreate, catalog checks, existing-database refusal, tamper refusal")
+}

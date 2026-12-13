@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 修复（D-5 PG 第八刀：库级一致性快照与恢复）
+
+- 此前每个恢复面都是表级的：`schema_snapshot_ddl` 按表捕获，分区树按树捕获。涉及多表、多 schema 的变更没有单一一致基准——N 次顺序 pg_dump 之间一个并发写入就能把基线撕裂。本刀补上真库级恢复面：一次 pg_dump 运行本身就是一个单事务一致点。
+- 新增动作对 `pg.schema_snapshot_db`（捕获连接库的整体 schema）与 `pg.schema_restore_db`（仅在目标库不存在时重建）。清单格式 `levee.pg.db/v1`（`{format, database, ddl, sha256}`，SHA-256 校验、16 MiB 上限、严格解码）；`pg_dump --schema-only --no-owner --no-privileges --no-tablespaces --no-comments --no-security-labels --quote-all-identifiers --restrict-key=leveepgschema1` 一次运行捕获。
+- 恢复流程：存在性探测（`pg_database`，连接维护库 postgres，绝不连目标库）→ `CREATE DATABASE` 单条 autocommit 语句（不能在事务块内运行）→ 清单 DDL 包在 `BEGIN;…COMMIT;` 单事务内应用 → 重新整库 pg_dump 逐字节比对。库已存在时拒绝，绝不覆盖；`DROP DATABASE` 不可逆，SR-06 保持 fail-closed。
+- 整库 AST 白名单只接受纯表/序列/索引/schema 库形态（拒绝分区/继承/typed 表与 IDENTITY 列）；函数、触发器、扩展、类型、视图、策略、角色、库级 DDL 全部拒绝，不猜。
+- 安全边界与表级路径相同：凭证不上命令行（拒绝 `password` 参数）、SQL 只经 base64 管道、篡改清单在离线校验阶段被拒。
+- snapshotter 的工作流级快照继续拒绝库级 DDL（`KindDBDDL`），库级恢复只走这对显式动作，不接自动捕获。
+- 验证：`internal/executor/modules/pg` 新增 schema_db 单测（捕获/重建/现存拒绝/应用失败不校验/篡改拒绝/越界形态拒绝）；真实 PostgreSQL 16 回放新增 `REAL_PG_DB_REPLAY PASS`（捕获→DROP DATABASE→重建→目录 `4|1|1`→现存库拒绝→限制对内 DROP DATABASE 篡改离线拒绝）；动作计数 32→34 已同步 `targetcap`、dsl 签名棘轮、cmd 能力测试与两份文档；`go build/vet/gofmt` 干净。
+
 ### 修复（D-5 PG 第七刀：就地 undo 子集扩展——约束、拥有序列与所有权）
 
 - 此前 `pg.schema_undo` 对一切含具名约束、SERIAL 序列或序列所有权的真实 pg_dump 快照整体拒绝——而真实 pg_dump 输出必然包含这些形态（命名 PK/UNIQUE/FK、内联 CHECK、SERIAL 默认值拆出的 `ALTER COLUMN SET DEFAULT`、`CREATE SEQUENCE` + `ALTER SEQUENCE ... OWNED BY`），就地 undo 形同虚设。本刀把约束增删（含内联 CHECK 的等价合成）、索引增删、拥有序列增删、所有权附着/分离与 SERIAL 列增删纳入可逆子集。

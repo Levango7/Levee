@@ -48,6 +48,15 @@
 //     generator output, never author-supplied SQL, so the guard's boundary
 //     is preserved.
 //
+//   - schema_snapshot_db / schema_restore_db: the database-level
+//     recovery path. schema_snapshot_db captures the whole connected
+//     database in one pg_dump run — a single-transaction consistent
+//     point over every table, sequence, index and schema at once;
+//     schema_restore_db recreates that database only when it does not
+//     exist, applies the manifest in one transaction and re-dumps for
+//     byte comparison. It never overwrites an existing database, and
+//     DROP DATABASE is not invertible here (SR-06 stays fail-closed).
+//
 // Credentials: the module NEVER accepts a password argument. The design's
 // security note is that credentials do not travel on a command line, and the
 // only way to honour that over a shell channel is to let the target's own
@@ -85,7 +94,7 @@ func (Module) Name() string { return "pg" }
 
 // Actions lists the verbs this module supports.
 func (Module) Actions() []string {
-	return []string{"query", "schema_snapshot", "schema_snapshot_ddl", "schema_snapshot_full", "schema_restore", "schema_undo", "schema_undo_apply", "preflight"}
+	return []string{"query", "schema_snapshot", "schema_snapshot_ddl", "schema_snapshot_full", "schema_restore", "schema_undo", "schema_undo_apply", "schema_snapshot_db", "schema_restore_db", "preflight"}
 }
 
 // Idempotent reports whether the module declares itself idempotent. It answers
@@ -112,6 +121,10 @@ func (m *Module) Execute(ctx context.Context, action string, input executor.Modu
 		return m.schemaUndo(input)
 	case "schema_undo_apply":
 		return m.schemaUndoApply(ctx, input)
+	case "schema_snapshot_db":
+		return m.schemaSnapshotDB(ctx, input)
+	case "schema_restore_db":
+		return m.schemaRestoreDB(ctx, input)
 	case "preflight":
 		return m.preflight(ctx, input)
 	default:

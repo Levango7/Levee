@@ -591,6 +591,22 @@ var actionSignatures = map[string]map[string]Type{
 		"port":     TypeString{},
 		"user":     TypeString{},
 	},
+	// D-5 database-level recovery: capture the whole connected
+	// database in one consistent pg_dump run, and recreate it
+	// only into a database that does not exist.
+	"pg.schema_snapshot_db": {
+		"database": TypeString{},
+		"host":     TypeString{},
+		"port":     TypeString{},
+		"user":     TypeString{},
+	},
+	"pg.schema_restore_db": {
+		"database": TypeString{},
+		"snapshot": TypeString{},
+		"host":     TypeString{},
+		"port":     TypeString{},
+		"user":     TypeString{},
+	},
 	"pg.preflight": {
 		"tables":   TypeList{ElementType: TypeString{}},
 		"schema":   TypeString{},
