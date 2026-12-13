@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 修复（D-5 PG 第九刀：实验室级 HA 接管回放）
+
+- 此前所有 PG 恢复回放证据都是单实例的（`docs/pg-schema-restore-2026-11.md` §10 明示「不是生产集群、HA 接管或行数据一致性证明」）。本刀补上实验室级 HA 接管证据：一次性容器内起 primary + standby 双实例流复制（primary 占 5432、standby 占 5433，无编排/云依赖），`scripts/replay_pg_schema.py --suite pg-ha` 驱动 `TestRealPostgresHAReplay`。
+- 拓扑搭建（`replay-start-ha`）：启动 primary → 建 `ha_replica REPLICATION LOGIN` 与物理复制槽 `ha_standby_slot` → `pg_basebackup -X stream -R` 生成 standby 数据目录 → `port=5433` + `standby.signal` → 启动 standby。
+- 覆盖：双节点存活断言（primary `pg_is_in_recovery()=f`、standby `=t`）→ primary 上建库 + `app` schema/拥有序列/表/PK/二级索引/`public.standalone` → `schema_snapshot_db` 捕获 → `DROP DATABASE` 流式复制到 standby（等待目录消失）→ **只读 standby 拒绝恢复**（探测通过但 `CREATE DATABASE` 报 read-only，不误记成功）→ 模拟故障（`pg_ctl stop` primary、`pg_ctl promote` standby）→ 在升主后的节点上 `schema_restore_db` 重建 → 恢复动作内部重新整库 dump 逐字节比对 → 目录断言 `4|1|1` → 现存库拒绝。
+- 无新动作面，复用 `pg.schema_snapshot_db`/`pg.schema_restore_db`，动作计数不变。
+- 边界：这是**实验室级** HA 接管证明，不是生产 HA 验收——生产级验收仍需真实生产 HA 集群、凭据与变更窗口（见 `docs/blocked-items.md` D-5 行），本仓不声称已做生产证明。
+- 验证：真实 PostgreSQL 16 双实例回放 `REAL_PG_HA_REPLAY PASS`；兼容性矩阵两条库级动作追加 HA 回放证据。
+
 ### 修复（D-5 PG 第八刀：库级一致性快照与恢复）
 
 - 此前每个恢复面都是表级的：`schema_snapshot_ddl` 按表捕获，分区树按树捕获。涉及多表、多 schema 的变更没有单一一致基准——N 次顺序 pg_dump 之间一个并发写入就能把基线撕裂。本刀补上真库级恢复面：一次 pg_dump 运行本身就是一个单事务一致点。

@@ -141,3 +141,14 @@ snapshotter 对纯 INSERT/UPDATE/DELETE 自动捕获 full payload 并开启该�
 - **动作计数**：32 → 34（`probe.go` 把两个新动作归入 pg_dump 支持组）。
 
 真实回放（`scripts/replay_pg_schema.py --suite pg-db`，`TestRealPostgresDatabaseReplay`）覆盖：建 `app` schema + 拥有序列 + 表 + PK + 二级索引 + `public.standalone` 表 → `schema_snapshot_db` 捕获 2276 字节证据 → `DROP DATABASE levee_db_test` → `schema_restore_db` 重建 → 目录断言 `4|1|1`（app 内序列/表/PK 索引/二级索引、PK 约束、standalone 表）→ 现存库拒绝 → 限制对内走私 `DROP DATABASE` 的篡改清单在触达服务端前被拒。最终日志 `REAL_PG_DB_REPLAY PASS`；容器与临时密钥自动清理。
+
+## 12. 2026-12-13 实验室级 HA 接管回放
+
+此前所有回放证据都是**单实例**的（§10 明示「不是生产集群、HA 接管或行数据一致性证明」）。本切片补上**实验室级 HA 接管**证据：一次性容器内起 primary + standby 双实例流复制（primary 占 5432、standby 占 5433，无编排/云依赖），`scripts/replay_pg_schema.py --suite pg-ha` 驱动 `TestRealPostgresHAReplay`。
+
+- **拓扑搭建**：`replay-start-ha` 启动 primary（`docker-entrypoint.sh postgres`）→ 建 `ha_replica REPLICATION LOGIN` 与物理复制槽 `ha_standby_slot` → `pg_basebackup -X stream -R` 生成 standby 数据目录 → `port=5433` + `standby.signal` → 启动 standby。sshd 供 levee 的 SSH channel 连接。
+- **覆盖**：双节点存活断言（primary `pg_is_in_recovery()=f`、standby `=t`）→ primary 上 `CREATE DATABASE levee_ha_test` + `app` schema/拥有序列/表/PK/二级索引/`public.standalone` → `schema_snapshot_db` 捕获 → `DROP DATABASE` 流式复制到 standby（等待目录消失）→ **只读 standby 拒绝恢复**（探测通过但 `CREATE DATABASE` 报 read-only，不会误记成功）→ 模拟故障（`pg_ctl stop` primary、`pg_ctl promote` standby）→ 在**升主后的节点**上 `schema_restore_db` 重建 → 重新整库 dump 逐字节比对（恢复动作内部）→ 目录断言 `4|1|1` → 现存库拒绝。
+- **动作面不变**：复用 `pg.schema_snapshot_db`/`pg.schema_restore_db`，无新动作，计数不变。
+- **边界**：这是**实验室级** HA 接管证明，不是生产 HA 验收——生产级验收仍需真实生产 HA 集群、凭据与变更窗口（见 `docs/blocked-items.md` D-5 行），本仓不声称已做生产证明。
+
+真实回放最终日志 `REAL_PG_HA_REPLAY PASS`；容器与临时密钥自动清理。

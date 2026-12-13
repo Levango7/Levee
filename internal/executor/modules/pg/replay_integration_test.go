@@ -565,3 +565,129 @@ func TestRealPostgresDatabaseReplay(t *testing.T) {
 	require.Equal(t, before, ch.execs, "tampered input must not reach the server")
 	t.Log("REAL_PG_DB_REPLAY PASS: whole-database capture, DROP DATABASE, recreate, catalog checks, existing-database refusal, tamper refusal")
 }
+
+// TestRealPostgresHAReplay proves the whole-database recovery path
+// survives a failover: capture on a primary streaming to a standby,
+// destroy the database on the primary, stop the primary and promote
+// the standby, then restore on the promoted node and verify a fresh
+// dump. It also proves a restore cannot be mistaken for a success
+// against a read-only standby.
+func TestRealPostgresHAReplay(t *testing.T) {
+	if os.Getenv("LEVEE_PG_REPLAY") != "1" {
+		t.Skip("run scripts/replay_pg_schema.py --suite pg-ha for the isolated real-server proof")
+	}
+	port, err := strconv.Atoi(os.Getenv("LEVEE_PG_REPLAY_PORT"))
+	require.NoError(t, err)
+	key := os.Getenv("LEVEE_PG_REPLAY_KEY")
+	knownHosts := os.Getenv("LEVEE_PG_REPLAY_KNOWN_HOSTS")
+	require.NotEmpty(t, key)
+	require.NotEmpty(t, knownHosts)
+
+	ctx := context.Background()
+	target := replayTarget{port: port, key: key}
+	transport, err := sshchannel.NewChannel(target, &sshchannel.Config{
+		StrictHostCheck: true,
+		KnownHostsPath:  knownHosts,
+		ConnectTimeout:  10 * time.Second,
+	})
+	require.NoError(t, err)
+	require.NoError(t, transport.Connect(ctx))
+	t.Cleanup(func() { _ = transport.Close() })
+	ch := &countingReplayChannel{Channel: transport}
+	primary := pgConn{Host: "127.0.0.1", Port: "5432", User: "postgres", Database: "postgres"}
+	standby := pgConn{Host: "127.0.0.1", Port: "5433", User: "postgres", Database: "postgres"}
+	input := func(args map[string]any) executor.ModuleInput {
+		return executor.ModuleInput{Args: args, Target: target, Channel: ch}
+	}
+
+	// The lab topology is live: the primary accepts writes, the
+	// standby is in recovery.
+	primaryState, err := runPsqlRead(ctx, ch, primary, "SELECT pg_is_in_recovery()")
+	require.NoError(t, err)
+	require.Zero(t, primaryState.ExitCode, primaryState.Stderr)
+	assert.Equal(t, "f", strings.TrimSpace(primaryState.Stdout), "primary must not be in recovery")
+	standbyState, err := runPsqlRead(ctx, ch, standby, "SELECT pg_is_in_recovery()")
+	require.NoError(t, err)
+	require.Zero(t, standbyState.ExitCode, standbyState.Stderr)
+	assert.Equal(t, "t", strings.TrimSpace(standbyState.Stdout), "standby must be in recovery")
+
+	created, err := runPsql(ctx, ch, primary, "CREATE DATABASE levee_ha_test")
+	require.NoError(t, err)
+	require.Zero(t, created.ExitCode, created.Stderr)
+	dbConn := primary
+	dbConn.Database = "levee_ha_test"
+	seed, err := runPsql(ctx, ch, dbConn, `CREATE SCHEMA app;
+	CREATE SEQUENCE app.order_seq START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1;
+	CREATE TABLE app.orders (id integer DEFAULT nextval('app.order_seq'::regclass) NOT NULL, note text NOT NULL);
+	ALTER SEQUENCE app.order_seq OWNED BY app.orders.id;
+	ALTER TABLE ONLY app.orders ALTER COLUMN id SET DEFAULT nextval('app.order_seq'::regclass);
+	ALTER TABLE ONLY app.orders ADD CONSTRAINT orders_pkey PRIMARY KEY (id);
+	CREATE INDEX orders_note_idx ON app.orders USING btree (note);
+	CREATE TABLE public.standalone (id integer PRIMARY KEY, payload jsonb);`)
+	require.NoError(t, err)
+	require.Zero(t, seed.ExitCode, seed.Stderr)
+
+	capture, err := New().Execute(ctx, "schema_snapshot_db", input(map[string]any{
+		"database": "levee_ha_test",
+	}))
+	require.NoError(t, err)
+	assert.False(t, capture.Changed, "capture is read-only")
+	manifest := capture.Stdout
+	assert.Contains(t, manifest, dbSnapshotFormat)
+	t.Logf("captured %d bytes of whole-database evidence", len(manifest))
+
+	// The failed change's only recoverable end state: the database
+	// is gone on the primary and the drop streams to the standby.
+	dropped, err := runPsql(ctx, ch, primary, "DROP DATABASE levee_ha_test")
+	require.NoError(t, err)
+	require.Zero(t, dropped.ExitCode, dropped.Stderr)
+	require.Eventually(t, func() bool {
+		probe, err := runPsqlRead(ctx, ch, standby, "SELECT count(*) FROM pg_database WHERE datname = 'levee_ha_test'")
+		return err == nil && probe.ExitCode == 0 && strings.TrimSpace(probe.Stdout) == "0"
+	}, 30*time.Second, 500*time.Millisecond, "DROP DATABASE must stream to the standby")
+
+	// A restore cannot run against a read-only standby: with the
+	// database gone, the probe passes but CREATE DATABASE is
+	// rejected before it can be mistaken for a success.
+	_, err = New().Execute(ctx, "schema_restore_db", input(map[string]any{
+		"database": "levee_ha_test", "snapshot": manifest, "port": "5433",
+	}))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "read-only")
+
+	// Failover: the primary is stopped and the standby is promoted.
+	stopped, err := ch.Exec(ctx, "pg_ctl -D /var/lib/postgresql/data -m fast -w stop")
+	require.NoError(t, err)
+	assert.Zero(t, stopped.ExitCode, stopped.Stderr)
+	promoted, err := ch.Exec(ctx, "pg_ctl -D /var/lib/postgresql/standby -w promote")
+	require.NoError(t, err)
+	assert.Zero(t, promoted.ExitCode, promoted.Stderr)
+	require.Eventually(t, func() bool {
+		state, err := runPsqlRead(ctx, ch, standby, "SELECT pg_is_in_recovery()")
+		return err == nil && state.ExitCode == 0 && strings.TrimSpace(state.Stdout) == "f"
+	}, 30*time.Second, 500*time.Millisecond, "promoted standby must accept writes")
+
+	// Restore on the promoted node and verify a fresh dump.
+	restored, err := New().Execute(ctx, "schema_restore_db", input(map[string]any{
+		"database": "levee_ha_test", "snapshot": manifest, "port": "5433",
+	}))
+	require.NoError(t, err)
+	assert.True(t, restored.Changed)
+
+	restoredConn := standby
+	restoredConn.Database = "levee_ha_test"
+	check, err := runPsqlRead(ctx, ch, restoredConn, `SELECT
+		(SELECT count(*) FROM pg_class WHERE relnamespace = 'app'::regnamespace AND relkind IN ('r','S','i')),
+		(SELECT count(*) FROM pg_constraint WHERE conrelid = 'app.orders'::regclass AND contype = 'p'),
+		(SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname = 'standalone')`)
+	require.NoError(t, err)
+	require.Zero(t, check.ExitCode, check.Stderr)
+	assert.Equal(t, "4|1|1", strings.TrimSpace(check.Stdout), "sequence, table, PK index, secondary index; PK constraint; standalone table")
+
+	_, err = New().Execute(ctx, "schema_restore_db", input(map[string]any{
+		"database": "levee_ha_test", "snapshot": manifest, "port": "5433",
+	}))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "already exists")
+	t.Log("REAL_PG_HA_REPLAY PASS: primary+standby capture, read-only standby refusal, DROP DATABASE streamed, failover promote, restore on promoted node, catalog checks, existing-database refusal")
+}
