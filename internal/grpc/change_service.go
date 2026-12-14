@@ -1710,9 +1710,8 @@ func (s *ChangeService) reportOpsMeshResult(ctx context.Context, run *state.Run,
 		return
 	}
 	if resolution != nil {
-		if rerr := s.opsMesh.ReportResolution(ctx, alertID, resolution); rerr != nil {
-			log.Warn("opsmesh: report v1 resolution failed", "run_id", run.ID, "alert_id", alertID, "resolution_id", resolution.ResolutionID, "error", rerr)
-		}
+		// LEV-RES-P0-01：先入队后投递 —— 见 resolution_outbox.go 的三条语义。
+		s.enqueueAndDeliverResolution(ctx, run, alertID, resolution)
 		return
 	}
 	result := &opsmesh.FixResult{

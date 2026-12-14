@@ -241,6 +241,41 @@ func (c *OpsMeshClient) ReportResolutionReceipt(ctx context.Context, alertID str
 	return &receipt, nil
 }
 
+// ReportResolutionRaw posts an already-serialized ai-change/v1 resolution
+// payload to the same endpoint as ReportResolution. The outbox replay path
+// uses it so that a redelivered resolution carries byte-for-byte the canonical
+// payload whose content digest was recorded at enqueue time, instead of
+// re-marshalling a struct reconstructed from storage.
+//
+// A 404 maps to ErrResolutionUnsupported: on this endpoint it means either
+// "platform never grew the endpoint" or "alert gone" — neither recovers by
+// retrying, so the outbox terminalizes the row either way and its LastError
+// keeps the distinction visible. This classification deliberately differs
+// from ReportResolutionReceipt (which preserves the raw statusError because a
+// body-carrying receipt caller may care about the alert-not-found case).
+func (c *OpsMeshClient) ReportResolutionRaw(ctx context.Context, alertID string, payload []byte, tenantID string) error {
+	if alertID == "" {
+		return fmt.Errorf("opsmesh: report resolution raw: %w", ErrEmptyAlertID)
+	}
+	if len(payload) == 0 {
+		return fmt.Errorf("opsmesh: report resolution raw: %w", ErrNilResult)
+	}
+	path := fmt.Sprintf("%s/alerts/%s/resolution", apiPrefix, url.PathEscape(alertID))
+	req, err := c.newRequest(ctx, http.MethodPost, path, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	if tenantID != "" {
+		req.Header.Set("X-Tenant-ID", tenantID)
+	}
+	err = c.send(req, path)
+	var se *statusError
+	if errors.As(err, &se) && se.code == http.StatusNotFound {
+		return fmt.Errorf("%w: %s", ErrResolutionUnsupported, path)
+	}
+	return err
+}
+
 // GetTopology fetches the platform's asset/service catalog graph for a
 // tenant: GET /api/v1/catalog/topology?tenantID={tenantID} (the platform's
 // real endpoint — the `service`-keyed sketch in the integration design was

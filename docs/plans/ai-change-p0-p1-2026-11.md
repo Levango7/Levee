@@ -85,6 +85,23 @@ P1 只验证一个价值切片，不扩大场景数量。
 
 **P0-2 退出条件**：变更结果可追溯、可重试、不可伪装成功；正式知识不会被一次成功自动污染。
 
+### 3.4 JOINT-P0-EXIT 失败矩阵 — LEVEE 单侧测试证据（2026-12-13）
+
+8 行故障面的 LEVEE 单侧自动化映射（测试名以 master + PR #578 的 outbox 系列为准）：
+
+| 故障面 | LEVEE 单侧自动化证据 | 两仓联合项 |
+| --- | --- | --- |
+| AI down | `TestAcceptAIProposalWithoutEngineReportsNeedsRepairHonestly`、`TestAcceptAIProposalPlanFailureKeepsDraftAndReportsNeedsRepair`、`TestAcceptAIProposalRejectsUnparseableWorkflowDraft`、`TestAcceptAIProposalUnderprovisionedHighApprovalKeepsPlanButNeedsRepair`（needs_repair 诚实返回，不伪造 plan_hash/审批） | OpsMesh 对 needs_repair 的展示（OPS-OUT-P0-01 侧） |
+| LEVEE down | `TestReportOpsMeshResultOutboxSweepReplaysAfterRestart`（停机留下的到期行被补投、未到期不碰、终态不重投）、`TestChangeResolutionOutbox_EnqueueIdempotentReplay`、v15 迁移形状测试、`TestAcceptAIProposalConcurrentSubmissionsReserveOneChange` | 联合演练：LEVEE 重启期间 OpsMesh 告警保持未解决（JOINT-RES-P0-01） |
+| OpsMesh down | `TestReportOpsMeshResultOutboxRetainsPendingOnFailure`（失败保留 pending + 退避，本地结论不改写）、`TestReportOpsMeshResultOutboxUnsupportedTerminalizes`（404 终态化）、state 层 CAS 终态/退避系列 | OpsMesh 停机后告警仍显示未解决/待回传 —— **需两仓人工演练** |
+| 证据过期 | `TestApplyGate_ExpiredManifestRefuses`、`TestAcceptAIProposalExpiredReplayReturnsOriginalReceipt`、`TestAIProposalRESTExpiredIsGone` | — |
+| 重放 | `TestAcceptAIProposal_ManifestIsIdempotent`、`TestChangeResolutionOutbox_EnqueueIdempotentReplay`、`TestChangeResolutionOutbox_DeliveredTerminal`、`TestAcceptAIProposalReusedIdempotencyKeyConflicts`（同键异内容 409） | OpsMesh 重复投递不重复写（OPS-RES-P0-01 侧） |
+| 跨租户 | `TestGetAIProposalManifest_CrossTenantReturnsNil`、`TestListAIProposalManifestsForChange_ScopedByTenantAndChange`、`TestChangeResolutionOutbox_TenantScopedMarks`、`TestAIProposalServiceCredentialIsScopedToIntakeRoutes`/`TestAIProposalServiceCredentialCannotInvokeGRPC` | — |
+| 摘要篡改 | `TestPutAIProposalManifest_RejectsDifferentContentForSameRevision`、`TestPutAIProposalManifest_RejectsEmptyDigest`、`TestChangeResolutionOutbox_EnqueueDigestConflict`、`TestAcceptAIProposalSameRevisionDifferentContentConflicts`；pg 侧 schema_db checksum 篡改用例（`subtle.ConstantTimeCompare`） | — |
+| 审计未验证 | `internal/audit/verify_test.go` ChainVerify_*/ChainVerifyStrict_* 全系列（Success/TamperDetail/EmptyRun/EmptyRunID/UnbuiltChain/Strict_Failure）、`internal/recommend/feedback/curation_audit_test.go` 五测（publish/reject/rollback 落审计行、审计失败不阻塞决策、无审计存储行为不变、`LastAuditErr()` 可见） | — |
+
+标注「需两仓人工演练」的项属于 OpsMesh 侧行为，LEVEE 单侧无法自动化；其余各行 LEVEE 单侧部分均已有自动化测试覆盖。
+
 **2026-12-04 实现状态（LEV-KB-P0-01）**：学习器已落地候选状态机 `pending/published/rejected/rolled_back`。成功只生成候选及其适用条件、来源证据，不进入推荐目录；人工通过 `knowledge:curate` 发布后才进入正式 KnowledgeBase，发布版本递增，回退立即移除并保留完整决策历史。失败/回滚负样本独立保留。`GET /knowledge/candidates`、`GET /knowledge/negative-samples` 与 `publish/reject/rollback` REST 路径及 `levee knowledge` CLI 共用同一学习者；`service:` 身份不得策展。旧快照中未经策展的自动学习模式在加载时隔离为待审候选，不再自动恢复为正式知识。所有写决策要求 `expected_version`，过期请求返回 409；发布/拒绝/回退只有在快照落盘成功后才返回成功，写盘失败会补偿内存与 KnowledgeBase，重启不得复活已撤销知识。**2026-12-05 订正**：候选决策已接入 WORM 审计哈希链（PR #498 最后一提交 `55b1245`）——publish/reject/rollback 各落一条 `audit.Record`，带 actor、候选 ID 与结果状态。语义与 `audit.Record` 一致：审计写失败不阻塞决策（快照仍写），但失败经 `LastAuditErr()` 暴露，一次没留下证据的策展恰恰是链要防的状态。原文“尚未接入防篡改审计哈希链”已作废。
 
 ## 4. P1：MySQL 复制延迟闭环

@@ -151,6 +151,11 @@ var (
 	// (cluster mode). <= 0 disables the dispatch loop; takeover and fencing
 	// are unaffected.
 	serveOptClusterDispatchInterval time.Duration
+	// serveOptResolutionOutboxInterval is the ChangeResolution outbox replay
+	// sweep period (LEV-RES-P0-01). <= 0 disables the replay loop;
+	// undelivered rows stay pending and are delivered on a later boot with
+	// it enabled.
+	serveOptResolutionOutboxInterval time.Duration
 	// serveOptClusterDispatchWorkerCapacity bounds how many runs a single
 	// worker executes concurrently before the dispatcher treats it saturated.
 	serveOptClusterDispatchWorkerCapacity int
@@ -240,6 +245,7 @@ func newServeCmd() *cobra.Command {
 	cmd.Flags().DurationVar(&serveOptClusterDispatchInterval, "cluster-dispatch-interval", dispatch.DefaultInterval, "Cross-node dispatch sweep period; <=0 disables the dispatch loop (cluster mode)")
 	cmd.Flags().IntVar(&serveOptClusterDispatchWorkerCapacity, "cluster-dispatch-capacity", dispatch.DefaultWorkerCapacity, "Max concurrent runs per worker node; the dispatcher treats a node at capacity as saturated (cluster mode)")
 	cmd.Flags().DurationVar(&serveOptClusterDispatchClaimTimeout, "cluster-dispatch-claim-timeout", dispatch.DefaultClaimTimeout, "How long a pending assignment may wait unclaimed before the leader reclaims it (re-points it at a live worker with a bumped epoch, fencing the stale owner out) (cluster mode)")
+	cmd.Flags().DurationVar(&serveOptResolutionOutboxInterval, "resolution-outbox-interval", 30*time.Second, "ChangeResolution outbox replay sweep period; <=0 disables the replay loop (undelivered rows stay pending until a later boot enables it)")
 	cmd.Flags().StringArrayVar(&serveOptAuthTokens, "auth-token", nil, "Named bearer token name=secret (repeatable); the name becomes the authenticated actor")
 	cmd.Flags().BoolVar(&serveOptMetricsPublic, "metrics-public", false, "Expose /metrics without authentication (default: requires a token when auth is enabled)")
 	cmd.Flags().BoolVar(&serveOptEngineEnabled, "engine-enabled", false, "Wire the execution engine: PlanChange generates and persists real plans and ApplyChange executes approved changes (targets must be registered in the inventory; set LEVEE_MASTER_PASSWORD for credentialed channels)")
@@ -763,6 +769,20 @@ func setupServeTracing(cfg *config.Config) func() {
 	}
 }
 
+// startResolutionOutboxLoop starts the ChangeResolution outbox replay loop
+// (LEV-RES-P0-01) when both the interval and the OpsMesh integration allow
+// it. The replay loop is the crash-recovery half of the outbox contract:
+// rows enqueued by an earlier process are delivered here with backoff, and
+// a run's terminal verdict is never rewritten by a delivery outcome.
+func startResolutionOutboxLoop(ctx context.Context, changeSvc *grpc.ChangeService, interval time.Duration, opsMeshEnabled bool) {
+	if interval <= 0 || !opsMeshEnabled {
+		log.Info("resolution outbox sweep loop disabled (--resolution-outbox-interval<=0 or opsmesh.enabled=false)")
+		return
+	}
+	go changeSvc.RunResolutionOutboxLoop(ctx, interval)
+	log.Info("resolution outbox sweep loop enabled", "interval", interval)
+}
+
 // startTakeoverAndFencing sets up the execution-fencing guard and the
 // failover-takeover loop (design-cluster-failover.md) in cluster mode.
 // Both are nil in single-node mode. Returns a started takeover loop (or nil
@@ -987,6 +1007,8 @@ func runServe(cmd *cobra.Command, args []string) error {
 		serveOptClusterDispatchWorkerCapacity, serveOptClusterDispatchClaimTimeout, ctx); err != nil {
 		return err
 	}
+
+	startResolutionOutboxLoop(ctx, changeSvc, serveOptResolutionOutboxInterval, cfg.OpsMesh.Enabled)
 
 	// 3c. Build server options. One token bucket is shared by the
 	// REST gateway and the native gRPC port, so --rate-limit is a

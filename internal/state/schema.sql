@@ -510,3 +510,28 @@ CREATE TABLE IF NOT EXISTS ai_proposal_manifests (
 );
 
 CREATE INDEX IF NOT EXISTS idx_ai_manifests_change ON ai_proposal_manifests (tenant_id, change_id);
+
+-- ai_change_outbox (v15): ChangeResolution delivery outbox (LEV-RES-P0-01).
+-- A terminal run enqueues its ChangeResolution (canonical JSON + content
+-- digest) as a pending row BEFORE any delivery attempt; the deliverer moves
+-- rows pending -> delivered / unsupported, or bumps attempts + backoff on
+-- failure. Undelivered rows are never deleted: restart recovery replays them
+-- (JOINT-RES-P0-01). Column order must match the v15 migration step exactly.
+CREATE TABLE IF NOT EXISTS ai_change_outbox (
+    tenant_id            TEXT    NOT NULL,
+    idempotency_key      TEXT    NOT NULL,
+    run_id               TEXT    NOT NULL,
+    alert_id             TEXT    NOT NULL DEFAULT '',
+    resolution_id        TEXT    NOT NULL DEFAULT '',
+    payload_json         TEXT    NOT NULL,
+    content_digest       TEXT    NOT NULL,
+    status               TEXT    NOT NULL DEFAULT 'pending',  -- pending|delivered|unsupported
+    attempts             INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at      DATETIME NOT NULL,
+    last_error           TEXT    NOT NULL DEFAULT '',
+    created_at           DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    delivered_at         DATETIME,
+    PRIMARY KEY (tenant_id, idempotency_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_outbox_due ON ai_change_outbox (status, next_attempt_at);

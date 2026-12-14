@@ -27,7 +27,7 @@ const baseSchemaVersion = 1
 // to migrations. It must always equal the version of the highest step (or
 // baseSchemaVersion when the list is empty), and schema.sql must be kept in
 // sync so that a fresh database built from it lands on this version.
-const currentSchemaVersion = 14
+const currentSchemaVersion = 15
 
 // ErrSchemaTooNew is returned when the database was migrated by a newer
 // binary. Opening it read-write would let this binary write through a schema
@@ -500,6 +500,32 @@ END`,
 				`updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, ` +
 				`PRIMARY KEY (tenant_id, proposal_id, revision))`,
 			`CREATE INDEX IF NOT EXISTS idx_ai_manifests_change ON ai_proposal_manifests (tenant_id, change_id)`,
+		},
+	},
+	{
+		// LEV-RES-P0-01: ChangeResolution 投递 outbox。终态先把 resolution
+		// 落一行 pending，再由投递者推进；在此之前 reportOpsMeshResult 在
+		// 终态转换处直接 fire HTTP，build/投递失败只 warn 一条，进程一崩
+		// 结果就丢（JOINT-RES-P0-01 的"停机后可补投"）。列序与 schema.sql
+		// 一致（TestMigrate_FreshAndUpgraded_SchemaShapesMatch 守护）。
+		version: 15,
+		stmts: []string{
+			`CREATE TABLE IF NOT EXISTS ai_change_outbox (` +
+				`tenant_id TEXT NOT NULL, ` +
+				`idempotency_key TEXT NOT NULL, ` +
+				`run_id TEXT NOT NULL, ` +
+				`alert_id TEXT NOT NULL DEFAULT '', ` +
+				`resolution_id TEXT NOT NULL DEFAULT '', ` +
+				`payload_json TEXT NOT NULL, ` +
+				`content_digest TEXT NOT NULL, ` +
+				`status TEXT NOT NULL DEFAULT 'pending', ` +
+				`attempts INTEGER NOT NULL DEFAULT 0, ` +
+				`next_attempt_at DATETIME NOT NULL, ` +
+				`last_error TEXT NOT NULL DEFAULT '', ` +
+				`created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, ` +
+				`delivered_at DATETIME, ` +
+				`PRIMARY KEY (tenant_id, idempotency_key))`,
+			`CREATE INDEX IF NOT EXISTS idx_ai_outbox_due ON ai_change_outbox (status, next_attempt_at)`,
 		},
 	},
 }

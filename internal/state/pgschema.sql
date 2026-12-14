@@ -451,6 +451,28 @@ CREATE TABLE IF NOT EXISTS ai_proposal_manifests (
 
 CREATE INDEX IF NOT EXISTS idx_ai_manifests_change ON ai_proposal_manifests (tenant_id, change_id);
 
+-- ai_change_outbox (v15): ChangeResolution delivery outbox (LEV-RES-P0-01).
+-- Column order matches the SQLite schema.sql / v15 migration step exactly
+-- (shape-compare tests guard fresh-vs-upgraded parity).
+CREATE TABLE IF NOT EXISTS ai_change_outbox (
+    tenant_id            TEXT NOT NULL,
+    idempotency_key      TEXT NOT NULL,
+    run_id               TEXT NOT NULL,
+    alert_id             TEXT NOT NULL DEFAULT '',
+    resolution_id        TEXT NOT NULL DEFAULT '',
+    payload_json         TEXT NOT NULL,
+    content_digest       TEXT NOT NULL,
+    status               TEXT NOT NULL DEFAULT 'pending',  -- pending|delivered|unsupported
+    attempts             INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at      TIMESTAMPTZ NOT NULL,
+    last_error           TEXT NOT NULL DEFAULT '',
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    delivered_at         TIMESTAMPTZ,
+    PRIMARY KEY (tenant_id, idempotency_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_outbox_due ON ai_change_outbox (status, next_attempt_at);
+
 -- ---------------------------------------------------------------------------
 -- Agent registry (v8): the LEVEE agents that have registered with the master.
 -- Mirrors the identical block in schema.sql; only the types differ
