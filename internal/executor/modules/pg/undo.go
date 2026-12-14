@@ -9,16 +9,17 @@ package pg
 //
 // The generator is pure computation: it touches no database. It
 // is fail-closed by design — only the column add/drop, index
-// add/drop, constraint add/drop, owned-sequence add/drop and
-// ownership attach/detach, and the in-place column
-// nullability/default subsets are inverted; anything else
-// (column renames, column type changes, constraint or index or
-// ownership redefinition, sequence option changes, partitions,
-// table-level changes, other ALTER/DROP statements) is refused,
-// never guessed. A reverse ALTER that silently misses a change
-// would leave the table in a state that differs from the
-// snapshot — the exact fake success this product exists to
-// prevent.
+// add/drop, constraint add/drop, owned-sequence add/drop,
+// ownership attach/detach, trigger definition add/drop and the
+// in-place column nullability/default subsets are inverted;
+// anything else (column renames, column type changes,
+// constraint, index, ownership or trigger redefinition, trigger
+// function add/drop/redefinition, sequence option changes,
+// partitions, table-level changes, other ALTER/DROP statements)
+// is refused, never guessed. A reverse ALTER that silently
+// misses a change would leave the table in a state that differs
+// from the snapshot — the exact fake success this product exists
+// to prevent.
 
 import (
 	"encoding/json"
@@ -75,19 +76,19 @@ func GeneratePGUndo(before, after string) ([]string, error) {
 		return nil, fmt.Errorf("pg.schema_undo: after snapshot: %w", err)
 	}
 
-	beforeTable, beforeCols, beforeIdx, beforeCons, beforeSeqs, beforeOwned, beforeDefaults, err := classifyDump(beforeStmts)
+	beforeDump, err := classifyDump(beforeStmts)
 	if err != nil {
 		return nil, fmt.Errorf("pg.schema_undo: before snapshot: %w", err)
 	}
-	afterTable, afterCols, afterIdx, afterCons, afterSeqs, afterOwned, afterDefaults, err := classifyDump(afterStmts)
+	afterDump, err := classifyDump(afterStmts)
 	if err != nil {
 		return nil, fmt.Errorf("pg.schema_undo: after snapshot: %w", err)
 	}
 
-	if beforeTable != afterTable {
-		return nil, fmt.Errorf("pg.schema_undo: snapshots are for different tables (%q vs %q)", beforeTable, afterTable)
+	if beforeDump.table != afterDump.table {
+		return nil, fmt.Errorf("pg.schema_undo: snapshots are for different tables (%q vs %q)", beforeDump.table, afterDump.table)
 	}
-	table := beforeTable
+	table := beforeDump.table
 
 	// A rename must not be inverted as DROP+ADD: the DROP
 	// would destroy the renamed column's data, and there is
@@ -95,22 +96,24 @@ func GeneratePGUndo(before, after string) ([]string, error) {
 	// identically-defined columns from the snapshots alone.
 	// When a before-only column's definition matches an
 	// after-only column's, refuse instead of guessing.
-	if err := refuseProbableRename(beforeCols, afterCols); err != nil {
+	if err := refuseProbableRename(beforeDump.cols, afterDump.cols); err != nil {
 		return nil, err
 	}
 	var ddl []string
-	// Removals run in dependency order: a constraint must go
-	// before the column it sits on, an index before the
-	// column it covers, and a column before the sequence it
-	// owns.
-	addAll(&ddl, dropAddedConstraints(beforeCons, afterCons, table))
-	addAll(&ddl, dropAddedIndexes(beforeIdx, afterIdx))
-	addAll(&ddl, dropAddedColumns(beforeCols, afterCols, table))
-	addAll(&ddl, dropAddedSequences(beforeSeqs, afterSeqs, afterOwned, afterCols))
+	// Removals run in dependency order: a trigger must go
+	// before anything that alters the table it fires on, a
+	// constraint before the column it sits on, an index
+	// before the column it covers, and a column before the
+	// sequence it owns.
+	addAll(&ddl, dropAddedTriggers(beforeDump.triggers, afterDump.triggers, table))
+	addAll(&ddl, dropAddedConstraints(beforeDump.cons, afterDump.cons, table))
+	addAll(&ddl, dropAddedIndexes(beforeDump.idx, afterDump.idx))
+	addAll(&ddl, dropAddedColumns(beforeDump.cols, afterDump.cols, table))
+	addAll(&ddl, dropAddedSequences(beforeDump.seqs, afterDump.seqs, afterDump.owned, afterDump.cols))
 	// Shared columns whose definition changed are reverted in
 	// place for the safe subset (nullability, default); type
 	// and constraint changes are refused.
-	reverted, err := revertSharedColumns(table, beforeCols, afterCols)
+	reverted, err := revertSharedColumns(table, beforeDump.cols, afterDump.cols)
 	if err != nil {
 		return nil, err
 	}
@@ -118,29 +121,35 @@ func GeneratePGUndo(before, after string) ([]string, error) {
 	// Recreations run in the reverse dependency order:
 	// sequences before the columns that default to them,
 	// columns before the constraints and indexes that use
-	// them, ownership attachment last.
-	created, err := recreateDroppedSequences(beforeSeqs, afterSeqs)
+	// them, triggers last (they fire on the rebuilt table),
+	// ownership attachment last of all.
+	created, err := recreateDroppedSequences(beforeDump.seqs, afterDump.seqs)
 	if err != nil {
 		return nil, err
 	}
 	addAll(&ddl, created)
-	addAll(&ddl, addDroppedColumns(beforeCols, afterCols, table))
-	added, err := addDroppedConstraints(beforeCons, afterCons)
+	addAll(&ddl, addDroppedColumns(beforeDump.cols, afterDump.cols, table))
+	added, err := addDroppedConstraints(beforeDump.cons, afterDump.cons)
 	if err != nil {
 		return nil, err
 	}
 	addAll(&ddl, added)
-	recreated, err := recreateDroppedIndexes(beforeIdx, afterIdx)
+	recreated, err := recreateDroppedIndexes(beforeDump.idx, afterDump.idx)
 	if err != nil {
 		return nil, err
 	}
 	addAll(&ddl, recreated)
-	defaulted, err := diffDefaults(table, beforeDefaults, afterDefaults, afterCols)
+	recreatedTriggers, err := recreateDroppedTriggers(beforeDump.triggers, afterDump.triggers, beforeDump.functions, afterDump.functions)
+	if err != nil {
+		return nil, err
+	}
+	addAll(&ddl, recreatedTriggers)
+	defaulted, err := diffDefaults(table, beforeDump.defaults, afterDump.defaults, afterDump.cols)
 	if err != nil {
 		return nil, err
 	}
 	addAll(&ddl, defaulted)
-	owned, err := diffOwnership(beforeOwned, afterOwned, beforeSeqs)
+	owned, err := diffOwnership(beforeDump.owned, afterDump.owned, beforeDump.seqs)
 	if err != nil {
 		return nil, err
 	}
@@ -303,6 +312,114 @@ func recreateDroppedIndexes(beforeIdx, afterIdx map[string]string) ([]string, er
 	return ddl, nil
 }
 
+// dropAddedTriggers emits DROP TRIGGER for triggers
+// present only in after.
+func dropAddedTriggers(before, after map[string]string, table string) []string {
+	var ddl []string
+	for name := range after {
+		if _, ok := before[name]; !ok {
+			ddl = append(ddl, fmt.Sprintf("DROP TRIGGER %s ON %s;", name, table))
+		}
+	}
+	return ddl
+}
+
+// recreateDroppedTriggers emits the before CREATE TRIGGER
+// statement for triggers present only in before. A
+// redefined trigger (same name, different statement) is
+// refused. Recreating a trigger fires EXECUTE FUNCTION at
+// apply time, so its trigger function must already exist in
+// the after state with an unchanged definition; the
+// generator never emits CREATE/DROP FUNCTION, so a function
+// the change added, dropped or redefined makes the trigger
+// recreation refused rather than guessed.
+func recreateDroppedTriggers(before, after, beforeFuncs, afterFuncs map[string]string) ([]string, error) {
+	var ddl []string
+	for name, stmt := range before {
+		afterStmt, ok := after[name]
+		if !ok {
+			funcName := triggerFuncName(stmt)
+			if err := requireTriggerFunction(name, funcName, beforeFuncs, afterFuncs); err != nil {
+				return nil, err
+			}
+			ddl = append(ddl, ensureTerm(stmt))
+			continue
+		}
+		if normalizeDumpText(stmt) != normalizeDumpText(afterStmt) {
+			return nil, fmt.Errorf("pg.schema_undo: trigger %q changed (%q -> %q); trigger redefinition is not in the safe subset — author the undo manually", name, stmt, afterStmt)
+		}
+	}
+	return ddl, nil
+}
+
+// requireTriggerFunction verifies the trigger function
+// the named trigger executes is present in the after
+// snapshot with the same definition it had in before, so
+// the recreated trigger fires the function the snapshot
+// recorded. It refuses when the function is missing from
+// after (its DROP is not inverted), when it is missing from
+// before (the trigger references a function the snapshot
+// never recorded), or when its definition changed (the
+// recreation would fire a different function).
+func requireTriggerFunction(trigger, funcName string, beforeFuncs, afterFuncs map[string]string) error {
+	if funcName == "" {
+		return fmt.Errorf("pg.schema_undo: trigger %q: cannot determine the trigger function it executes; trigger recreation is not in the safe subset — author the undo manually", trigger)
+	}
+	beforeFn, beforeOK := beforeFuncs[funcName]
+	afterFn, afterOK := afterFuncs[funcName]
+	if !beforeOK {
+		return fmt.Errorf("pg.schema_undo: trigger %q executes function %q, which the before snapshot never records; trigger recreation is not in the safe subset — author the undo manually", trigger, funcName)
+	}
+	if !afterOK {
+		return fmt.Errorf("pg.schema_undo: trigger %q executes function %q, which the change dropped; recreating the trigger requires CREATE FUNCTION, which is outside the safe subset — author the undo manually", trigger, funcName)
+	}
+	if normalizeDumpText(beforeFn) != normalizeDumpText(afterFn) {
+		return fmt.Errorf("pg.schema_undo: trigger %q executes function %q, whose definition the change modified; trigger function redefinition is not in the safe subset — author the undo manually", trigger, funcName)
+	}
+	return nil
+}
+
+// triggerFuncName extracts the function a CREATE TRIGGER
+// statement executes: the identifier list after the
+// EXECUTE FUNCTION / EXECUTE PROCEDURE keyword, without
+// its argument parenthesis.
+func triggerFuncName(triggerStmt string) string {
+	fields := strings.Fields(triggerStmt)
+	for i, f := range fields {
+		upper := strings.ToUpper(f)
+		if upper != "FUNCTION" && upper != "PROCEDURE" {
+			continue
+		}
+		if i == 0 || strings.ToUpper(fields[i-1]) != "EXECUTE" {
+			continue
+		}
+		if i+1 >= len(fields) {
+			return ""
+		}
+		name := fields[i+1]
+		if idx := strings.Index(name, "("); idx >= 0 {
+			name = name[:idx]
+		}
+		name = strings.TrimSuffix(name, ";")
+		return strings.Trim(name, `"`)
+	}
+	return ""
+}
+
+// qualifiedFuncName joins a function name's identifier
+// parts with dots, e.g. [public, my_func] -> public.my_func.
+func qualifiedFuncName(nodes []*pg_query.Node) string {
+	var parts []string
+	for _, n := range nodes {
+		s := n.GetString_()
+		if s == nil {
+			return ""
+		}
+		parts = append(parts, s.GetSval())
+	}
+	return strings.Join(parts, ".")
+}
+
 // diffDefaults re-attaches defaults removed by the change
 // and drops defaults added by it. pg_dump emits a serial
 // column's default as its own SET DEFAULT statement, so a
@@ -386,23 +503,46 @@ type dumpStmt struct {
 	node interface{}
 }
 
+// classifiedDump is one snapshot's classification: the
+// captured table's name and, keyed by object name, its
+// column definitions, indexes, named constraints, owned
+// sequences, sequence ownership attachments, column-level
+// SET DEFAULT statements, trigger definitions and trigger
+// function definitions.
+type classifiedDump struct {
+	table     string
+	cols      map[string]string
+	idx       map[string]string
+	cons      map[string]string
+	seqs      map[string]string
+	owned     map[string]string
+	defaults  map[string]string
+	triggers  map[string]string
+	functions map[string]string
+}
+
 // classifyDump splits a snapshot's statements into the table
 // name, its column definitions, its indexes, its named
 // constraints, its owned sequences, the sequence ownership
-// attachments and the column-level SET DEFAULT statements
-// (pg_dump emits a serial column's default separately).
+// attachments, the column-level SET DEFAULT statements
+// (pg_dump emits a serial column's default separately), its
+// trigger definitions and its trigger function definitions.
 // Anything outside CREATE TABLE / CREATE INDEX / UNIQUE
 // INDEX / CREATE SEQUENCE / ALTER TABLE ADD CONSTRAINT /
 // ALTER TABLE ALTER COLUMN SET DEFAULT / ALTER SEQUENCE
-// OWNED BY / the pg_dump SET guards is refused.
-func classifyDump(stmts []dumpStmt) (string, map[string]string, map[string]string, map[string]string, map[string]string, map[string]string, map[string]string, error) {
-	var table string
-	cols := map[string]string{}
-	idx := map[string]string{}
-	cons := map[string]string{}
-	seqs := map[string]string{}
-	owned := map[string]string{}
-	defaults := map[string]string{}
+// OWNED BY / CREATE TRIGGER / CREATE FUNCTION / the pg_dump
+// SET guards is refused.
+func classifyDump(stmts []dumpStmt) (classifiedDump, error) {
+	out := classifiedDump{
+		cols:      map[string]string{},
+		idx:       map[string]string{},
+		cons:      map[string]string{},
+		seqs:      map[string]string{},
+		owned:     map[string]string{},
+		defaults:  map[string]string{},
+		triggers:  map[string]string{},
+		functions: map[string]string{},
+	}
 	for _, s := range stmts {
 		switch node := s.node.(type) {
 		case *pg_query.Node_VariableSetStmt:
@@ -412,47 +552,62 @@ func classifyDump(stmts []dumpStmt) (string, map[string]string, map[string]strin
 			// pg_dump's set_config guard; ignore.
 			continue
 		case *pg_query.Node_CreateStmt:
-			if err := classifyCreateTable(node, s.text, &table, cols, cons); err != nil {
-				return "", nil, nil, nil, nil, nil, nil, err
+			if err := classifyCreateTable(node, s.text, &out.table, out.cols, out.cons); err != nil {
+				return out, err
 			}
 		case *pg_query.Node_IndexStmt:
 			name := node.IndexStmt.Idxname
 			if name == "" {
-				return "", nil, nil, nil, nil, nil, nil, fmt.Errorf("snapshot contains an unnamed index")
+				return out, fmt.Errorf("snapshot contains an unnamed index")
 			}
-			idx[name] = s.text
+			out.idx[name] = s.text
 		case *pg_query.Node_CreateSeqStmt:
 			name := qualifiedName(node.CreateSeqStmt.GetSequence())
 			if name == "" {
-				return "", nil, nil, nil, nil, nil, nil, fmt.Errorf("snapshot contains an unnamed sequence")
+				return out, fmt.Errorf("snapshot contains an unnamed sequence")
 			}
-			seqs[name] = s.text
+			out.seqs[name] = s.text
 		case *pg_query.Node_AlterTableStmt:
-			if err := classifyAlterTable(node, s.text, table, cons, defaults); err != nil {
-				return "", nil, nil, nil, nil, nil, nil, err
+			if err := classifyAlterTable(node, s.text, out.table, out.cons, out.defaults); err != nil {
+				return out, err
 			}
 		case *pg_query.Node_AlterSeqStmt:
 			name := qualifiedName(node.AlterSeqStmt.GetSequence())
 			if name == "" {
-				return "", nil, nil, nil, nil, nil, nil, fmt.Errorf("snapshot contains an unnamed sequence")
+				return out, fmt.Errorf("snapshot contains an unnamed sequence")
 			}
 			opts := node.AlterSeqStmt.GetOptions()
 			if len(opts) != 1 {
-				return "", nil, nil, nil, nil, nil, nil, fmt.Errorf("snapshot contains an ALTER SEQUENCE on %q outside the safe undo subset", name)
+				return out, fmt.Errorf("snapshot contains an ALTER SEQUENCE on %q outside the safe undo subset", name)
 			}
 			de := opts[0].GetDefElem()
 			if de == nil || de.GetDefname() != "owned_by" {
-				return "", nil, nil, nil, nil, nil, nil, fmt.Errorf("snapshot contains an ALTER SEQUENCE option on %q outside the safe undo subset", name)
+				return out, fmt.Errorf("snapshot contains an ALTER SEQUENCE option on %q outside the safe undo subset", name)
 			}
-			owned[name] = s.text
+			out.owned[name] = s.text
+		case *pg_query.Node_CreateTrigStmt:
+			if node.CreateTrigStmt.GetIsconstraint() {
+				return out, fmt.Errorf("snapshot contains a constraint trigger; constraint triggers are outside the safe undo subset")
+			}
+			name := node.CreateTrigStmt.GetTrigname()
+			if name == "" {
+				return out, fmt.Errorf("snapshot contains an unnamed trigger")
+			}
+			out.triggers[name] = s.text
+		case *pg_query.Node_CreateFunctionStmt:
+			name := qualifiedFuncName(node.CreateFunctionStmt.GetFuncname())
+			if name == "" {
+				return out, fmt.Errorf("snapshot contains an unnamed function")
+			}
+			out.functions[name] = s.text
 		default:
-			return "", nil, nil, nil, nil, nil, nil, fmt.Errorf("snapshot contains a statement outside the safe undo subset (%T); author the undo manually", s.node)
+			return out, fmt.Errorf("snapshot contains a statement outside the safe undo subset (%T); author the undo manually", s.node)
 		}
 	}
-	if table == "" {
-		return "", nil, nil, nil, nil, nil, nil, fmt.Errorf("snapshot contains no CREATE TABLE")
+	if out.table == "" {
+		return out, fmt.Errorf("snapshot contains no CREATE TABLE")
 	}
-	return table, cols, idx, cons, seqs, owned, defaults, nil
+	return out, nil
 }
 
 // classifyCreateTable records the table's columns and its

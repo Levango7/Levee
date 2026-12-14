@@ -41,7 +41,7 @@
 ## 4. 明确不支持
 
 - 继承、视图、库级 DDL，以及自定义 IDENTITY 序列选项。表组只覆盖组内 FK，不声称库级一致性；分区树按 §9 整体处理，不拆分到表组。
-- schema-only 路径本身不覆盖或修补仍存在的表：`pg.schema_restore` 仅在关系缺失时重建。现存表的列/索引/约束/拥有序列增删、列非空与默认值修改、序列所有权附着/分离由 `pg.schema_undo_apply` 用前后快照生成的逆变换就地回滚（见 §10）；列类型/约束/序列/所有权**重定义**、序列选项改动、复合 ALTER、分区改动仍拒绝，必须人工或用显式 rollback steps 处理。**列重命名同样拒绝**：前后快照只存最终列名，无法把「重命名」与「删一列加一同定义列」区分开，逆变换若猜成 DROP+ADD 会销毁被重命名列的数据，故生成器对定义签名相同而列名不同的前后列判为 probable rename 并 fail-closed 拒绝。
+- schema-only 路径本身不覆盖或修补仍存在的表：`pg.schema_restore` 仅在关系缺失时重建。现存表的列/索引/约束/拥有序列增删、列非空与默认值修改、序列所有权附着/分离、触发器定义增删由 `pg.schema_undo_apply` 用前后快照生成的逆变换就地回滚（见 §10、§13）；列类型/约束/序列/所有权/触发器**重定义**、触发器函数增删/重定义、序列选项改动、复合 ALTER、分区改动仍拒绝，必须人工或用显式 rollback steps 处理。**列重命名同样拒绝**：前后快照只存最终列名，无法把「重命名」与「删一列加一同定义列」区分开，逆变换若猜成 DROP+ADD 会销毁被重命名列的数据，故生成器对定义签名相同而列名不同的前后列判为 probable rename 并 fail-closed 拒绝。
 - 带用户触发器或入向 CASCADE/SET NULL/SET DEFAULT 副作用的 full DML 恢复；这些关系可能改写快照外表，捕获和恢复执行前均拒绝。
 - 不支持的形态不是“尽力恢复”，而是捕获/恢复失败并保留人工处理入口。
 
@@ -149,6 +149,18 @@ snapshotter 对纯 INSERT/UPDATE/DELETE 自动捕获 full payload 并开启该�
 - **拓扑搭建**：`replay-start-ha` 启动 primary（`docker-entrypoint.sh postgres`）→ 建 `ha_replica REPLICATION LOGIN` 与物理复制槽 `ha_standby_slot` → `pg_basebackup -X stream -R` 生成 standby 数据目录 → `port=5433` + `standby.signal` → 启动 standby。sshd 供 levee 的 SSH channel 连接。
 - **覆盖**：双节点存活断言（primary `pg_is_in_recovery()=f`、standby `=t`）→ primary 上 `CREATE DATABASE levee_ha_test` + `app` schema/拥有序列/表/PK/二级索引/`public.standalone` → `schema_snapshot_db` 捕获 → `DROP DATABASE` 流式复制到 standby（等待目录消失）→ **只读 standby 拒绝恢复**（探测通过但 `CREATE DATABASE` 报 read-only，不会误记成功）→ 模拟故障（`pg_ctl stop` primary、`pg_ctl promote` standby）→ 在**升主后的节点**上 `schema_restore_db` 重建 → 重新整库 dump 逐字节比对（恢复动作内部）→ 目录断言 `4|1|1` → 现存库拒绝。
 - **动作面不变**：复用 `pg.schema_snapshot_db`/`pg.schema_restore_db`，无新动作，计数不变。
-- **边界**：这是**实验室级** HA 接管证明，不是生产 HA 验收——生产级验收仍需真实生产 HA 集群、凭据与变更窗口（见 `docs/blocked-items.md` D-5 行），本仓不声称已做生产证明。
+- **边界**：这是**实验室级** HA 接管证明，不是生产 HA 验收——生产级验收仍需真实生产 HA 集群、凭据与变更窗口（见 `docs/blocked-items.md` D-5 行），本仓不声称已做生产证明。生产验收的执行口径见 `docs/production-ha-acceptance.md`。
 
 真实回放最终日志 `REAL_PG_HA_REPLAY PASS`；容器与临时密钥自动清理。
+
+## 13. 2026-12-13 就地 undo 子集扩展：触发器定义
+
+此前 `pg.schema_undo` 对快照中出现的 `CREATE TRIGGER`/`CREATE FUNCTION` 整体拒绝（「statement outside the safe undo subset」），而真实 pg_dump 为带触发器的表产出的 schema 必然包含触发器定义——就地 undo 对这类表形同虚设。本切片把**触发器定义增删**纳入可逆子集。
+
+- **新增可逆形态**：触发器定义增删（`CREATE TRIGGER name ... EXECUTE FUNCTION/PROCEDURE`）。after 新增的触发器生成 `DROP TRIGGER name ON table;`；before 存在而 after 缺失的触发器用 before 的 `CREATE TRIGGER` 原文重建。
+- **触发器函数不入生成器**：生成器**绝不**输出 `CREATE/DROP FUNCTION`（函数体的签名推导与搜索路径语义脆弱，猜一次就可能静默错绑）。重建触发器时要求其执行函数在 after 快照中**存在且定义与 before 逐字一致**；函数被改动、被删除、或 before 快照未记录该函数时，生成器 fail-closed 拒绝并指明需要人工处理。函数定义本身的变化同样不逆变换。
+- **依赖顺序**：移除时触发器最先 `DROP TRIGGER`（在任何改变其触发表的语句之前）；重建时触发器最后 `CREATE TRIGGER`（表已回到 before 形态之后），函数保持不动。
+- **仍 fail-closed**：触发器**重定义**（同名但定义文本变化）、约束触发器（`IsConstraint`，外键内部触发器）、未命名触发器、函数增删/重定义，以及既有全部拒绝形态（列/约束/索引/序列/所有权重定义、列类型变化、序列选项改动、分区、表级改动、probable rename 等）。
+- **动作面不变**：复用 `pg.schema_undo`/`pg.schema_undo_apply`，无新动作，计数不变；`schema_undo_apply` 仍只执行生成器输出，不接受作者自带 SQL。full DML 恢复的用户触发器/入向级联拒绝（§4、§7）与本切片独立，不受影响。
+
+定向单测覆盖：触发器新增→DROP、触发器删除→重建（函数同定义存在）、触发器重定义→拒绝、函数被删除→拒绝重建、函数被改动→拒绝重建、约束触发器→拒绝、未命名触发器→拒绝、DROP TRIGGER 先于 DROP CONSTRAINT、CREATE TRIGGER 后于表重建、函数名解析（`FUNCTION`/`PROCEDURE`、带/不带 schema、缺参数形态）、触发器无变化→空输出、`schema_undo` 动作纯计算。
