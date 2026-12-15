@@ -13,8 +13,10 @@
 //
 //   - exec:   run a single command line given by args["cmd"].
 //   - script: write args["script"] to a temporary file on the target and
-//     execute it with `sh`. The temporary path is /tmp/levee-shell-<random>.sh
-//     and is removed after execution (best-effort).
+//     execute it. POSIX targets run it with `sh` from /tmp/levee-shell-<random>.sh;
+//     Windows (WinRM) targets run it with PowerShell from
+//     C:\Windows\Temp\levee-shell-<random>.ps1. The temporary file is removed
+//     after execution (best-effort).
 package shell
 
 import (
@@ -24,6 +26,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nexus/levee/internal/channel"
 	"github.com/nexus/levee/internal/executor"
 )
 
@@ -90,8 +93,18 @@ func (m *Module) execCommand(ctx context.Context, input executor.ModuleInput) (*
 	}, nil
 }
 
+// isWindowsTarget reports whether the target is a Windows host. WinRM is the
+// built-in Windows transport; ssh and local targets keep the POSIX script path.
+func isWindowsTarget(target channel.Target) bool {
+	if target == nil {
+		return false
+	}
+	return strings.EqualFold(target.Type(), "winrm")
+}
+
 // execScript writes the inline script body to a temporary file on the target
-// and runs it with `sh`. The temporary file is removed after execution
+// and runs it. POSIX targets run it with `sh`; Windows (WinRM) targets run it
+// with PowerShell via `-File`. The temporary file is removed after execution
 // (best-effort: a cleanup failure does not fail the step).
 func (m *Module) execScript(ctx context.Context, input executor.ModuleInput) (*executor.ModuleOutput, error) {
 	body, err := stringArg(input.Args, "script")
@@ -107,7 +120,24 @@ func (m *Module) execScript(ctx context.Context, input executor.ModuleInput) (*e
 	if err != nil {
 		return nil, fmt.Errorf("shell.script: random suffix: %w", err)
 	}
-	remotePath := fmt.Sprintf("/tmp/levee-shell-%s.sh", suffix)
+
+	var remotePath, runCmd, cleanupCmd string
+	if isWindowsTarget(input.Target) {
+		// WinRM targets are Windows hosts: no /tmp, no sh, no chmod. Upload the
+		// body as a PowerShell script and run it with -File. The path is
+		// generated internally and quoted; it is safe.
+		remotePath = fmt.Sprintf(`C:\Windows\Temp\levee-shell-%s.ps1`, suffix)
+		runCmd = fmt.Sprintf(`powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%s"`, remotePath)
+		cleanupCmd = fmt.Sprintf(`del /q "%s"`, remotePath)
+	} else {
+		remotePath = fmt.Sprintf("/tmp/levee-shell-%s.sh", suffix)
+
+		// chmod +x then execute. We chain with && so that a chmod failure aborts
+		// execution rather than running a non-executable file.
+		// remotePath is generated internally and shell-quoted; it is safe.
+		runCmd = fmt.Sprintf("chmod +x %s && sh %s", remotePath, remotePath)
+		cleanupCmd = fmt.Sprintf("rm -f %s", remotePath)
+	}
 
 	// Upload the script body. We use a single Upload call so that the channel
 	// implementation can pick the most efficient transport (SCP/SFTP/WinRM
@@ -116,10 +146,6 @@ func (m *Module) execScript(ctx context.Context, input executor.ModuleInput) (*e
 		return nil, fmt.Errorf("shell.script: upload script: %w", err)
 	}
 
-	// chmod +x then execute. We chain with && so that a chmod failure aborts
-	// execution rather than running a non-executable file.
-	// remotePath is generated internally and shell-quoted; it is safe.
-	runCmd := fmt.Sprintf("chmod +x %s && sh %s", remotePath, remotePath)
 	res, err := input.Channel.Exec(ctx, runCmd)
 	if err != nil {
 		return nil, fmt.Errorf("shell.script: channel exec: %w", err)
@@ -128,7 +154,7 @@ func (m *Module) execScript(ctx context.Context, input executor.ModuleInput) (*e
 	// Best-effort cleanup. We swallow the error because the step has already
 	// produced its evidence (exit code / stdout / stderr) and a leftover temp
 	// file is not a step failure.
-	_, _ = input.Channel.Exec(ctx, fmt.Sprintf("rm -f %s", remotePath))
+	_, _ = input.Channel.Exec(ctx, cleanupCmd)
 
 	return &executor.ModuleOutput{
 		ExitCode: res.ExitCode,
