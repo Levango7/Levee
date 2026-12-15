@@ -429,18 +429,45 @@ func TestRealPostgresSchemaReplay(t *testing.T) {
 	assert.Equal(t, "1|1|2", strings.TrimSpace(fullSetDMLCheck.Stdout), "self and cross-table relationships and both constraints are restored")
 
 	// A parent-row baseline alone cannot undo children removed by an inbound
-	// cascading FK. Capture must fail before the DML rather than report a
-	// partial parent-only recovery as success.
+	// cascading FK, so the capture records the transitive closure and the
+	// restore set must contain every closure member. Capturing the parent
+	// records the child; capturing the set and restoring it after a cascade
+	// delete must bring both tables back to baseline.
 	seedCascade, err := runPsql(ctx, ch, conn, `CREATE TABLE public.cascade_parent (id integer PRIMARY KEY);
 	CREATE TABLE public.cascade_child (
+		id integer PRIMARY KEY,
 		parent_id integer REFERENCES public.cascade_parent(id) ON DELETE CASCADE
 	);
 	INSERT INTO public.cascade_parent VALUES (1);
-	INSERT INTO public.cascade_child VALUES (1);`)
+	INSERT INTO public.cascade_child VALUES (1, 1);`)
 	require.NoError(t, err)
 	require.Zero(t, seedCascade.ExitCode, seedCascade.Stderr)
-	_, err = New().Execute(ctx, "schema_snapshot_full", input(map[string]any{"tables": []any{"cascade_parent"}}))
-	require.ErrorContains(t, err, "cascading foreign key")
+	cascadeParent, err := New().Execute(ctx, "schema_snapshot_full", input(map[string]any{"tables": []any{"cascade_parent"}}))
+	require.NoError(t, err)
+	var cascadeHeader struct {
+		Table           string   `json:"table"`
+		CascadeChildren []string `json:"cascade_children"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(cascadeParent.Stdout), &cascadeHeader))
+	assert.Equal(t, "public.cascade_parent", cascadeHeader.Table)
+	assert.Equal(t, []string{"public.cascade_child"}, cascadeHeader.CascadeChildren)
+	cascadeChild, err := New().Execute(ctx, "schema_snapshot_full", input(map[string]any{"tables": []any{"cascade_child"}}))
+	require.NoError(t, err)
+	rawCascadeSet, err := json.Marshal([]string{cascadeChild.Stdout, cascadeParent.Stdout})
+	require.NoError(t, err)
+	mutateCascade, err := runPsql(ctx, ch, conn, "DELETE FROM public.cascade_parent WHERE id = 1")
+	require.NoError(t, err)
+	require.Zero(t, mutateCascade.ExitCode, mutateCascade.Stderr)
+	cascadeRestored, err := New().Execute(ctx, "schema_restore", input(map[string]any{
+		"snapshots": string(rawCascadeSet), "allow_existing": true,
+	}))
+	require.NoError(t, err)
+	assert.True(t, cascadeRestored.Changed)
+	cascadeCheck, err := runPsqlRead(ctx, ch, conn, `SELECT
+		(SELECT count(*) FROM public.cascade_parent),
+		(SELECT count(*) FROM public.cascade_child)`)
+	require.NoError(t, err)
+	assert.Equal(t, "1|1", strings.TrimSpace(cascadeCheck.Stdout), "cascade delete rolled back for both parent and child")
 
 	// User triggers can write to arbitrary tables too. pg_dump includes them in
 	// the table schema and the existing AST boundary must refuse the capture.
@@ -456,7 +483,130 @@ func TestRealPostgresSchemaReplay(t *testing.T) {
 	_, err = New().Execute(ctx, "schema_snapshot_full", input(map[string]any{"tables": []any{"trigger_full"}}))
 	require.Error(t, err)
 	assert.Contains(t, strings.ToLower(err.Error()), "trig")
-	t.Log("REAL_PG_FULL_REPLAY PASS: rows, sequence setval, NULL/JSONB/bytea/array values, self+cross FK after rows, existing-table refusal, DML rollback, cascading-side-effect and trigger refusal")
+	t.Log("REAL_PG_FULL_REPLAY PASS: rows, sequence setval, NULL/JSONB/bytea/array values, self+cross FK after rows, existing-table refusal, DML rollback, inbound-cascade closure capture+restore, trigger refusal")
+}
+
+// TestRealPostgresCascadeClosureReplay proves the inbound cascade
+// closure semantics on a live server: multi-level transitivity,
+// self-reference exclusion and cyclic de-duplication, plus a
+// multi-level restore that rebuilds the whole chain after a
+// cascading delete.
+func TestRealPostgresCascadeClosureReplay(t *testing.T) {
+	if os.Getenv("LEVEE_PG_REPLAY") != "1" {
+		t.Skip("run scripts/replay_pg_schema.py for the isolated real-server proof")
+	}
+	port, err := strconv.Atoi(os.Getenv("LEVEE_PG_REPLAY_PORT"))
+	require.NoError(t, err)
+	key := os.Getenv("LEVEE_PG_REPLAY_KEY")
+	knownHosts := os.Getenv("LEVEE_PG_REPLAY_KNOWN_HOSTS")
+	require.NotEmpty(t, key)
+	require.NotEmpty(t, knownHosts)
+
+	ctx := context.Background()
+	target := replayTarget{port: port, key: key}
+	transport, err := sshchannel.NewChannel(target, &sshchannel.Config{
+		StrictHostCheck: true,
+		KnownHostsPath:  knownHosts,
+		ConnectTimeout: 10 * time.Second,
+	})
+	require.NoError(t, err)
+	require.NoError(t, transport.Connect(ctx))
+	t.Cleanup(func() { _ = transport.Close() })
+	ch := &countingReplayChannel{Channel: transport}
+	conn := pgConn{Host: "127.0.0.1", Port: "5432", User: "postgres", Database: "postgres"}
+	input := func(args map[string]any) executor.ModuleInput {
+		args["database"] = "postgres"
+		return executor.ModuleInput{Args: args, Target: target, Channel: ch}
+	}
+
+	// Multi-level chain: grandparent <- mid <- leaf, all CASCADE.
+	seed, err := runPsql(ctx, ch, conn, `CREATE TABLE public.closure_grand (id integer PRIMARY KEY);
+CREATE TABLE public.closure_mid (
+	id integer PRIMARY KEY,
+	grand_id integer REFERENCES public.closure_grand(id) ON DELETE CASCADE
+);
+CREATE TABLE public.closure_leaf (
+	id integer PRIMARY KEY,
+	mid_id integer REFERENCES public.closure_mid(id) ON DELETE CASCADE
+);
+INSERT INTO public.closure_grand VALUES (1);
+INSERT INTO public.closure_mid VALUES (1, 1);
+INSERT INTO public.closure_leaf VALUES (1, 1);`)
+	require.NoError(t, err)
+	require.Zero(t, seed.ExitCode, seed.Stderr)
+
+	readHeader := func(raw string) (string, []string) {
+		var header struct {
+			Table           string   `json:"table"`
+			CascadeChildren []string `json:"cascade_children"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(raw), &header))
+		return header.Table, header.CascadeChildren
+	}
+	grand, err := New().Execute(ctx, "schema_snapshot_full", input(map[string]any{"tables": []any{"closure_grand"}}))
+	require.NoError(t, err)
+	_, grandChildren := readHeader(grand.Stdout)
+	assert.Equal(t, []string{"public.closure_leaf", "public.closure_mid"}, grandChildren, "closure is transitive and ordered")
+
+	mid, err := New().Execute(ctx, "schema_snapshot_full", input(map[string]any{"tables": []any{"closure_mid"}}))
+	require.NoError(t, err)
+	_, midChildren := readHeader(mid.Stdout)
+	assert.Equal(t, []string{"public.closure_leaf"}, midChildren, "mid closure contains only the leaf")
+
+	leaf, err := New().Execute(ctx, "schema_snapshot_full", input(map[string]any{"tables": []any{"closure_leaf"}}))
+	require.NoError(t, err)
+	_, leafChildren := readHeader(leaf.Stdout)
+	assert.Empty(t, leafChildren, "a leaf has no inbound cascade children")
+
+	// Restoring the whole chain after a cascading delete must
+	// bring every level back to baseline.
+	rawGrandSet, err := json.Marshal([]string{leaf.Stdout, mid.Stdout, grand.Stdout})
+	require.NoError(t, err)
+	delGrand, err := runPsql(ctx, ch, conn, "DELETE FROM public.closure_grand WHERE id = 1")
+	require.NoError(t, err)
+	require.Zero(t, delGrand.ExitCode, delGrand.Stderr)
+	grandRestored, err := New().Execute(ctx, "schema_restore", input(map[string]any{
+		"snapshots": string(rawGrandSet), "allow_existing": true,
+	}))
+	require.NoError(t, err)
+	assert.True(t, grandRestored.Changed)
+	grandCheck, err := runPsqlRead(ctx, ch, conn, `SELECT
+		(SELECT count(*) FROM public.closure_grand),
+		(SELECT count(*) FROM public.closure_mid),
+		(SELECT count(*) FROM public.closure_leaf)`)
+	require.NoError(t, err)
+	assert.Equal(t, "1|1|1", strings.TrimSpace(grandCheck.Stdout), "multi-level cascade delete rolled back for the whole chain")
+
+	// A self-referencing cascade FK is excluded from the table's
+	// own closure, so the capture still succeeds.
+	selfSeed, err := runPsql(ctx, ch, conn, `CREATE TABLE public.closure_self (
+	id integer PRIMARY KEY,
+	parent_id integer REFERENCES public.closure_self(id) ON DELETE CASCADE
+);
+INSERT INTO public.closure_self VALUES (1, NULL);`)
+	require.NoError(t, err)
+	require.Zero(t, selfSeed.ExitCode, selfSeed.Stderr)
+	self, err := New().Execute(ctx, "schema_snapshot_full", input(map[string]any{"tables": []any{"closure_self"}}))
+	require.NoError(t, err)
+	_, selfChildren := readHeader(self.Stdout)
+	assert.Empty(t, selfChildren, "a self-referencing cascade FK is excluded from its own closure")
+
+	// Mutual cascade references form a cycle; the closure lists
+	// the other table once and terminates.
+	cycleSeed, err := runPsql(ctx, ch, conn, `CREATE TABLE public.closure_a (id integer PRIMARY KEY);
+CREATE TABLE public.closure_b (
+	id integer PRIMARY KEY,
+	a_id integer REFERENCES public.closure_a(id) ON DELETE CASCADE
+);
+ALTER TABLE public.closure_a ADD COLUMN b_id integer REFERENCES public.closure_b(id) ON DELETE CASCADE;`)
+	require.NoError(t, err)
+	require.Zero(t, cycleSeed.ExitCode, cycleSeed.Stderr)
+	a, err := New().Execute(ctx, "schema_snapshot_full", input(map[string]any{"tables": []any{"closure_a"}}))
+	require.NoError(t, err)
+	_, aChildren := readHeader(a.Stdout)
+	assert.Equal(t, []string{"public.closure_b"}, aChildren, "a cyclic reference is listed once and does not recurse forever")
+
+	t.Log("REAL_PG_CASCADE_CLOSURE PASS: multi-level transitivity, multi-level restore, self-reference exclusion, cyclic de-duplication")
 }
 
 // TestRealPostgresDatabaseReplay proves the whole-database recovery path
