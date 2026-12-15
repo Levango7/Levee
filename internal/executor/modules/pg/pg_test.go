@@ -14,6 +14,7 @@ package pg
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/nexus/levee/internal/channel"
 	"github.com/nexus/levee/internal/executor"
+	"github.com/nexus/levee/internal/executor/preflight"
 )
 
 type mockChannel struct {
@@ -55,8 +57,25 @@ func (m *mockChannel) Exec(_ context.Context, cmd string) (*channel.ExecResult, 
 	return &channel.ExecResult{ExitCode: 0}, nil
 }
 
+// pgPreflightOutput is a real-shaped probe result: one pipe-separated sentinel
+// row plus one EXPLAIN (FORMAT JSON) document per table (psql -X -q -t -A).
+const pgPreflightOutput = "LEVEE_PREFLIGHT_TABLE|users|row_estimate|-1\n" +
+	"[\n" +
+	"  {\n" +
+	"    \"Plan\": {\n" +
+	"      \"Node Type\": \"Seq Scan\",\n" +
+	"      \"Relation Name\": \"users\",\n" +
+	"      \"Alias\": \"users\",\n" +
+	"      \"Startup Cost\": 0.00,\n" +
+	"      \"Total Cost\": 35.50,\n" +
+	"      \"Plan Rows\": 2550,\n" +
+	"      \"Plan Width\": 4\n" +
+	"    }\n" +
+	"  }\n" +
+	"]\n"
+
 func TestPreflightPGReadOnlyAndFailClosed(t *testing.T) {
-	ch := &mockChannel{result: &channel.ExecResult{ExitCode: 0, Stdout: "TABLE\tusers\trow_estimate\t100\n"}}
+	ch := &mockChannel{result: &channel.ExecResult{ExitCode: 0, Stdout: pgPreflightOutput}}
 	out, err := New().Execute(context.Background(), "preflight", input(ch, map[string]any{
 		"tables": []any{"users", "public.orders"},
 		"schema": "public",
@@ -74,9 +93,41 @@ func TestPreflightPGReadOnlyAndFailClosed(t *testing.T) {
 	sql := string(raw)
 	assert.Contains(t, sql, "levee.preflight")
 	assert.Contains(t, sql, "NOT measured lock time")
-	assert.Contains(t, sql, "EXPLAIN SELECT")
+	assert.Contains(t, sql, preflight.SentinelPrefix, "per-table sentinel row")
+	assert.Contains(t, sql, "EXPLAIN (FORMAT JSON) SELECT * FROM", "plan estimate as machine-readable JSON")
 	assert.Contains(t, sql, "pg_class", "row estimate from pg_class.reltuples")
 	assert.Contains(t, sql, "to_regclass", "existence guard")
+	assert.NotContains(t, sql, "WHERE false",
+		"WHERE false is folded into Result / One-Time Filter: false and yields no table plan")
+
+	// Structured output: honesty header first, raw output preserved, then the
+	// normalized JSON report.
+	assert.True(t, strings.HasPrefix(out.Stdout, preflight.Header), "stdout must start with the honesty header")
+	assert.Contains(t, out.Stdout, preflight.StructuredMarker)
+	idx := strings.Index(out.Stdout, preflight.StructuredMarker)
+	require.Greater(t, idx, 0)
+	var rep preflight.Report
+	require.NoError(t, json.Unmarshal([]byte(out.Stdout[idx+len(preflight.StructuredMarker):]), &rep))
+	assert.Equal(t, "postgresql", rep.Engine)
+	require.Len(t, rep.Tables, 1)
+	assert.Equal(t, "users", rep.Tables[0].Table)
+	assert.Nil(t, rep.Tables[0].RowEstimate, "reltuples = -1 means unknown and stays null")
+	require.Len(t, rep.Tables[0].Plan, 1)
+	assert.Equal(t, "Seq Scan", rep.Tables[0].Plan[0].Operation)
+	require.NotNil(t, rep.Tables[0].Plan[0].RowsEstimate)
+	assert.Equal(t, int64(2550), *rep.Tables[0].Plan[0].RowsEstimate)
+}
+
+func TestPreflightPGFailsOnUnparseableOutput(t *testing.T) {
+	ch := &mockChannel{result: &channel.ExecResult{
+		ExitCode: 0,
+		Stdout:   "LEVEE_PREFLIGHT_TABLE|users|row_estimate|1\nnot-json\n",
+	}}
+	_, err := New().Execute(context.Background(), "preflight", input(ch, map[string]any{
+		"tables": []any{"users"},
+	}))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "cannot structure EXPLAIN output")
 }
 
 func TestPreflightPGRejectsMissingTables(t *testing.T) {
