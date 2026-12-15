@@ -2357,7 +2357,7 @@ levee web --dev
 ### 19.1 serve
 
 ```text
-levee serve [--addr <a>] [--http-addr <a>] [--tls-cert <c>] [--tls-key <k>] [--http-client-ca <pem>] [--http-client-trust-domain <d>] [--token <t>]
+levee serve [--addr <a>] [--http-addr <a>] [--tls-cert <c>] [--tls-key <k>] [--tls-reload-interval <d>] [--http-client-ca <pem>] [--http-client-trust-domain <d>] [--token <t>]
            [--auth-token name=secret]... [--metrics-public] [--cors-origin <o>]...
            [--cluster --pg-dsn <dsn> --node-id <id> --node-addr <addr> --node-role <r>] [--insecure]
 ```
@@ -2370,6 +2370,7 @@ levee serve [--addr <a>] [--http-addr <a>] [--tls-cert <c>] [--tls-key <k>] [--h
 | `--http-addr` | `:8080` | REST 网关监听地址 |
 | `--tls-cert` | | TLS 证书路径（可选，省略则明文） |
 | `--tls-key` | | TLS 私钥路径（可选） |
+| `--tls-reload-interval` | `0` | 轮询 `--tls-cert/--tls-key` 并在不关闭监听器的情况下原子替换服务端证书的间隔；`<=0` 关闭（仅重启加载）。加载失败保留旧证书；服务端证书的 expiry 以 `levee_tls_cert_expiry_timestamp_seconds` 暴露 |
 | `--http-client-ca` | | REST gateway 客户端证书 CA bundle（可选；设置后 `--http-addr` 以 `--tls-cert/--tls-key` 提供 HTTPS，并校验客户端证书。AI proposal intake 可用 URI SAN `spiffe://<trust-domain>/tenant/<id>/service/opsmesh` 认证，无证书请求仍走原有 Bearer/JWT 路径；非 intake API 仍需 Bearer token，证书模式只作补充） |
 | `--http-client-trust-domain` | `levee` | 客户端证书 URI SAN 必须匹配的 SPIFFE trust domain（与 `--http-client-ca` 配合）；签发/轮换流程见 `docs/runbooks/mtls-certificate-issuance-rotation.md` |
 | `--token` | | 要求客户端提供的 Bearer token（见下方安全门禁；可用 `LEVEE_TOKEN` 环境变量代替） |

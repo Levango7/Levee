@@ -60,6 +60,9 @@ var (
 	serveOptTLSCert string
 	serveOptTLSKey  string
 	serveOptToken   string
+	// serveOptTLSReloadInterval polls --tls-cert/--tls-key and swaps the served
+	// identity without closing listeners. <=0 disables the loop (restart-only).
+	serveOptTLSReloadInterval time.Duration
 	// serveOptHTTPClientCA enables HTTPS on the REST gateway with optional
 	// verified client certificates. Empty keeps the gateway plaintext.
 	serveOptHTTPClientCA string
@@ -182,6 +185,7 @@ func newServeCmd() *cobra.Command {
 	cmd.Flags().StringVar(&serveOptHTTPAddr, "http-addr", ":8080", "REST gateway listen address")
 	cmd.Flags().StringVar(&serveOptTLSCert, "tls-cert", "", "TLS certificate path (optional)")
 	cmd.Flags().StringVar(&serveOptTLSKey, "tls-key", "", "TLS key path (optional)")
+	cmd.Flags().DurationVar(&serveOptTLSReloadInterval, "tls-reload-interval", 0, "Poll interval for reloading --tls-cert/--tls-key without closing listeners; <=0 disables (restart-only rotation)")
 	cmd.Flags().StringVar(&serveOptHTTPClientCA, "http-client-ca", "", "CA bundle for REST gateway client certificates (optional; enables HTTPS on --http-addr using --tls-cert/--tls-key and verifies client certs when presented; a bearer token is still required for non-intake APIs unless --insecure)")
 	cmd.Flags().StringVar(&serveOptHTTPClientTrustDomain, "http-client-trust-domain", "levee", "SPIFFE trust domain required in a client certificate URI SAN (used with --http-client-ca)")
 	cmd.Flags().StringVar(&serveOptToken, "token", "", "Bearer token required from clients (empty = no auth)")

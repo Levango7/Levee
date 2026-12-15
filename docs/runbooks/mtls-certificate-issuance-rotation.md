@@ -114,8 +114,11 @@ curl -sS --cert opsmesh-client.pem --key opsmesh-client.key \
 ```
 
 启动预检：LEVEE 在加载服务端证书、OpsMesh 在加载客户端证书时会解析 leaf；已过期
-直接启动失败，剩余有效期不足 30 天会 WARN（含 `not_after` 与剩余天数）。预检不会
-热加载证书，过期前仍按第 6 节轮换并重启。
+直接启动失败，剩余有效期不足 30 天会 WARN（含 `not_after` 与剩余天数）。服务端证书
+可通过 `--tls-reload-interval` 热加载；未开启时按第 6 节轮换并重启。客户端证书仍需
+重启 OpsMesh。LEVEE 同时在 `/metrics` 暴露
+`levee_tls_cert_expiry_timestamp_seconds`（当前服务端证书的 NotAfter Unix 秒，0=未加载
+TLS），用于到期告警。
 
 负例验收：
 
@@ -126,8 +129,8 @@ curl -sS --cert opsmesh-client.pem --key opsmesh-client.key \
 
 ## 6. 轮换
 
-服务端**没有热加载**：TLS 材料在启动时读取，轮换后需要重启 LEVEE。按以下顺序做，
-避免中断：
+服务端证书可在 `--tls-reload-interval > 0` 时热加载（原子替换，加载失败保留旧证书）；
+客户端证书与客户端 CA 仍需要重启对应进程。按以下顺序做，避免中断：
 
 ### 6.1 客户端证书（OpsMesh）
 
@@ -140,10 +143,14 @@ curl -sS --cert opsmesh-client.pem --key opsmesh-client.key \
 ### 6.2 服务端证书（LEVEE）
 
 1. 用同一 DNS SAN 签发新服务端证书。
-2. 把新证书/私钥部署到 LEVEE，更新 `--tls-cert/--tls-key`，重启 LEVEE。
-3. 确认 OpsMesh 的 `--aiops-levee-tls-ca` 已包含签发新服务端证书的 CA；否则先同步
-   CA，再重启 LEVEE，避免重启后客户端校验失败。
-4. 重启后跑第 5 节握手与一次投递验证。
+2. 若 `--tls-reload-interval > 0`：把新证书/私钥原子替换到 `--tls-cert/--tls-key`
+   路径，等待一个轮询周期，确认 `levee_tls_cert_expiry_timestamp_seconds` 已变为
+   新证书的 NotAfter；不需要重启 LEVEE。加载失败会保留旧证书并打 WARN。
+3. 若签发新证书的 CA 变了：先让 OpsMesh 的 `--aiops-levee-tls-ca` 信任新旧
+   CA（bundle；该配置变更仍需重启 OpsMesh），再替换服务端证书；顺序反过来会
+   让客户端在轮换窗口内校验失败。
+4. 若未开启热加载：更新 `--tls-cert/--tls-key` 并重启 LEVEE。
+5. 跑第 5 节握手与一次投递验证。
 
 ### 6.3 客户端 CA 轮换
 
@@ -187,8 +194,9 @@ curl -sS --cert opsmesh-client.pem --key opsmesh-client.key \
 
 ## 9. 已知边界
 
-- 证书签发与轮换未自动化；本 runbook 是人工流程。
-- 无热加载：每次轮换都要重启 LEVEE。
+- 证书签发与 CA 轮换仍未自动化；本 runbook 是人工流程。
+- 服务端证书热加载是轮询文件替换，必须显式设置 `--tls-reload-interval > 0`；客户端
+  证书与客户端 CA 变更仍需要重启对应进程。
 - 无 CRL/OCSP；撤销依赖短期证书 + CA 轮换。
 - 实验室脚本 `scripts/mtls/gen-lab-certs.sh` 只生成自签名 CA 与 30 天测试证书，
   不得用于生产。

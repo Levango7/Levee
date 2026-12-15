@@ -1044,7 +1044,10 @@ func buildServeServerOpts(svcs serveServices, token string, namedTokens []grpc.T
 	// Nil/disabled verifier is a no-op option: AuthTokens.OIDC stays
 	// disabled and only static tokens are accepted.
 	serverOpts = append(serverOpts, grpc.WithAuthVerifier(oidcVerifier))
-	tlsCfg, err := loadTLSConfig(serveOptTLSCert, serveOptTLSKey)
+	tlsCfg, tlsReloader, err := loadReloadableTLSConfig(serveOptTLSCert, serveOptTLSKey)
+	if tlsReloader != nil {
+		tlsReloader.Start(serveOptTLSReloadInterval)
+	}
 	if err != nil {
 		return nil, nil, fmt.Errorf("load tls: %w", err)
 	}
