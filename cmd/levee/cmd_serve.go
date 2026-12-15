@@ -96,7 +96,10 @@ var (
 	serveOptAddr    string
 	serveOptTLSCert string
 	serveOptTLSKey  string
-	serveOptToken   string
+	// serveOptTLSReloadInterval polls --tls-cert/--tls-key and swaps the served
+	// identity without closing listeners. <=0 disables the loop (restart-only).
+	serveOptTLSReloadInterval time.Duration
+	serveOptToken             string
 	// serveOptHTTPClientCA enables HTTPS on the REST gateway with optional
 	// verified client certificates. Empty keeps the gateway plaintext.
 	serveOptHTTPClientCA string
@@ -219,6 +222,7 @@ func newServeCmd() *cobra.Command {
 	cmd.Flags().StringVar(&serveOptHTTPAddr, "http-addr", ":8080", "REST gateway listen address")
 	cmd.Flags().StringVar(&serveOptTLSCert, "tls-cert", "", "TLS certificate path (optional)")
 	cmd.Flags().StringVar(&serveOptTLSKey, "tls-key", "", "TLS key path (optional)")
+	cmd.Flags().DurationVar(&serveOptTLSReloadInterval, "tls-reload-interval", 0, "Poll interval for reloading --tls-cert/--tls-key without closing listeners; <=0 disables (restart-only rotation)")
 	cmd.Flags().StringVar(&serveOptHTTPClientCA, "http-client-ca", "", "CA bundle for REST gateway client certificates (optional; enables HTTPS on --http-addr using --tls-cert/--tls-key and verifies client certs when presented; a bearer token is still required for non-intake APIs unless --insecure)")
 	cmd.Flags().StringVar(&serveOptHTTPClientTrustDomain, "http-client-trust-domain", "levee", "SPIFFE trust domain required in a client certificate URI SAN (used with --http-client-ca)")
 	cmd.Flags().StringVar(&serveOptToken, "token", "", "Bearer token required from clients (empty = no auth)")
@@ -2102,9 +2106,12 @@ func buildServeServerOpts(svcs serveServices, token string, namedTokens []grpc.T
 	// Nil/disabled verifier is a no-op option: AuthTokens.OIDC stays
 	// disabled and only static tokens are accepted.
 	serverOpts = append(serverOpts, grpc.WithAuthVerifier(oidcVerifier))
-	tlsCfg, err := loadTLSConfig(serveOptTLSCert, serveOptTLSKey)
+	tlsCfg, tlsReloader, err := loadReloadableTLSConfig(serveOptTLSCert, serveOptTLSKey)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load tls: %w", err)
+	}
+	if tlsReloader != nil {
+		tlsReloader.Start(serveOptTLSReloadInterval)
 	}
 	if tlsCfg != nil {
 		serverOpts = append(serverOpts, grpc.WithTLS(tlsCfg))
@@ -2312,37 +2319,6 @@ func (r *serveCredentialResolver) ResolveTargetCredential(ctx context.Context, r
 		return nil, err
 	}
 	return out, nil
-}
-
-// loadTLSConfig reads the cert/key pair and returns a *tls.Config suitable for
-// grpc.WithTLS. When both paths are empty it returns (nil, nil) to keep the
-// server in plaintext mode. Supplying only one of the two is an error.
-func loadTLSConfig(certPath, keyPath string) (*tls.Config, error) {
-	if certPath == "" && keyPath == "" {
-		return nil, nil
-	}
-	if certPath == "" || keyPath == "" {
-		return nil, errors.New("tls-cert and tls-key must both be supplied together")
-	}
-	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
-	if err != nil {
-		return nil, fmt.Errorf("load x509 key pair: %w", err)
-	}
-	leaf, err := x509.ParseCertificate(cert.Certificate[0])
-	if err != nil {
-		return nil, fmt.Errorf("parse server certificate: %w", err)
-	}
-	cert.Leaf = leaf
-	now := time.Now().UTC()
-	if !leaf.NotAfter.After(now) {
-		return nil, fmt.Errorf("server TLS certificate expired at %s", leaf.NotAfter.UTC().Format(time.RFC3339))
-	}
-	if leaf.NotAfter.Before(now.Add(30 * 24 * time.Hour)) {
-		log.Warn("server TLS certificate expires within 30 days",
-			"not_after", leaf.NotAfter.UTC().Format(time.RFC3339),
-			"days_left", int(leaf.NotAfter.Sub(now).Hours()/24))
-	}
-	return &tls.Config{Certificates: []tls.Certificate{cert}}, nil
 }
 
 // gatewayTLSConfig enables HTTPS on the REST gateway when --http-client-ca is
