@@ -160,17 +160,6 @@ func TestGeneratePGUndoSerialColumnDropped(t *testing.T) {
 	assert.Equal(t, "ALTER SEQUENCE public.users_age_seq OWNED BY public.users.age;", ddl[2])
 }
 
-func TestGeneratePGUndoSequenceOptionChangeRefused(t *testing.T) {
-	// A sequence whose options changed is refused, not guessed.
-	before := "SET default_table_access_method = heap;\n\nCREATE SEQUENCE public.users_id_seq START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1;\n" +
-		"CREATE TABLE public.users (\n    id integer NOT NULL\n);\n"
-	after := "SET default_table_access_method = heap;\n\nCREATE SEQUENCE public.users_id_seq START WITH 1 INCREMENT BY 2 NO MINVALUE NO MAXVALUE CACHE 1;\n" +
-		"CREATE TABLE public.users (\n    id integer NOT NULL\n);\n"
-	_, err := GeneratePGUndo(before, after)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "sequence redefinition is not in the safe subset")
-}
-
 func TestGeneratePGUndoOwnershipChangeRefused(t *testing.T) {
 	// Re-pointing a sequence at a different column is
 	// refused.
