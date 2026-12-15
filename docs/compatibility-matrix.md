@@ -48,5 +48,5 @@ levee capabilities db01.prod --json
 
 - WinRM 通道存在，不代表 `file/pkg/svc/user/shell` 自动支持 Windows；JSON 中这些动作的 Windows 栏均为 `unsupported`。
 - apk 已有真实实现，不再只是注释；探测顺序仍为 apt→dnf→yum→apk。
-- PG DDL 与行恢复已有真实单实例证据；plain IDENTITY、表组跨表 FK、纯 DML 的整表基线恢复、混合 DDL+DML 按表恢复、分区树整树恢复、就地 undo（列/索引/约束/拥有序列增删、所有权附着/分离、非空与默认值修改子集）、库级一致性快照（整库单 pg_dump 一致点、缺失库重建、逐字节校验）、实验室级 HA 接管（REAL_PG_HA_REPLAY：流复制双实例、停主促备、升主节点恢复、只读 standby 拒绝）已覆盖。自定义 IDENTITY 序列选项、约束/序列/所有权重定义、列类型改动、列重命名、用户触发器/入向级联副作用仍不在范围；**生产 HA 验收**仍需真实生产 HA 集群、凭据与变更窗口，属外部阻塞（见 `docs/blocked-items.md` D-5 行），本仓不声称已做生产证明。
+- PG DDL 与行恢复已有真实单实例证据；plain IDENTITY、表组跨表 FK、纯 DML 的整表基线恢复、混合 DDL+DML 按表恢复、分区树整树恢复、就地 undo（列/索引/约束/拥有序列增删、所有权附着/分离、非空与默认值修改子集、序列选项修改 INCREMENT/MINVALUE/MAXVALUE/CACHE/CYCLE）、库级一致性快照（整库单 pg_dump 一致点、缺失库重建、逐字节校验）、实验室级 HA 接管（REAL_PG_HA_REPLAY：流复制双实例、停主促备、升主节点恢复、只读 standby 拒绝）已覆盖。自定义 IDENTITY 序列选项、约束/所有权重定义、序列 START WITH 改动、列类型改动、列重命名、用户触发器/入向级联副作用仍不在范围；**生产 HA 验收**仍需真实生产 HA 集群、凭据与变更窗口，属外部阻塞（见 `docs/blocked-items.md` D-5 行），本仓不声称已做生产证明。
 - MySQL `replica_switch` 已有三容器真实拓扑证据，但只覆盖已提升新主的默认 GTID 通道改指向；自动选主/提升、旧主 fencing、双主防护和生产 HA 仍未验证。
