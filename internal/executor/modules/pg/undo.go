@@ -9,11 +9,11 @@ package pg
 //
 // The generator is pure computation: it touches no database. It
 // is fail-closed by design — only the column add/drop, index
-// add/drop, constraint add/drop, owned-sequence add/drop,
-// ownership attach/detach, trigger definition add/drop and the
-// in-place column nullability/default subsets are inverted;
-// anything else (column renames, column type changes,
-// constraint, index, ownership or trigger redefinition, trigger
+// add/drop, constraint add/drop/redefinition, owned-sequence
+// add/drop, ownership attach/detach, trigger definition
+// add/drop and the in-place column nullability/default subsets
+// are inverted; anything else (column renames, column type
+// changes, index, ownership or trigger redefinition, trigger
 // function add/drop/redefinition, sequence option changes,
 // partitions, table-level changes, other ALTER/DROP statements)
 // is refused, never guessed. A reverse ALTER that silently
@@ -129,11 +129,7 @@ func GeneratePGUndo(before, after string) ([]string, error) {
 	}
 	addAll(&ddl, created)
 	addAll(&ddl, addDroppedColumns(beforeDump.cols, afterDump.cols, table))
-	added, err := addDroppedConstraints(beforeDump.cons, afterDump.cons)
-	if err != nil {
-		return nil, err
-	}
-	addAll(&ddl, added)
+	addAll(&ddl, addDroppedConstraints(beforeDump.cons, afterDump.cons))
 	recreated, err := recreateDroppedIndexes(beforeDump.idx, afterDump.idx)
 	if err != nil {
 		return nil, err
@@ -162,11 +158,18 @@ func addAll(dst *[]string, src []string) {
 }
 
 // dropAddedConstraints emits DROP for constraints present
-// only in after.
+// only in after, and for constraints present in both but
+// redefined (the after definition is dropped so the before
+// definition can be re-added in the recreation phase).
 func dropAddedConstraints(before, after map[string]string, table string) []string {
 	var ddl []string
-	for name := range after {
-		if _, ok := before[name]; !ok {
+	for name, stmt := range after {
+		beforeStmt, ok := before[name]
+		if !ok {
+			ddl = append(ddl, fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT %s;", table, name))
+			continue
+		}
+		if normalizeDumpText(beforeStmt) != normalizeDumpText(stmt) {
 			ddl = append(ddl, fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT %s;", table, name))
 		}
 	}
@@ -280,21 +283,18 @@ func addDroppedColumns(beforeCols, afterCols map[string]string, table string) []
 }
 
 // addDroppedConstraints emits ADD CONSTRAINT for constraints
-// present only in before, with the before statement; a
-// redefined constraint is refused.
-func addDroppedConstraints(beforeCons, afterCons map[string]string) ([]string, error) {
+// present only in before, and for constraints present in
+// both but redefined, in both cases with the before statement.
+func addDroppedConstraints(beforeCons, afterCons map[string]string) []string {
 	var ddl []string
 	for name, stmt := range beforeCons {
 		afterStmt, ok := afterCons[name]
-		if !ok {
-			ddl = append(ddl, ensureTerm(stmt))
+		if ok && normalizeDumpText(stmt) == normalizeDumpText(afterStmt) {
 			continue
 		}
-		if normalizeDumpText(stmt) != normalizeDumpText(afterStmt) {
-			return nil, fmt.Errorf("pg.schema_undo: constraint %q changed (%q -> %q); constraint redefinition is not in the safe subset — author the undo manually", name, stmt, afterStmt)
-		}
+		ddl = append(ddl, ensureTerm(stmt))
 	}
-	return ddl, nil
+	return ddl
 }
 
 // recreateDroppedIndexes emits CREATE INDEX for indexes
