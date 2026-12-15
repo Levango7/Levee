@@ -355,6 +355,17 @@ func (s *AlertService) recordAlert(a *alert.Alert) {
 	s.alerts[a.ID] = a
 }
 
+// LookupAlert returns the stored alert with the given id, or nil when it is
+// unknown. It is the in-process lookup behind conversation.AlertLookup: the
+// conversation engine reads the alert's labels to obtain a diagnosis target
+// (diagnosis.TargetFromAlert). The gRPC read surface keeps its own
+// authorization in GetAlertStatus; callers that expose the result to a user
+// must apply the same environment visibility rule themselves (see
+// handleConversationNewSession in rest.go).
+func (s *AlertService) LookupAlert(id string) *alert.Alert {
+	return s.lookupAlert(id)
+}
+
 // lookupAlert returns the alert with the given id, or nil when not found.
 // It checks the in-memory ring first, then the gateway's RecentAlerts.
 func (s *AlertService) lookupAlert(id string) *alert.Alert {

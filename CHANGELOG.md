@@ -4,6 +4,41 @@
 
 ## [Unreleased]
 
+### 测试（OpsMesh down：真实 connection refused 后恢复补投）
+
+- 新增 `TestReportOpsMeshResultOutboxConnectionRefusedThenSweepDelivers`：ChangeResolution 投递先打到已关闭的 localhost 端口，断言 outbox 保持 `pending`、`attempts=1`、`last_error` 可见；同端口重新绑定真实 HTTP server 后，sweep 恰好投递一次，已投递行不重投。
+- 边界：这覆盖“OpsMesh 不可达 → 恢复”的自动化证据；OpsMesh 进程停机后告警仍显示未解决/待回传的两仓人工演练仍未做，不宣称 `JOINT-P0-EXIT` 全闭合。
+
+### 修复（D-7：preflight EXPLAIN 结构化解析 + 探针谓词失真修正）
+
+- 新增 `internal/executor/preflight` 包：把 MySQL / PostgreSQL 的 EXPLAIN 输出解析为统一结构化报告（`Report{engine,notice,tables[{table,row_estimate,row_estimate_source,plan[...]}]}`）。`row_estimate` 在 MySQL `NULL` 或 PostgreSQL `reltuples = -1`（未分析）时为 `null`，不把未知报成 0。
+- 探针改为机器可读计划：MySQL `EXPLAIN FORMAT=JSON`（`mysql -N -B -r` 保留 JSON 换行，新增 `runMysqlReadRaw`），PostgreSQL `EXPLAIN (FORMAT JSON)`；每表前输出 `LEVEE_PREFLIGHT_TABLE` 哨兵行，解析器据此拆分多表输出（MySQL 递归收集表节点，PG 递归解析计划树含子节点）。
+- 输出格式：stdout 首行为估算声明（`-- levee.preflight: EXPLAIN rows = optimizer ESTIMATE; row_estimate = catalog estimate; NOT measured lock time`），随后保留原始客户端输出，末尾附单行 `-- levee.preflight.structured: <JSON>`。此前声明只写在 SQL 注释里，客户端并不回显，实际输出无任何自述——现已真正落到 stdout。
+- **修掉探针失真**：原 `WHERE 1=0`（MySQL）/ `WHERE false`（PG）会被优化器剪枝成 `Impossible WHERE` / `Result + One-Time Filter: false`（已在 MySQL 8.4 / PostgreSQL 18 实测），原输出根本不含表计划；现改为无谓词 `EXPLAIN SELECT *`（EXPLAIN 不执行语句，只读性不变）。
+- 解析失败 fail-closed：输出不可拆分、JSON 非法、缺表计划节点、行数估计非整数一律报错，不输出空计划。输出仍只作 run 证据（step stdout），不进 plan 制品 / `plan_hash`。
+- 测试：`internal/executor/preflight` 单测（两引擎真实形态夹具、嵌套计划、null 估计、fail-closed 用例、`Attach` 头/JSON）；`internal/executor/modules/mysql` 与 `pg` 的 preflight 单测更新（断言新 SQL 且不含旧谓词、解析结果、不可解析即报错）。
+- 文档：`docs/blocked-items.md` D-7 更新剩余项为「自动 pre-apply hook + 国产库取证」。
+
+### 修复（E-6：conversation 告警驱动自动诊断闭环）
+
+- 告警→target 映射契约导出为 `diagnosis.TargetFromAlert`（`internal/diagnosis/engine.go`，labels 依次取 `instance`/`host`/`node`/`target`），`DiagnoseFromAlert` 与 conversation 共用同一提取函数。
+- `internal/conversation/engine.go` 新增 `AlertLookup` 接口与 `DiagnoseGate` 配置。`NewSessionFromAlert` 现在在诊断引擎与 `AlertLookup` 均装配时：按告警标签取 target → 经 `DiagnoseGate` 授权 → 同步 `DiagnoseFromAlert` → 存 `DiagnosisID` → 驱动 recommend 进入 `StateReviewing`（追加助手摘要消息）。查不到告警、告警无 target 标签、门禁拒绝时一律留在 `StateDiagnosing` 并把原因写入系统消息，绝不编造 target；操作员仍可用 `/diagnose <target>`。
+- 安全边界：serve 把 `DiagnosisService.GateConversationDiagnose`（与 Diagnose RPC 同一 target→environment `apply` 门禁）接为 `DiagnoseGate`，`/diagnose <target>` 与告警自动诊断同受该门禁约束；REST `POST /conversation/sessions` 在 `alert_id` 路径上按告警所属环境做 `view` 可见性判定（不可见 403）。
+- 接线：`cmd/levee/cmd_serve.go` 的 `newServeConvEngine` 接收 `diagEngine`/`alertSvc`/`diagSvc`；`AlertService.LookupAlert` 导出为进程内查询（gRPC 读面仍走 `GetAlertStatus` 授权）。CLI `converse --alert` 无告警存储，保持半自动（`StateDiagnosing`）。
+- 测试：`internal/conversation/engine_test.go` 新增 6 例（标签命中自动诊断 / 无标签 / 查无告警 / 门禁拒绝 / 建议失败 / `/diagnose` 门禁）；`internal/grpc/diagnosis_service_authz_test.go` 门禁同源、`internal/grpc/conversation_policy_test.go` 告警环境可见性、`internal/grpc/alert_service_test.go` `LookupAlert`。
+- 文档：`docs/blocked-items.md` E-6 移入「已交付、不再登记」段（搁置表 19 → 18 项，E=5 → 4），`scripts/check_blocked_items.py` 计数注释同步更新为 18。
+
+### 修复（D-12：`shell.script` 支持 Windows/WinRM 目标）
+
+- `internal/executor/modules/shell/shell.go` 的 `execScript` 此前硬编码 `/tmp/levee-shell-<rand>.sh` + `chmod +x && sh`，在 WinRM 目标上必失败。现按 `Target.Type()` 分流：`winrm` 目标上传 `C:\Windows\Temp\levee-shell-<rand>.ps1`，以 `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File` 执行、`del /q` 清理；POSIX 目标（ssh/local）行为不变。
+- 解释器裁决：**PowerShell**（WinRM 原生解释器）。边界：判定依据是通道类型 `winrm` 而非 OS 探测，ssh 到 Windows 的目标仍走 POSIX 路径；`shell.exec` 行为不变。
+- 测试：`internal/executor/modules/shell/shell_test.go` 新增 `TestScriptWindowsTargetUsesPowerShell` 与 `TestScriptPOSIXTargetUnchanged`。
+- 文档：`docs/blocked-items.md` D-12 移入「已交付、不再登记」段（搁置表 20 → 19 项）；README / product-positioning 的代码规模数字由 docgen 同步刷新。
+
+### 文档（blocked-items 账本卫生：移出已解决的 D-8 / D-9 / D-11）
+
+- 按文件头「每完成一项就从本清单移除」的口径，把已解决的三项从搁置表移入「已交付、不再登记（防混淆）」段：D-8（存量部署 keyed 迁移，2026-11-23 算法维 + key epoch 维已解决）、D-9（通道配置面脱节，2026-11-28 闭环）、D-11（`audit.export_format` / `credential.storage`，2026-11-23 已交付）。搁置表 23 → 20 项（A=5 B=0 C=3 D=6 E=5 F=1 G=0），`scripts/check_blocked_items.py` 的计数注释同步更新为 20。无代码改动。
+
 ### 修复（D-5 PG 第九刀：实验室级 HA 接管回放）
 
 - 此前所有 PG 恢复回放证据都是单实例的（`docs/pg-schema-restore-2026-11.md` §10 明示「不是生产集群、HA 接管或行数据一致性证明」）。本刀补上实验室级 HA 接管证据：一次性容器内起 primary + standby 双实例流复制（primary 占 5432、standby 占 5433，无编排/云依赖），`scripts/replay_pg_schema.py --suite pg-ha` 驱动 `TestRealPostgresHAReplay`。
