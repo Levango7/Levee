@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,10 +22,11 @@ import (
 // schemaFake is a tiny MySQL target: it knows whether users exists, returns
 // canonical SHOW CREATE output, and records the CREATE that restores it.
 type schemaFake struct {
-	mu     sync.Mutex
-	exists bool
-	ddl    string
-	execs  []string
+	mu       sync.Mutex
+	exists   bool
+	ddl      string
+	execs    []string
+	commands []string
 }
 
 type schemaChannel struct{ fake *schemaFake }
@@ -40,6 +42,7 @@ func (c *schemaChannel) Download(context.Context, string) (io.Reader, error) {
 func (c *schemaChannel) Exec(_ context.Context, cmd string) (*channel.ExecResult, error) {
 	c.fake.mu.Lock()
 	defer c.fake.mu.Unlock()
+	c.fake.commands = append(c.fake.commands, cmd)
 	lines := strings.Split(cmd, "\n")
 	if len(lines) != 3 {
 		return &channel.ExecResult{ExitCode: 127, Stderr: "unexpected command"}, nil
@@ -93,6 +96,12 @@ func newSchemaSnapshotter(t *testing.T, fake *schemaFake) *remoteSnapshotter {
 	mgr, err := rollback.NewSnapshotManager(snapshotStore)
 	require.NoError(t, err)
 	return newRemoteSnapshotter(rx, mgr, "chg-schema")
+}
+
+func addSchemaInventoryTarget(rx *runExec, host string) {
+	other := *rx.targets["web1"]
+	other.Hostname = host
+	rx.targets[host] = &other
 }
 
 func schemaStep(sql string) plan.PlanStep {
@@ -149,10 +158,22 @@ func TestSnapshotterSchemaUndoInPlace(t *testing.T) {
 	fake := &schemaFake{exists: true, ddl: before}
 	s := newSchemaSnapshotter(t, fake)
 	step := schemaStep("ALTER TABLE users DROP COLUMN name, ADD COLUMN age int NOT NULL")
+	step.Args["host"] = "db"
+	step.Args["port"] = "3307"
+	step.Args["database"] = "demo"
+	step.Args["user"] = "levee"
 
 	require.NoError(t, s.CaptureForStep(context.Background(), "run-apply", "web1", step))
 	fake.ddl = after
 	require.NoError(t, s.CaptureAfterForStep(context.Background(), "run-apply", "web1", step))
+
+	// A later after-snapshot for another target is a poison pill: selecting
+	// the globally newest step snapshot would generate undo from the wrong DDL.
+	addSchemaInventoryTarget(s.rx, "web2")
+	time.Sleep(10 * time.Millisecond)
+	fake.ddl = "CREATE TABLE `users` (\n  `id` int NOT NULL,\n  `wrong_target_column` int\n)"
+	require.NoError(t, s.CaptureAfterForStep(context.Background(), "run-apply", "web2", step))
+	fake.ddl = after
 
 	require.NoError(t, s.RestoreForStep(context.Background(), "run-rollback", "web1", step))
 
@@ -164,6 +185,13 @@ func TestSnapshotterSchemaUndoInPlace(t *testing.T) {
 		"the dropped column must be re-added")
 	assert.Equal(t, 0, countExactSQL(fake, "CREATE TABLE `users`"),
 		"a present table is reverted in place, not rebuilt")
+	require.NotEmpty(t, fake.commands)
+	for _, cmd := range fake.commands {
+		assert.Contains(t, cmd, " -h db -P 3307 -u levee demo\n",
+			"capture, existence probe and undo must all use the plan's database connection")
+	}
+	assert.Equal(t, 1, countSQL(fake, "table_schema = DATABASE() AND table_name = 'users'"),
+		"catalog values must be SQL string literals, not backtick-quoted identifiers")
 }
 
 func TestSnapshotterCaptureAfterIsNoOpForNonSnapshotSteps(t *testing.T) {

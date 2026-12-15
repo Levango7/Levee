@@ -1,0 +1,21 @@
+name: orders-schema
+version: "1.0"
+description: 为遗留订单表增加灰度列并演示 schema 回滚
+target:
+  type: host
+  hosts: ["127.0.0.1"]
+approval:
+  level: high
+  approvers: [alice, bob]
+steps:
+  - name: add-rollout-column
+    action: mysql.query
+    args:
+      # The SSH target and MySQL server are separate containers. Without an
+      # explicit host the module connects to the SSH target itself.
+      host: db
+      port: "3306"
+      database: demo
+      sql: "ALTER TABLE orders_legacy ADD COLUMN rollout_batch VARCHAR(32) NULL;"
+    rollback:
+      strategy: snapshot

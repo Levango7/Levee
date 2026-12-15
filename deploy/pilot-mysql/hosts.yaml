@@ -1,0 +1,10 @@
+groups:
+  - name: db
+targets:
+  - address: 127.0.0.1
+    port: 2222
+    channel_type: ssh
+    credential_ref: demo-ssh
+    group: db
+    labels:
+      env: staging

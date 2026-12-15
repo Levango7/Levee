@@ -1,0 +1,30 @@
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DEMO_DB_ROOT_PASSWORD:?}
+      MYSQL_DATABASE: demo
+    ports:
+      - "127.0.0.1:3306:3306"
+    healthcheck:
+      # The image's temporary init server is socket-only. Probe the real TCP
+      # listener so target seeding cannot start against that temporary server.
+      test: ["CMD", "mysqladmin", "ping", "--protocol=TCP", "-h", "127.0.0.1", "-uroot", "-p$${DEMO_DB_ROOT_PASSWORD}"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  target:
+    build:
+      context: .
+      dockerfile: target.Dockerfile
+    environment:
+      DEMO_DB_ROOT_PASSWORD: ${DEMO_DB_ROOT_PASSWORD:?}
+      DEMO_SSH_PASSWORD: ${DEMO_SSH_PASSWORD:?}
+    ports:
+      - "127.0.0.1:2222:22"
+    volumes:
+      - ./seed.sql:/demo-seed/seed.sql:ro
+    depends_on:
+      db:
+        condition: service_healthy

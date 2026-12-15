@@ -52,10 +52,7 @@ func (m *Module) schemaRestore(ctx context.Context, input executor.ModuleInput) 
 	// Existence is checked server-side. An existing table is NEVER replaced:
 	// its data and its post-failure definition are both outside this action's
 	// authority. The operator must inspect that state instead.
-	_, tableName := sqlguard.SplitQualifier(table)
-	existsSQL := fmt.Sprintf("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = %s AND table_name = %s",
-		schemaRestoreSchemaExpr(table), quoteSQLString(tableName))
-	probe, err := runMysqlRead(ctx, input.Channel, conn, existsSQL)
+	probe, err := runMysqlRead(ctx, input.Channel, conn, ExistenceProbe(table))
 	if err != nil {
 		return nil, fmt.Errorf("mysql.schema_restore: existence check: %w", err)
 	}
@@ -139,6 +136,15 @@ func decodeMySQLOutputEscapes(snapshot string) string {
 		}
 	}
 	return out.String()
+}
+
+// ExistenceProbe renders the catalog lookup shared by whole-table recovery
+// and the wiring layer's in-place-undo decision. Catalog values are string
+// literals, not backtick-quoted identifiers.
+func ExistenceProbe(table string) string {
+	_, tableName := sqlguard.SplitQualifier(table)
+	return fmt.Sprintf("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = %s AND table_name = %s",
+		schemaRestoreSchemaExpr(table), quoteSQLString(tableName))
 }
 
 // schemaRestoreSchemaExpr resolves the database half of a possibly qualified
