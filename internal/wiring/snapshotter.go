@@ -325,7 +325,7 @@ func (s *remoteSnapshotter) pgExistingTables(ctx context.Context, ch channel.Cha
 		if !ok {
 			continue
 		}
-		present, err := s.pgTableExists(ctx, ch, targetDesc, table)
+		present, err := s.pgTableExists(ctx, ch, targetDesc, step.Args, table)
 		if err != nil {
 			return nil, fmt.Errorf("probe PostgreSQL schema %q existence on %q: %w", table, target, err)
 		}
@@ -357,7 +357,7 @@ func (s *remoteSnapshotter) restorePayloads(ctx context.Context, ch channel.Chan
 				// generated undo (pg.schema_undo_apply) from
 				// the before/after pair, rather than refusing
 				// as a whole-table restore would.
-				if err := s.undoPGSchema(ctx, ch, targetDesc, step, table, content); err != nil {
+				if err := s.undoPGSchema(ctx, ch, targetDesc, target, step, table, content); err != nil {
 					return fmt.Errorf("undo PostgreSQL schema %q on %q: %w", table, target, err)
 				}
 				continue
@@ -377,7 +377,7 @@ func (s *remoteSnapshotter) restorePayloads(ctx context.Context, ch channel.Chan
 			continue
 		}
 		if table, ok := strings.CutPrefix(origPath, mysqlSchemaPayloadPrefix); ok {
-			exists, err := s.mysqlTableExists(ctx, ch, targetDesc, table)
+			exists, err := s.mysqlTableExists(ctx, ch, targetDesc, step.Args, table)
 			if err != nil {
 				return fmt.Errorf("probe schema %q existence on %q: %w", table, target, err)
 			}
@@ -386,7 +386,7 @@ func (s *remoteSnapshotter) restorePayloads(ctx context.Context, ch channel.Chan
 				// place. Revert it with the generated undo (mysql.schema_undo)
 				// from the before/after pair, rather than refusing as a
 				// whole-table restore would.
-				if err := s.undoMySQLSchema(ctx, ch, targetDesc, step, table, content); err != nil {
+				if err := s.undoMySQLSchema(ctx, ch, targetDesc, target, step, table, content); err != nil {
 					return fmt.Errorf("undo schema %q on %q: %w", table, target, err)
 				}
 				continue
@@ -416,18 +416,9 @@ func (s *remoteSnapshotter) restorePayloads(ctx context.Context, ch channel.Chan
 // probe is read-only; a non-zero count means the table is still
 // present (the change altered it in place), which selects the
 // in-place undo path over whole-table restore.
-func (s *remoteSnapshotter) mysqlTableExists(ctx context.Context, ch channel.Channel, targetDesc channel.Target, table string) (bool, error) {
-	schema, name := sqlguard.SplitQualifier(table)
-	schemaExpr := "DATABASE()"
-	if schema != "" {
-		schemaExpr = "`" + strings.ReplaceAll(schema, "`", "``") + "`"
-	}
-	// The table name arrived via sqlguard.TableList (no backticks
-	// possible); backtick-quoting is belt-and-braces.
-	probe := fmt.Sprintf("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = %s AND table_name = `%s`",
-		schemaExpr, strings.ReplaceAll(name, "`", "``"))
-	args := cloneStepArgs(map[string]any{})
-	args["sql"] = probe
+func (s *remoteSnapshotter) mysqlTableExists(ctx context.Context, ch channel.Channel, targetDesc channel.Target, stepArgs map[string]any, table string) (bool, error) {
+	args := cloneStepArgs(stepArgs)
+	args["sql"] = mysql.ExistenceProbe(table)
 	out, err := mysql.New().Execute(ctx, "query", executor.ModuleInput{
 		Action: "query", Args: args, Target: targetDesc, Channel: ch,
 	})
@@ -449,8 +440,8 @@ func (s *remoteSnapshotter) mysqlTableExists(ctx context.Context, ch channel.Cha
 // pair (mysql.schema_undo) and executing them. It is the
 // rollback path for a table that still exists; a table that no
 // longer exists is rebuilt whole by schema_restore instead.
-func (s *remoteSnapshotter) undoMySQLSchema(ctx context.Context, ch channel.Channel, targetDesc channel.Target, step plan.PlanStep, table, beforeContent string) error {
-	afterContent, err := s.loadAfterSchema(ctx, step, table, mysqlSchemaPayloadPrefix)
+func (s *remoteSnapshotter) undoMySQLSchema(ctx context.Context, ch channel.Channel, targetDesc channel.Target, target string, step plan.PlanStep, table, beforeContent string) error {
+	afterContent, err := s.loadAfterSchema(ctx, target, step, table, mysqlSchemaPayloadPrefix)
 	if err != nil {
 		return err
 	}
@@ -490,17 +481,17 @@ func (s *remoteSnapshotter) undoMySQLSchema(ctx context.Context, ch channel.Chan
 	}
 	log.Info("mysql schema undone",
 		"change_id", s.key,
-		"target", targetDesc.Host,
+		"target", target,
 		"step", step.Name,
 		"table", table)
 	return nil
 }
 
 // loadAfterSchema reads the after-phase snapshot captured by
-// CaptureAfterForStep for the same step, and returns the stored
-// definition of table.
-func (s *remoteSnapshotter) loadAfterSchema(ctx context.Context, step plan.PlanStep, table, prefix string) (string, error) {
-	snaps, err := s.mgr.Store().List(ctx, s.key, "")
+// CaptureAfterForStep for the same target and step, and returns the stored
+// definition of table. Another target's later DDL is never a valid undo basis.
+func (s *remoteSnapshotter) loadAfterSchema(ctx context.Context, target string, step plan.PlanStep, table, prefix string) (string, error) {
+	snaps, err := s.mgr.Store().List(ctx, s.key, target)
 	if err != nil {
 		return "", fmt.Errorf("list after-snapshots: %w", err)
 	}
@@ -510,7 +501,7 @@ func (s *remoteSnapshotter) loadAfterSchema(ctx context.Context, step plan.PlanS
 		return name == step.Name && phase == "after"
 	})
 	if snap == nil {
-		return "", fmt.Errorf("no post-apply snapshot for step %q — the after-state was not captured; author the undo manually", step.Name)
+		return "", fmt.Errorf("no post-apply snapshot for step %q on %q — the after-state was not captured; author the undo manually", step.Name, target)
 	}
 	payloads, err := rollback.ReadSnapshotPayloads(snap.Path)
 	if err != nil {
@@ -527,8 +518,8 @@ func (s *remoteSnapshotter) loadAfterSchema(ctx context.Context, step plan.PlanS
 // read-only; a "t" answer means the relation is still present (the
 // change altered it in place), which selects the in-place undo path
 // over whole-relation restore.
-func (s *remoteSnapshotter) pgTableExists(ctx context.Context, ch channel.Channel, targetDesc channel.Target, table string) (bool, error) {
-	args := cloneStepArgs(map[string]any{})
+func (s *remoteSnapshotter) pgTableExists(ctx context.Context, ch channel.Channel, targetDesc channel.Target, stepArgs map[string]any, table string) (bool, error) {
+	args := cloneStepArgs(stepArgs)
 	args["sql"] = pg.ExistenceProbe(table)
 	out, err := pg.New().Execute(ctx, "query", executor.ModuleInput{
 		Action: "query", Args: args, Target: targetDesc, Channel: ch,
@@ -547,8 +538,8 @@ func (s *remoteSnapshotter) pgTableExists(ctx context.Context, ch channel.Channe
 // (pg.schema_undo_apply) and executing it in one transaction. It is
 // the rollback path for a relation that still exists; a relation
 // that no longer exists is rebuilt whole by schema_restore instead.
-func (s *remoteSnapshotter) undoPGSchema(ctx context.Context, ch channel.Channel, targetDesc channel.Target, step plan.PlanStep, table, beforeContent string) error {
-	afterContent, err := s.loadAfterSchema(ctx, step, table, pgSchemaPayloadPrefix)
+func (s *remoteSnapshotter) undoPGSchema(ctx context.Context, ch channel.Channel, targetDesc channel.Target, target string, step plan.PlanStep, table, beforeContent string) error {
+	afterContent, err := s.loadAfterSchema(ctx, target, step, table, pgSchemaPayloadPrefix)
 	if err != nil {
 		return err
 	}

@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -55,26 +57,118 @@ func TestSecretAddCmdFlags(t *testing.T) {
 	addCmd := findSubCmd(cmd, "add")
 	require.NotNil(t, addCmd)
 
-	for _, name := range []string{"name", "type", "value"} {
+	for _, name := range []string{"name", "type", "value", "value-stdin"} {
 		f := addCmd.Flags().Lookup(name)
 		require.NotNil(t, f, "secret add should have --%s flag", name)
 	}
 
-	// name and value are required.
+	// name is required; the value sources are validated by RunE.
 	nameFlag := addCmd.Flags().Lookup("name")
 	require.NotNil(t, nameFlag)
 	_, nameRequired := nameFlag.Annotations[cobra.BashCompOneRequiredFlag]
 	assert.True(t, nameRequired, "--name flag should be required")
 
-	valueFlag := addCmd.Flags().Lookup("value")
-	require.NotNil(t, valueFlag)
-	_, valueRequired := valueFlag.Annotations[cobra.BashCompOneRequiredFlag]
-	assert.True(t, valueRequired, "--value flag should be required")
+	for _, name := range []string{"type", "value", "value-stdin"} {
+		flag := addCmd.Flags().Lookup(name)
+		require.NotNil(t, flag)
+		_, required := flag.Annotations[cobra.BashCompOneRequiredFlag]
+		assert.False(t, required, "--%s flag should not be required", name)
+	}
 
 	// type has default.
 	typeFlag := addCmd.Flags().Lookup("type")
 	require.NotNil(t, typeFlag)
 	assert.Equal(t, "ssh_password", typeFlag.DefValue, "--type flag should default to ssh_password")
+
+	valueStdinFlag := addCmd.Flags().Lookup("value-stdin")
+	require.NotNil(t, valueStdinFlag)
+	assert.Equal(t, "bool", valueStdinFlag.Value.Type())
+	assert.Equal(t, "false", valueStdinFlag.DefValue)
+}
+
+func newSecretAddPlaintextTestCmd(t *testing.T, stdin string) *cobra.Command {
+	t.Helper()
+	previousName := secretAddOptName
+	previousType := secretAddOptType
+	previousValue := secretAddOptValue
+	previousValueStdin := secretAddOptValueStdin
+	t.Cleanup(func() {
+		secretAddOptName = previousName
+		secretAddOptType = previousType
+		secretAddOptValue = previousValue
+		secretAddOptValueStdin = previousValueStdin
+	})
+
+	cmd := newSecretAddCmd()
+	cmd.SetIn(strings.NewReader(stdin))
+	return cmd
+}
+
+func TestSecretAddRejectsMissingValueSource(t *testing.T) {
+	cmd := newSecretAddPlaintextTestCmd(t, "")
+
+	err := runSecretAdd(cmd, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "exactly one of --value or --value-stdin")
+	assert.NotContains(t, err.Error(), "open credential store")
+}
+
+func TestSecretAddRejectsBothValueSources(t *testing.T) {
+	cmd := newSecretAddPlaintextTestCmd(t, "fake stdin value")
+	require.NoError(t, cmd.Flags().Set("value", "fake literal value"))
+	require.NoError(t, cmd.Flags().Set("value-stdin", "true"))
+
+	err := runSecretAdd(cmd, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "exactly one of --value or --value-stdin")
+	assert.NotContains(t, err.Error(), "open credential store")
+	assert.NotContains(t, err.Error(), "fake literal value")
+}
+
+func TestSecretAddPlaintextLiteralUnchanged(t *testing.T) {
+	const fakeValue = " fake literal value \r\n"
+	cmd := newSecretAddPlaintextTestCmd(t, "unused fake stdin value")
+	require.NoError(t, cmd.Flags().Set("value", fakeValue))
+
+	plaintext, err := secretAddPlaintext(cmd)
+	require.NoError(t, err)
+	assert.Equal(t, []byte(fakeValue), plaintext)
+}
+
+func TestSecretAddPlaintextFromStdin(t *testing.T) {
+	tests := []struct {
+		name  string
+		stdin string
+		want  string
+	}{
+		{name: "LF preserves spaces", stdin: "fake stdin value with spaces \n", want: "fake stdin value with spaces "},
+		{name: "CRLF", stdin: "fake stdin value with spaces\r\n", want: "fake stdin value with spaces"},
+		{name: "only one LF", stdin: "fake stdin value\n\n", want: "fake stdin value\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := newSecretAddPlaintextTestCmd(t, tt.stdin)
+			require.NoError(t, cmd.Flags().Set("value-stdin", "true"))
+
+			plaintext, err := secretAddPlaintext(cmd)
+			require.NoError(t, err)
+			assert.Equal(t, []byte(tt.want), plaintext)
+		})
+	}
+}
+
+func TestSecretAddPlaintextRejectsEmptyStdin(t *testing.T) {
+	for _, stdin := range []string{"", "\n", "\r\n"} {
+		t.Run(fmt.Sprintf("input %q", stdin), func(t *testing.T) {
+			cmd := newSecretAddPlaintextTestCmd(t, stdin)
+			require.NoError(t, cmd.Flags().Set("value-stdin", "true"))
+
+			_, err := secretAddPlaintext(cmd)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "must not be empty")
+		})
+	}
 }
 
 func TestSecretRotateCmdFlags(t *testing.T) {

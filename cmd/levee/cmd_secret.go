@@ -14,12 +14,13 @@ import (
 
 // Secret command option variables.
 var (
-	secretAddOptName    string
-	secretAddOptType    string
-	secretAddOptValue   string
-	secretRotateOptName string
-	secretRevokeOptName string
-	secretShowOptName   string
+	secretAddOptName       string
+	secretAddOptType       string
+	secretAddOptValue      string
+	secretAddOptValueStdin bool
+	secretRotateOptName    string
+	secretRevokeOptName    string
+	secretShowOptName      string
 )
 
 func init() {
@@ -69,8 +70,8 @@ func newSecretAddCmd() *cobra.Command {
 	cmd.Flags().StringVar(&secretAddOptName, "name", "", "Credential name (required)")
 	cmd.Flags().StringVar(&secretAddOptType, "type", "ssh_password", "Credential type (ssh_key, ssh_password, winrm_password, api_token)")
 	cmd.Flags().StringVar(&secretAddOptValue, "value", "", "明文值：传输类凭据（ssh_key/ssh_password/winrm_password）为 JSON 对象 {\"username\":…,\"password\":…}，也接受不含 '{'/'[' 的裸口令；形状不符（例如被 shell 吃掉引号的 JSON）在此直接拒绝，不留给 dial 阶段以空用户名失败")
+	cmd.Flags().BoolVar(&secretAddOptValueStdin, "value-stdin", false, "Read the plaintext value from stdin")
 	_ = cmd.MarkFlagRequired("name")
-	_ = cmd.MarkFlagRequired("value")
 	return cmd
 }
 
@@ -194,8 +195,40 @@ func runSecretList(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
+// secretAddPlaintext returns the plaintext supplied by exactly one add value source.
+func secretAddPlaintext(cmd *cobra.Command) ([]byte, error) {
+	valueSet := cmd.Flags().Changed("value")
+	if valueSet == secretAddOptValueStdin {
+		return nil, fmt.Errorf("exactly one of --value or --value-stdin must be specified")
+	}
+
+	if valueSet {
+		return []byte(secretAddOptValue), nil
+	}
+
+	plaintext, err := io.ReadAll(cmd.InOrStdin())
+	if err != nil {
+		return nil, fmt.Errorf("read value from stdin: %w", err)
+	}
+	if len(plaintext) > 0 && plaintext[len(plaintext)-1] == '\n' {
+		plaintext = plaintext[:len(plaintext)-1]
+		if len(plaintext) > 0 && plaintext[len(plaintext)-1] == '\r' {
+			plaintext = plaintext[:len(plaintext)-1]
+		}
+	}
+	if len(plaintext) == 0 {
+		return nil, fmt.Errorf("value from stdin must not be empty")
+	}
+	return plaintext, nil
+}
+
 // runSecretAdd executes the `levee secret add` command.
 func runSecretAdd(cmd *cobra.Command, args []string) error {
+	plaintext, err := secretAddPlaintext(cmd)
+	if err != nil {
+		return err
+	}
+
 	ctx := context.Background()
 
 	cs, store, err := credStoreWithCleanup(ctx)
@@ -207,7 +240,7 @@ func runSecretAdd(cmd *cobra.Command, args []string) error {
 	spec := credential.CredentialSpec{
 		Name:      secretAddOptName,
 		Type:      secretAddOptType,
-		Plaintext: []byte(secretAddOptValue),
+		Plaintext: plaintext,
 	}
 
 	cred, err := cs.Store(ctx, spec)

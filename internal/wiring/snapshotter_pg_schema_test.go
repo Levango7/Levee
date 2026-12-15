@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,11 +29,12 @@ CREATE INDEX users_email_idx ON public.users USING btree (email);
 `
 
 type pgSchemaFake struct {
-	mu     sync.Mutex
-	exists bool
-	ddl    string
-	execs  []string
-	tables map[string]*pgSchemaTable
+	mu       sync.Mutex
+	exists   bool
+	ddl      string
+	execs    []string
+	commands []string
+	tables   map[string]*pgSchemaTable
 }
 
 type pgSchemaTable struct {
@@ -55,6 +57,7 @@ func (c *pgSchemaChannel) Download(context.Context, string) (io.Reader, error) {
 func (c *pgSchemaChannel) Exec(_ context.Context, cmd string) (*channel.ExecResult, error) {
 	c.fake.mu.Lock()
 	defer c.fake.mu.Unlock()
+	c.fake.commands = append(c.fake.commands, cmd)
 	if c.fake.tables != nil {
 		return c.fake.execSet(cmd)
 	}
@@ -87,8 +90,7 @@ func (c *pgSchemaChannel) Exec(_ context.Context, cmd string) (*channel.ExecResu
 		}
 		return &channel.ExecResult{ExitCode: 0, Stdout: "t\n"}, nil
 	case strings.HasPrefix(sql, "SELECT to_regclass") && strings.HasSuffix(sql, "IS NOT NULL"):
-		table := relationFromCommand(sql)
-		if row := c.fake.tables[table]; row != nil && row.exists {
+		if c.fake.exists {
 			return &channel.ExecResult{ExitCode: 0, Stdout: "t\n"}, nil
 		}
 		return &channel.ExecResult{ExitCode: 0, Stdout: "f\n"}, nil
@@ -265,7 +267,7 @@ func TestPGSnapshotterSchemaRestoreRefusesExistingTable(t *testing.T) {
 
 	err := s.RestoreForStep(context.Background(), "run-rollback", "web1", step)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "already exists")
+	assert.Contains(t, err.Error(), "no post-apply snapshot")
 	assert.Equal(t, 0, countSQL(&schemaFake{execs: fake.execs}, "SET statement_timeout"), "no recovery overwrite")
 }
 
@@ -333,10 +335,22 @@ func TestPGSnapshotterSchemaUndoInPlace(t *testing.T) {
 	}}
 	s := newPGSchemaSnapshotter(t, fake)
 	step := pgSchemaStep("ALTER TABLE users DROP COLUMN name, ADD COLUMN age integer")
+	step.Args["host"] = "db"
+	step.Args["port"] = "5544"
+	step.Args["database"] = "demo"
+	step.Args["user"] = "levee"
 
 	require.NoError(t, s.CaptureForStep(context.Background(), "run-apply", "web1", step))
 	fake.tables["public.users"].ddl = after
 	require.NoError(t, s.CaptureAfterForStep(context.Background(), "run-apply", "web1", step))
+
+	// The other target's newer after-state must never become this target's
+	// undo basis, even though the change and step names are identical.
+	addSchemaInventoryTarget(s.rx, "web2")
+	time.Sleep(10 * time.Millisecond)
+	fake.tables["public.users"].ddl = strings.ReplaceAll(after, "age", "wrong_target_column")
+	require.NoError(t, s.CaptureAfterForStep(context.Background(), "run-apply", "web2", step))
+	fake.tables["public.users"].ddl = after
 
 	require.NoError(t, s.RestoreForStep(context.Background(), "run-rollback", "web1", step))
 
@@ -356,6 +370,12 @@ func TestPGSnapshotterSchemaUndoInPlace(t *testing.T) {
 	assert.Contains(t, script, "CREATE INDEX idx_users_name ON public.users USING btree (name);")
 	assert.Contains(t, script, "COMMIT;")
 	assert.NotContains(t, script, "CREATE TABLE", "a present table is reverted in place, not rebuilt")
+	require.NotEmpty(t, fake.commands)
+	for _, cmd := range fake.commands {
+		assert.Contains(t, cmd, "-h db -p 5544 -U levee",
+			"capture, existence probe and undo must all use the plan's database connection")
+		assert.Contains(t, cmd, " -d demo")
+	}
 }
 
 func TestPGSnapshotterRestoresMissingTableWholeInsteadOfUndo(t *testing.T) {
