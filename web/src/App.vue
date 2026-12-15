@@ -210,7 +210,7 @@ watch(
         </span>
         <span v-if="!collapsed" class="rail__wordmark">
           <span class="rail__name">LEVEE</span>
-          <span class="rail__tagline">变更治理控制台</span>
+          <span class="rail__tagline">执行与回滚控制面</span>
         </span>
       </div>
 

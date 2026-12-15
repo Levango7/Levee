@@ -38,7 +38,7 @@ SEPARATOR_RE = re.compile(r"^\|[\s:-]*\|")
 ID_RE = re.compile(r"^([A-Z])-(\d+[a-z]?)")
 EMPTY_NOTE = "当前无"
 
-# Airbag: the category tables currently hold 19 rows (2026-12-15 recount;
+# Airbag: the category tables currently hold 18 rows (2026-12-15 recount;
 # the "14" here had gone stale on the D-1b / D-1c / G moves). A floor below
 # the real count means a parser that stops seeing rows cannot pass as
 # "nothing to report".
