@@ -101,6 +101,12 @@ LITERAL_CLAIMS: tuple[LiteralClaim, ...] = (
                  "the sign-in headline must carry the v1.5 positioning"),
     LiteralClaim("web/src/views/LoginView.vue", "变更能安全做完、失败能回滚、审计能自证", "present",
                  "the sign-in lede must carry the v1.5 external identity"),
+    LiteralClaim("cmd/levee/root.go", "非云原生基础设施变更流水线引擎", "absent",
+                 "`levee --help` must not carry the pre-v1.5 pipeline-engine identity"),
+    LiteralClaim("cmd/levee/root.go", "面向非云原生基础设施的变更流水线引擎", "absent",
+                 "`levee --help` must not carry the pre-v1.5 pipeline-engine identity"),
+    LiteralClaim("cmd/levee/root.go", "面向生产高危变更的执行与回滚控制面", "present",
+                 "`levee --help` must carry the v1.5 positioning (execution & rollback control plane)"),
 )
 
 COUNT_SOURCES: tuple[CountSource, ...] = (
