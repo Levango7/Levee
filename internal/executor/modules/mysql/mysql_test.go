@@ -3,6 +3,7 @@ package mysql
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/nexus/levee/internal/channel"
 	"github.com/nexus/levee/internal/executor"
+	"github.com/nexus/levee/internal/executor/preflight"
 	"github.com/nexus/levee/internal/executor/sqlguard"
 )
 
@@ -797,9 +799,23 @@ func TestUnsupportedAction(t *testing.T) {
 
 // --- preflight (D-7) ----------------------------------------------------------
 
+// mysqlPreflightOutput is a real-shaped probe result: one sentinel row plus
+// one EXPLAIN FORMAT=JSON document per table (mysql -N -B -r).
+const mysqlPreflightOutput = "LEVEE_PREFLIGHT_TABLE\tusers\trow_estimate\t100\n" +
+	"{\n  \"query_block\": {\n    \"select_id\": 1,\n    \"table\": {\n" +
+	"      \"table_name\": \"users\",\n      \"access_type\": \"ALL\",\n" +
+	"      \"rows_examined_per_scan\": 100,\n      \"filtered\": \"100.00\"\n" +
+	"    }\n  }\n}\n" +
+	"LEVEE_PREFLIGHT_TABLE\tshop.orders\trow_estimate\tNULL\n" +
+	"{\n  \"query_block\": {\n    \"select_id\": 1,\n    \"table\": {\n" +
+	"      \"table_name\": \"orders\",\n      \"access_type\": \"const\",\n" +
+	"      \"key\": \"PRIMARY\",\n      \"rows_examined_per_scan\": 1,\n" +
+	"      \"filtered\": \"100.00\"\n" +
+	"    }\n  }\n}\n"
+
 func TestPreflightIsReadOnlyAndFailClosed(t *testing.T) {
 	ch := &mockChannel{}
-	ch.execResult = okResult("TABLE\tusers\trow_estimate\t100\nid\tselect_type\tSELECT\n")
+	ch.execResult = okResult(mysqlPreflightOutput)
 
 	out, err := New().Execute(context.Background(), "preflight", newInput(ch, map[string]any{
 		"tables":   []any{"users", "shop.orders"},
@@ -809,12 +825,45 @@ func TestPreflightIsReadOnlyAndFailClosed(t *testing.T) {
 	assert.False(t, out.Changed, "preflight reads only; Changed must stay false")
 	assert.Equal(t, 0, out.ExitCode)
 
-	sql := decodedPayload(t, ch.execAt(0))
-	assert.Contains(t, sql, "levee.preflight", "output must self-describe as estimates")
+	// The client is invoked with --raw so multi-line JSON survives.
+	cmd := ch.execAt(0)
+	assert.Contains(t, cmd, "mysql -N -B -r", "preflight must keep newlines unescaped for JSON parsing")
+
+	sql := decodedPayload(t, cmd)
+	assert.Contains(t, sql, "levee.preflight", "probe must self-describe as estimates")
 	assert.Contains(t, sql, "NOT measured lock time")
 	assert.Contains(t, sql, "information_schema.TABLES", "row-count estimate")
-	assert.Contains(t, sql, "EXPLAIN SELECT", "plan estimate")
-	assert.Contains(t, sql, "EXPLAIN SELECT * FROM `shop`.`orders`", "qualified table")
+	assert.Contains(t, sql, preflight.SentinelPrefix, "per-table sentinel row")
+	assert.Contains(t, sql, "EXPLAIN FORMAT=JSON SELECT * FROM `shop`.`orders`", "qualified table")
+	assert.NotContains(t, sql, "WHERE 1=0",
+		"WHERE 1=0 is folded into Impossible WHERE and yields no table plan")
+
+	// Structured output: honesty header first, raw output preserved, then the
+	// normalized JSON report.
+	assert.True(t, strings.HasPrefix(out.Stdout, preflight.Header), "stdout must start with the honesty header")
+	assert.Contains(t, out.Stdout, preflight.StructuredMarker)
+	idx := strings.Index(out.Stdout, preflight.StructuredMarker)
+	require.Greater(t, idx, 0)
+	var rep preflight.Report
+	require.NoError(t, json.Unmarshal([]byte(out.Stdout[idx+len(preflight.StructuredMarker):]), &rep))
+	assert.Equal(t, "mysql", rep.Engine)
+	require.Len(t, rep.Tables, 2)
+	assert.Equal(t, "users", rep.Tables[0].Table)
+	require.Len(t, rep.Tables[0].Plan, 1)
+	assert.Equal(t, "ALL", rep.Tables[0].Plan[0].Operation)
+	assert.Nil(t, rep.Tables[1].RowEstimate, "NULL TABLE_ROWS stays null")
+}
+
+func TestPreflightFailsOnUnparseableOutput(t *testing.T) {
+	ch := &mockChannel{}
+	// Sentinel present but the EXPLAIN body is not JSON: fail closed instead of
+	// emitting a report with an empty plan.
+	ch.execResult = okResult("LEVEE_PREFLIGHT_TABLE\tusers\trow_estimate\t100\nnot-json\n")
+	_, err := New().Execute(context.Background(), "preflight", newInput(ch, map[string]any{
+		"tables": []any{"users"},
+	}))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "cannot structure EXPLAIN output")
 }
 
 func TestPreflightRejectsMissingTablesBeforeExec(t *testing.T) {
