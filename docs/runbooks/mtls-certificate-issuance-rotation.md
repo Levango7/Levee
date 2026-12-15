@@ -157,15 +157,17 @@ TLS），用于到期告警。
 `--http-client-ca` 是 PEM bundle，可同时包含旧、新 CA：
 
 1. 生成新 CA，签发新客户端证书。
-2. 把 `旧CA + 新CA` 拼成一个 bundle，更新 LEVEE 的 `--http-client-ca`，重启。
+2. 把 `旧CA + 新CA` 拼成一个 bundle，更新 LEVEE 的 `--http-client-ca`。若
+   `--tls-reload-interval > 0`，原子替换文件并等待一个轮询周期；否则重启 LEVEE。
 3. 逐个环境/租户换发客户端证书并验证投递。
-4. 全部切换后，把 bundle 收敛为只剩新 CA，再次重启。
+4. 全部切换后，把 bundle 收敛为只剩新 CA；热加载开启时同样无需重启，否则再次重启。
 5. 删除旧 CA 私钥与旧客户端证书。
 
 ### 6.4 服务端 CA 轮换
 
-与 6.3 同理：先让 OpsMesh 的 `--aiops-levee-tls-ca` 信任新服务器 CA（bundle），
-再替换 LEVEE 服务端证书，最后移除旧 CA。顺序反过来会造成重启后客户端校验失败。
+与 6.3 同理：先让 OpsMesh 的 `--aiops-levee-tls-ca` 信任新服务器 CA（bundle；该
+变更仍需重启 OpsMesh），再替换 LEVEE 服务端证书（`--tls-reload-interval > 0` 时
+无需重启 LEVEE），最后移除旧 CA。顺序反过来会让客户端在轮换窗口内校验失败。
 
 ## 7. 撤销与失效
 
@@ -195,8 +197,8 @@ TLS），用于到期告警。
 ## 9. 已知边界
 
 - 证书签发与 CA 轮换仍未自动化；本 runbook 是人工流程。
-- 服务端证书热加载是轮询文件替换，必须显式设置 `--tls-reload-interval > 0`；客户端
-  证书与客户端 CA 变更仍需要重启对应进程。
+- 服务端证书与 LEVEE 的 `--http-client-ca` bundle 可轮询热加载，必须显式设置
+  `--tls-reload-interval > 0`；OpsMesh 客户端证书/CA 变更仍需重启 OpsMesh。
 - 无 CRL/OCSP；撤销依赖短期证书 + CA 轮换。
 - 实验室脚本 `scripts/mtls/gen-lab-certs.sh` 只生成自签名 CA 与 30 天测试证书，
   不得用于生产。

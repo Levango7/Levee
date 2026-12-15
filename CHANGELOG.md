@@ -4,12 +4,18 @@
 
 ## [Unreleased]
 
+### 证书生命周期（客户端 CA bundle 热加载）
+
+- `levee serve --tls-reload-interval` 现在同时轮询 `--http-client-ca`：`GetConfigForClient` 在每次握手读取原子 `x509.CertPool`，CA bundle 可在不关闭网关监听器的情况下从 `旧CA+新CA` 收敛到 `新CA`；加载失败保留旧信任集。
+- 测试：同一 listener 上旧客户端证书被拒 → 切到 `旧+新` bundle 后两者都通过 → 收敛到新 CA 后旧证书被拒、新证书通过；服务端证书热加载测试保持通过。
+- 边界：OpsMesh 客户端证书/CA 变更仍需重启 OpsMesh；证书签发仍未自动化。
+
 ### 证书生命周期（服务端证书热加载 + expiry gauge）
 
 - 新增 `levee serve --tls-reload-interval`：>0 时轮询 `--tls-cert/--tls-key`，通过 `GetCertificate` 原子替换正在服务的证书，不关闭监听器；新证书过期/损坏时保留旧证书并 WARN，启动加载仍 fail closed。
 - `/metrics` 新增 `levee_tls_cert_expiry_timestamp_seconds`（当前服务端证书 NotAfter 的 Unix 秒；0=未加载 TLS），供到期告警。
 - 测试：同一 listener 在 reload 后握手到新 serial、过期新证书不替换旧证书、metric 跟随实际服务身份；CLI 文档与 mTLS runbook 的轮换步骤同步更新。
-- 边界：客户端证书与客户端 CA 仍需重启对应进程；证书签发/CA 轮换仍未自动化。
+- 边界：OpsMesh 客户端证书仍需重启 OpsMesh；LEVEE 客户端 CA 已支持热加载；证书签发/CA 轮换仍未自动化。
 
 ### 测试（OpsMesh down：真实 connection refused 后恢复补投）
 
