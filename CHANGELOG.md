@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 证书生命周期（服务端证书热加载 + expiry gauge）
+
+- 新增 `levee serve --tls-reload-interval`：>0 时轮询 `--tls-cert/--tls-key`，通过 `GetCertificate` 原子替换正在服务的证书，不关闭监听器；新证书过期/损坏时保留旧证书并 WARN，启动加载仍 fail closed。
+- `/metrics` 新增 `levee_tls_cert_expiry_timestamp_seconds`（当前服务端证书 NotAfter 的 Unix 秒；0=未加载 TLS），供到期告警。
+- 测试：同一 listener 在 reload 后握手到新 serial、过期新证书不替换旧证书、metric 跟随实际服务身份；CLI 文档与 mTLS runbook 的轮换步骤同步更新。
+- 边界：客户端证书与客户端 CA 仍需重启对应进程；证书签发/CA 轮换仍未自动化。
+
 ### 测试（OpsMesh down：真实 connection refused 后恢复补投）
 
 - 新增 `TestReportOpsMeshResultOutboxConnectionRefusedThenSweepDelivers`：ChangeResolution 投递先打到已关闭的 localhost 端口，断言 outbox 保持 `pending`、`attempts=1`、`last_error` 可见；同端口重新绑定真实 HTTP server 后，sweep 恰好投递一次，已投递行不重投。
