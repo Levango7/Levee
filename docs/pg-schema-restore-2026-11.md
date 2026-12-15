@@ -41,7 +41,7 @@
 ## 4. 明确不支持
 
 - 继承、视图、库级 DDL，以及自定义 IDENTITY 序列选项。表组只覆盖组内 FK，不声称库级一致性；分区树按 §9 整体处理，不拆分到表组。
-- schema-only 路径本身不覆盖或修补仍存在的表：`pg.schema_restore` 仅在关系缺失时重建。现存表的列/索引/约束/拥有序列增删、列非空与默认值修改、序列所有权附着/分离、触发器定义增删由 `pg.schema_undo_apply` 用前后快照生成的逆变换就地回滚（见 §10、§13）；列类型/约束/序列/所有权/触发器**重定义**、触发器函数增删/重定义、序列选项改动、复合 ALTER、分区改动仍拒绝，必须人工或用显式 rollback steps 处理。**列重命名同样拒绝**：前后快照只存最终列名，无法把「重命名」与「删一列加一同定义列」区分开，逆变换若猜成 DROP+ADD 会销毁被重命名列的数据，故生成器对定义签名相同而列名不同的前后列判为 probable rename 并 fail-closed 拒绝。
+- schema-only 路径本身不覆盖或修补仍存在的表：`pg.schema_restore` 仅在关系缺失时重建。现存表的列/索引/约束/拥有序列增删、列非空与默认值修改、序列所有权附着/分离、序列选项修改（INCREMENT/MINVALUE/MAXVALUE/CACHE/CYCLE，START WITH 除外）、触发器定义增删由 `pg.schema_undo_apply` 用前后快照生成的逆变换就地回滚（见 §10、§13）；列类型/约束/序列/所有权/触发器**重定义**、触发器函数增删/重定义、序列 START WITH 改动、复合 ALTER、分区改动仍拒绝，必须人工或用显式 rollback steps 处理。**列重命名同样拒绝**：前后快照只存最终列名，无法把「重命名」与「删一列加一同定义列」区分开，逆变换若猜成 DROP+ADD 会销毁被重命名列的数据，故生成器对定义签名相同而列名不同的前后列判为 probable rename 并 fail-closed 拒绝。
 - 带用户触发器或入向 CASCADE/SET NULL/SET DEFAULT 副作用的 full DML 恢复；这些关系可能改写快照外表，捕获和恢复执行前均拒绝。
 - 不支持的形态不是“尽力恢复”，而是捕获/恢复失败并保留人工处理入口。
 
@@ -121,9 +121,9 @@ snapshotter 对纯 INSERT/UPDATE/DELETE 自动捕获 full payload 并开启该�
 
 此前 `pg.schema_undo` 的逆变换只覆盖列/索引增删与非空、默认值修改；任何**具名约束、SERIAL 序列或序列所有权**出现的前后快照都会被整体拒绝——而真实 pg_dump 输出恰恰总是包含这些（命名 PK/UNIQUE/FK 以独立 `ALTER TABLE ONLY ... ADD CONSTRAINT` 出现，CHECK 约束内联在 `CREATE TABLE` 体内，SERIAL 默认值拆成独立 `ALTER COLUMN SET DEFAULT`，拥有序列拆成 `CREATE SEQUENCE` + `ALTER SEQUENCE ... OWNED BY`）。也就是说生成器此前对一切真实快照都 fail-closed，就地 undo 形同虚设。本切片把这些形态纳入可逆子集。
 
-- **新增可逆形态**：约束增删（`ALTER TABLE ONLY t ADD CONSTRAINT name ...`，含内联 CHECK 的等价合成）、索引增删、拥有序列增删、所有权附着/分离（`ALTER SEQUENCE s OWNED BY t.c` / `OWNED BY NONE`）、SERIAL 列增删（列、其拥有序列、所有权附着与 `SET DEFAULT` 整体成组处理）。
-- **依赖顺序**：移除按 DROP CONSTRAINT → DROP INDEX → DROP COLUMN → DROP SEQUENCE → 共享列就地回退；重建按 CREATE SEQUENCE → ADD COLUMN → ADD CONSTRAINT → CREATE INDEX → SET DEFAULT 重附 → OWNED BY 重附/分离。**DROP COLUMN 级联带走其拥有序列**：序列归属一个仅出现在 after 的列时不再单独 `DROP SEQUENCE`（否则应用时序列已不存在而失败），同理其 `SET DEFAULT` 与所有权分离也一并省略。
-- **仍 fail-closed**：约束/索引/序列/所有权的**重定义**（同名但定义文本变化）、列类型或列级其他约束变化、复合 `ALTER TABLE`、多 `CREATE TABLE`、树外关系、OWNED BY 重指向、序列选项改动、分区表、表级改动、一切未命名形态，以及 probable rename（定义签名相同而列名不同）。
+- **新增可逆形态**：约束增删（`ALTER TABLE ONLY t ADD CONSTRAINT name ...`，含内联 CHECK 的等价合成）、索引增删、拥有序列增删、所有权附着/分离（`ALTER SEQUENCE s OWNED BY t.c` / `OWNED BY NONE`）、SERIAL 列增删（列、其拥有序列、所有权附着与 `SET DEFAULT` 整体成组处理）、序列选项修改（前后 `CREATE SEQUENCE` 同名但 INCREMENT BY/MINVALUE/MAXVALUE/CACHE/CYCLE 文本不同时，按固定顺序合成单条 `ALTER SEQUENCE s <before 子句>`，只还元数据不动当前值）。
+- **依赖顺序**：移除按 DROP CONSTRAINT → DROP INDEX → DROP COLUMN → DROP SEQUENCE → 共享列就地回退；重建按 CREATE SEQUENCE（含选项恢复）→ ADD COLUMN → ADD CONSTRAINT → CREATE INDEX → SET DEFAULT 重附 → OWNED BY 重附/分离。**DROP COLUMN 级联带走其拥有序列**：序列归属一个仅出现在 after 的列时不再单独 `DROP SEQUENCE`（否则应用时序列已不存在而失败），同理其 `SET DEFAULT` 与所有权分离也一并省略。
+- **仍 fail-closed**：约束/索引/所有权的**重定义**（同名但定义文本变化）、序列 **START WITH 改动**（快照记录起始值而非当前位置，逆变换无法还原漂移）、序列选项前后一显一隐（另一方是引擎默认值，生成器无法重构）、不可读的序列选项、列类型或列级其他约束变化、复合 `ALTER TABLE`、多 `CREATE TABLE`、树外关系、OWNED BY 重指向、分区表、表级改动、一切未命名形态，以及 probable rename（定义签名相同而列名不同）。
 - **动作面不变**：复用 `pg.schema_undo`/`pg.schema_undo_apply`；`schema_undo_apply` 只执行生成器输出，不接受作者自带 SQL。
 
 真实回放（同一 `replay_pg_schema.py`，`TestRealPostgresSchemaReplay` 内新增就地 undo 段）覆盖：建 `public.undo_users (id serial PRIMARY KEY, email text NOT NULL UNIQUE)` → 捕获 before → 变更加列 `age`、具名 CHECK `undo_users_age_check`、SERIAL 列 `nickname` → 捕获 after → `schema_undo` 断言逆变换含 `DROP CONSTRAINT undo_users_age_check`、`DROP COLUMN age`、`DROP COLUMN nickname` 且**不含**对级联序列的 `DROP SEQUENCE` → `schema_undo_apply` 应用 → 目录断言 `2|2|1`（列回到 id+email、PK+UNIQUE 约束、仅剩拥有的 id 序列）。最终日志 `REAL_PG_REPLAY` / `REAL_PG_SET_REPLAY` / `REAL_PG_PARTITION_REPLAY` / `REAL_PG_FULL_REPLAY` 全 PASS；容器与临时密钥自动清理。
@@ -160,7 +160,7 @@ snapshotter 对纯 INSERT/UPDATE/DELETE 自动捕获 full payload 并开启该�
 - **新增可逆形态**：触发器定义增删（`CREATE TRIGGER name ... EXECUTE FUNCTION/PROCEDURE`）。after 新增的触发器生成 `DROP TRIGGER name ON table;`；before 存在而 after 缺失的触发器用 before 的 `CREATE TRIGGER` 原文重建。
 - **触发器函数不入生成器**：生成器**绝不**输出 `CREATE/DROP FUNCTION`（函数体的签名推导与搜索路径语义脆弱，猜一次就可能静默错绑）。重建触发器时要求其执行函数在 after 快照中**存在且定义与 before 逐字一致**；函数被改动、被删除、或 before 快照未记录该函数时，生成器 fail-closed 拒绝并指明需要人工处理。函数定义本身的变化同样不逆变换。
 - **依赖顺序**：移除时触发器最先 `DROP TRIGGER`（在任何改变其触发表的语句之前）；重建时触发器最后 `CREATE TRIGGER`（表已回到 before 形态之后），函数保持不动。
-- **仍 fail-closed**：触发器**重定义**（同名但定义文本变化）、约束触发器（`IsConstraint`，外键内部触发器）、未命名触发器、函数增删/重定义，以及既有全部拒绝形态（列/约束/索引/序列/所有权重定义、列类型变化、序列选项改动、分区、表级改动、probable rename 等）。
+- **仍 fail-closed**：触发器**重定义**（同名但定义文本变化）、约束触发器（`IsConstraint`，外键内部触发器）、未命名触发器、函数增删/重定义，以及既有全部拒绝形态（列/约束/索引/所有权重定义、序列 START WITH 改动、列类型变化、分区、表级改动、probable rename 等）。
 - **动作面不变**：复用 `pg.schema_undo`/`pg.schema_undo_apply`，无新动作，计数不变；`schema_undo_apply` 仍只执行生成器输出，不接受作者自带 SQL。full DML 恢复的用户触发器/入向级联拒绝（§4、§7）与本切片独立，不受影响。
 
 定向单测覆盖：触发器新增→DROP、触发器删除→重建（函数同定义存在）、触发器重定义→拒绝、函数被删除→拒绝重建、函数被改动→拒绝重建、约束触发器→拒绝、未命名触发器→拒绝、DROP TRIGGER 先于 DROP CONSTRAINT、CREATE TRIGGER 后于表重建、函数名解析（`FUNCTION`/`PROCEDURE`、带/不带 schema、缺参数形态）、触发器无变化→空输出、`schema_undo` 动作纯计算。
