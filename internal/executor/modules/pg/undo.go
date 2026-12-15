@@ -10,11 +10,12 @@ package pg
 // The generator is pure computation: it touches no database. It
 // is fail-closed by design — only the column add/drop, index
 // add/drop, constraint add/drop/redefinition, owned-sequence
-// add/drop, ownership attach/detach, trigger definition
-// add/drop and the in-place column nullability/default subsets
-// are inverted; anything else (column renames, column type
-// changes, index, ownership or trigger redefinition, trigger
-// function add/drop/redefinition, sequence option changes,
+// add/drop, sequence option modification, ownership
+// attach/detach, trigger definition add/drop and the
+// in-place column nullability/default subsets are inverted;
+// anything else (column renames, column type changes, index,
+// ownership or trigger redefinition, trigger function
+// add/drop/redefinition, sequence start-value changes,
 // partitions, table-level changes, other ALTER/DROP statements)
 // is refused, never guessed. A reverse ALTER that silently
 // misses a change would leave the table in a state that differs
@@ -253,8 +254,11 @@ func revertSharedColumns(table string, beforeCols, afterCols map[string]string) 
 }
 
 // recreateDroppedSequences emits CREATE for sequences
-// present only in before, with the before statement; a
-// redefined sequence is refused.
+// present only in before, with the before statement,
+// and an ALTER SEQUENCE restoring the before options
+// for a sequence present in both whose options changed.
+// A redefinition outside the reversible option subset
+// is refused.
 func recreateDroppedSequences(beforeSeqs, afterSeqs map[string]string) ([]string, error) {
 	var ddl []string
 	for name, stmt := range beforeSeqs {
@@ -263,11 +267,159 @@ func recreateDroppedSequences(beforeSeqs, afterSeqs map[string]string) ([]string
 			ddl = append(ddl, ensureTerm(stmt))
 			continue
 		}
-		if normalizeDumpText(stmt) != normalizeDumpText(afterStmt) {
-			return nil, fmt.Errorf("pg.schema_undo: sequence %q changed (%q -> %q); sequence redefinition is not in the safe subset — author the undo manually", name, stmt, afterStmt)
+		if normalizeDumpText(stmt) == normalizeDumpText(afterStmt) {
+			continue
+		}
+		alter, err := sequenceOptionReverse(name, stmt, afterStmt)
+		if err != nil {
+			return nil, err
+		}
+		if alter != "" {
+			ddl = append(ddl, alter)
 		}
 	}
 	return ddl, nil
+}
+
+// invertibleSequenceOptions are the sequence options an
+// ALTER SEQUENCE can restore without touching the
+// sequence's current value. START WITH is excluded: the
+// snapshots record the start value, not the current
+// position, so restoring it would not restore the value
+// the change left behind.
+var invertibleSequenceOptions = []string{"increment", "minvalue", "maxvalue", "cache", "cycle"}
+
+// sequenceOptionReverse builds the ALTER SEQUENCE that
+// restores the before options for a sequence whose
+// CREATE SEQUENCE options changed. It refuses when the
+// change touches START WITH, when an option is explicit
+// in only one snapshot (the other's effective value is
+// an engine default the generator cannot reconstruct),
+// or when it cannot parse an option — rather than guess.
+func sequenceOptionReverse(name, beforeStmt, afterStmt string) (string, error) {
+	before, err := parseSequenceOptions(beforeStmt)
+	if err != nil {
+		return "", fmt.Errorf("pg.schema_undo: sequence %q: %w", name, err)
+	}
+	after, err := parseSequenceOptions(afterStmt)
+	if err != nil {
+		return "", fmt.Errorf("pg.schema_undo: sequence %q: %w", name, err)
+	}
+	var parts []string
+	for _, opt := range invertibleSequenceOptions {
+		bv, bok := before[opt]
+		av, aok := after[opt]
+		if bok != aok {
+			return "", refuseSequenceOption(name, opt, bv, av)
+		}
+		if bok && bv != av {
+			parts = append(parts, bv)
+		}
+	}
+	// Options the generator cannot invert must be
+	// unchanged; a difference is a refusal, not a guess.
+	for _, opt := range sequenceRefusedOptions {
+		bv, bok := before[opt]
+		av, aok := after[opt]
+		if bok != aok || (bok && bv != av) {
+			return "", refuseSequenceOption(name, opt, bv, av)
+		}
+	}
+	if len(parts) == 0 {
+		return "", fmt.Errorf("pg.schema_undo: sequence %q changed outside the reversible option subset; sequence redefinition is not in the safe subset — author the undo manually", name)
+	}
+	return fmt.Sprintf("ALTER SEQUENCE %s %s;", name, strings.Join(parts, " ")), nil
+}
+
+// sequenceRefusedOptions are parsed but never inverted:
+// START WITH changes the recorded start, not the current
+// value, and OWNED BY is handled by the ownership diff.
+var sequenceRefusedOptions = []string{"start", "owned_by"}
+
+func refuseSequenceOption(name, opt, before, after string) error {
+	return fmt.Errorf("pg.schema_undo: sequence %q option %q changed (%q -> %q); sequence option redefinition is not in the safe subset — author the undo manually", name, opt, before, after)
+}
+
+// parseSequenceOptions extracts the option clauses from
+// a pg_dump CREATE SEQUENCE statement, keyed by a
+// normalized option name. Each value is the canonical
+// clause text (e.g. "INCREMENT BY 1", "NO MINVALUE",
+// "CYCLE") so the inverse can reuse it verbatim. It
+// reports an error on any option it cannot read, which
+// the caller turns into a refusal.
+func parseSequenceOptions(stmt string) (map[string]string, error) {
+	stmt = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(stmt), ";"))
+	fields := strings.Fields(stmt)
+	// Skip "CREATE SEQUENCE <name>".
+	i := 0
+	if i < len(fields) && strings.EqualFold(fields[i], "CREATE") {
+		i++
+	}
+	if i < len(fields) && strings.EqualFold(fields[i], "SEQUENCE") {
+		i++
+	}
+	if i < len(fields) {
+		i++ // the sequence name
+	}
+	opts := map[string]string{}
+	for i < len(fields) {
+		w := strings.ToUpper(fields[i])
+		switch w {
+		case "START":
+			if i+2 >= len(fields) || !strings.EqualFold(fields[i+1], "WITH") {
+				return nil, fmt.Errorf("unreadable START option")
+			}
+			opts["start"] = "START WITH " + fields[i+2]
+			i += 3
+		case "INCREMENT":
+			if i+2 >= len(fields) || !strings.EqualFold(fields[i+1], "BY") {
+				return nil, fmt.Errorf("unreadable INCREMENT option")
+			}
+			opts["increment"] = "INCREMENT BY " + fields[i+2]
+			i += 3
+		case "MINVALUE":
+			if i+1 >= len(fields) {
+				return nil, fmt.Errorf("unreadable MINVALUE option")
+			}
+			opts["minvalue"] = "MINVALUE " + fields[i+1]
+			i += 2
+		case "MAXVALUE":
+			if i+1 >= len(fields) {
+				return nil, fmt.Errorf("unreadable MAXVALUE option")
+			}
+			opts["maxvalue"] = "MAXVALUE " + fields[i+1]
+			i += 2
+		case "CACHE":
+			if i+1 >= len(fields) {
+				return nil, fmt.Errorf("unreadable CACHE option")
+			}
+			opts["cache"] = "CACHE " + fields[i+1]
+			i += 2
+		case "CYCLE":
+			opts["cycle"] = "CYCLE"
+			i++
+		case "NO":
+			if i+1 >= len(fields) {
+				return nil, fmt.Errorf("unreadable NO option")
+			}
+			switch strings.ToUpper(fields[i+1]) {
+			case "MINVALUE":
+				opts["minvalue"] = "NO MINVALUE"
+			case "MAXVALUE":
+				opts["maxvalue"] = "NO MAXVALUE"
+			case "CYCLE":
+				opts["cycle"] = "NO CYCLE"
+			default:
+				return nil, fmt.Errorf("unreadable NO %s option", fields[i+1])
+			}
+			i += 2
+		case "OWNED":
+			return nil, fmt.Errorf("owned_by option is handled by the ownership diff")
+		default:
+			return nil, fmt.Errorf("unrecognized sequence option %q", fields[i])
+		}
+	}
+	return opts, nil
 }
 
 // addDroppedColumns emits ADD COLUMN for columns present
