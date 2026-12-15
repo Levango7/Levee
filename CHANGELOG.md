@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 测试（OpsMesh down：真实 connection refused 后恢复补投）
+
+- 新增 `TestReportOpsMeshResultOutboxConnectionRefusedThenSweepDelivers`：ChangeResolution 投递先打到已关闭的 localhost 端口，断言 outbox 保持 `pending`、`attempts=1`、`last_error` 可见；同端口重新绑定真实 HTTP server 后，sweep 恰好投递一次，已投递行不重投。
+- 边界：这覆盖“OpsMesh 不可达 → 恢复”的自动化证据；OpsMesh 进程停机后告警仍显示未解决/待回传的两仓人工演练仍未做，不宣称 `JOINT-P0-EXIT` 全闭合。
+
 ### 修复（D-7：preflight EXPLAIN 结构化解析 + 探针谓词失真修正）
 
 - 新增 `internal/executor/preflight` 包：把 MySQL / PostgreSQL 的 EXPLAIN 输出解析为统一结构化报告（`Report{engine,notice,tables[{table,row_estimate,row_estimate_source,plan[...]}]}`）。`row_estimate` 在 MySQL `NULL` 或 PostgreSQL `reltuples = -1`（未分析）时为 `null`，不把未知报成 0。
