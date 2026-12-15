@@ -479,7 +479,7 @@ func TestConversePrintSessionInfo_Full(t *testing.T) {
 	defer resetConverseFlags()
 	engine := newTestEngine(t)
 	defer engine.Close()
-	sess, err := engine.NewSessionFromAlert("alice", "alert-1")
+	sess, err := engine.NewSessionFromAlert(context.Background(), "alice", "alert-1")
 	require.NoError(t, err)
 	sess.DiagnosisID = "diag-1"
 	sess.WorkflowID = "wf-1"

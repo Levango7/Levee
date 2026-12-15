@@ -170,7 +170,7 @@ func (e *DiagEngine) DiagnoseFromAlert(ctx context.Context, a *alert.Alert) Diag
 		return report
 	}
 
-	target := targetFromAlert(a)
+	target := TargetFromAlert(a)
 	report := e.diagnose(ctx, target, TriggerAlert, a.ID)
 	if target == "" {
 		report.Errors = append(report.Errors, "could not extract target from alert labels")
@@ -729,10 +729,16 @@ func buildReportSummary(report *DiagnosticReport, health *HealthReport, analysis
 
 // --- Alert helpers ----------------------------------------------------------
 
-// targetFromAlert extracts the target host from an alert's labels. It tries
+// TargetFromAlert extracts the target host from an alert's labels. It tries
 // the conventional label keys in order: "instance", "host", "node", "target".
 // Returns an empty string when none of the keys are present.
-func targetFromAlert(a *alert.Alert) string {
+//
+// This is the alert→target mapping contract (docs/blocked-items.md E-6): the
+// conversation engine uses the same function to decide whether an alert may
+// trigger an automatic diagnosis, so a target is only ever taken from a label
+// the alert actually carries — never inferred from the alert id or the
+// session.
+func TargetFromAlert(a *alert.Alert) string {
 	if a == nil || len(a.Labels) == 0 {
 		return ""
 	}

@@ -32,6 +32,7 @@ import (
 	"strings"
 
 	"github.com/nexus/levee/internal/executor"
+	"github.com/nexus/levee/internal/executor/preflight"
 	"github.com/nexus/levee/internal/executor/sqlguard"
 )
 
@@ -100,9 +101,12 @@ func snapshotSQL(tables []string, schema string) string {
 // preflight captures LIVE impact facts on the target machine before a change
 // mutates it (D-7). Read-only and fail-closed: EXPLAIN is the optimizer's
 // ESTIMATE (never a measured lock duration), pg_class.reltuples is an estimate.
-// Any error — bad args, unresolved table, non-zero exit, empty output — becomes
-// an error, never a fabricated number. Changed=false so evidence does not
-// claim a mutation. See mysql.preflight for the shared discipline.
+// The probe output is parsed into the shared structured report
+// (internal/executor/preflight) and re-emitted with its honesty header; any
+// error — bad args, unresolved table, non-zero exit, empty output, unparseable
+// EXPLAIN — becomes an error, never a fabricated number. Changed=false so
+// evidence does not claim a mutation. See mysql.preflight for the shared
+// discipline.
 func (m *Module) preflight(ctx context.Context, input executor.ModuleInput) (*executor.ModuleOutput, error) {
 	tables, err := sqlguard.TableList(input.Args, "tables")
 	if err != nil {
@@ -126,22 +130,39 @@ func (m *Module) preflight(ctx context.Context, input executor.ModuleInput) (*ex
 		return nil, fmt.Errorf("pg.preflight: live probe failed (exit=%d, empty output=%t) — refusing to guess impact numbers",
 			out.ExitCode, strings.TrimSpace(out.Stdout) == "")
 	}
+	report, err := preflight.ParsePostgres(out.Stdout)
+	if err != nil {
+		return nil, fmt.Errorf("pg.preflight: cannot structure EXPLAIN output: %w", err)
+	}
+	structured, err := preflight.Attach(out.Stdout, report)
+	if err != nil {
+		return nil, fmt.Errorf("pg.preflight: render structured report: %w", err)
+	}
+	out.Stdout = structured
 	return out, nil
 }
 
-// pgPreflightSQL renders a read-only probe. EXPLAIN of a no-op read shows the
-// plan; reltuples is the row estimate. The header states both are estimates,
-// not measured lock time. Unresolved tables raise via existenceGuard (to_regclass
-// returns NULL rather than an error, so an explicit guard is required).
+// pgPreflightSQL renders a read-only probe. EXPLAIN (FORMAT JSON) of a plain
+// SELECT shows the optimizer plan as one JSON document per table; reltuples is
+// the row estimate. The header comment is echoed into stdout by
+// preflight.Attach (SQL comments never reach psql's output). Unresolved tables
+// raise via existenceGuard (to_regclass returns NULL rather than an error, so
+// an explicit guard is required).
+//
+// No WHERE predicate: `WHERE false` is folded by the planner into
+// `Result / One-Time Filter: false` and reports no table plan at all (verified
+// against PostgreSQL 18), so the earlier probe measured nothing it claimed to
+// measure. EXPLAIN does not execute the statement, so a plain SELECT * is
+// read-only.
 func pgPreflightSQL(tables []string, schema string) string {
 	var b strings.Builder
-	b.WriteString("-- levee.preflight: EXPLAIN rows = optimizer ESTIMATE; reltuples = estimate; NOT measured lock time\n")
+	b.WriteString("-- levee.preflight: " + preflight.Notice + "\n")
 	for _, t := range tables {
 		ref := regclassLiteral(t, schema)
 		b.WriteString(existenceGuard(ref))
-		fmt.Fprintf(&b, "SELECT 'TABLE', %s::text, 'row_estimate', (SELECT reltuples::bigint FROM pg_class WHERE oid = to_regclass(%s));\n",
-			quoteLiteral(t), quoteLiteral(ref))
-		fmt.Fprintf(&b, "EXPLAIN SELECT * FROM %s WHERE false;\n", ref)
+		fmt.Fprintf(&b, "SELECT '%s', %s::text, 'row_estimate', (SELECT reltuples::bigint FROM pg_class WHERE oid = to_regclass(%s));\n",
+			preflight.SentinelPrefix, quoteLiteral(t), quoteLiteral(ref))
+		fmt.Fprintf(&b, "EXPLAIN (FORMAT JSON) SELECT * FROM %s;\n", ref)
 	}
 	return b.String()
 }
