@@ -16,7 +16,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -166,9 +165,8 @@ func TestServeNotifyUnsignedWhenNoSecret(t *testing.T) {
 // serve-side assembly. cmd_serve.go must both consult the switch and install the
 // manager into the engine, or the config is lying again.
 func TestNotifyWebhookSwitchHasAssemblyPoint(t *testing.T) {
-	src, err := os.ReadFile("cmd_serve.go")
-	require.NoError(t, err)
-	body := string(src)
+	src := serveAssemblySource(t)
+	body := src
 
 	assert.Contains(t, body, "buildServeNotifyManager(",
 		"notify.webhook.enabled must be consumed at serve assembly time")

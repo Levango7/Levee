@@ -143,9 +143,8 @@ func TestTemplateListRemoteCreatesNoLocalDatabase(t *testing.T) {
 // check uses, for the same reason: the alternative is booting the whole daemon
 // for one structural fact.
 func TestServeServesTheFileLibrary(t *testing.T) {
-	b, err := os.ReadFile("cmd_serve.go")
-	require.NoError(t, err, "reading cmd_serve.go from the package directory")
-	src := string(b)
+	b := serveAssemblySource(t)
+	src := b
 
 	assert.Contains(t, src, "template.NewTemplateLibrary(templateDir(cfg))",
 		"serve 必须打开 CLI 写的那份模板目录，否则远端会对着有模板的部署回答「没有模板」")

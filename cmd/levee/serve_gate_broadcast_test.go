@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"strings"
 	"testing"
 
@@ -23,9 +22,8 @@ import (
 
 func serveGateBroadcastSource(t *testing.T) string {
 	t.Helper()
-	src, err := os.ReadFile("cmd_serve.go")
-	require.NoError(t, err, "the composition gate reads cmd_serve.go next to itself")
-	return string(src)
+	src := serveAssemblySource(t)
+	return src
 }
 
 func TestServeInstallsGateBroadcastBeforeTheEngineIsBuilt(t *testing.T) {
