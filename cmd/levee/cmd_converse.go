@@ -246,7 +246,7 @@ func runConverseOnce(engine *conversation.ConversationEngine, sessionID, userID,
 func ensureSession(engine *conversation.ConversationEngine, sessionID, userID string) (*conversation.Session, error) {
 	if sessionID == "" {
 		if converseAlertID != "" {
-			sess, err := engine.NewSessionFromAlert(userID, converseAlertID)
+			sess, err := engine.NewSessionFromAlert(context.Background(), userID, converseAlertID)
 			if err != nil {
 				return nil, fmt.Errorf("converse: new session from alert: %w", err)
 			}

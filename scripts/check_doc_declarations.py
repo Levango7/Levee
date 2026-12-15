@@ -87,6 +87,20 @@ LITERAL_CLAIMS: tuple[LiteralClaim, ...] = (
                  "the backup section must say the audit archive is NOT inside `levee backup`"),
     LiteralClaim("docs/cli-reference.md", "audit-archive.jsonl", "present",
                  "the backup chapter must say the audit archive is NOT inside `levee backup`"),
+    LiteralClaim("web/index.html", "非云原生基础设施变更流水线引擎", "absent",
+                 "the v1.5 positioning (2026-12-12) is an execution & rollback control plane, not a pipeline engine"),
+    LiteralClaim("web/index.html", "面向生产高危变更的执行与回滚控制面", "present",
+                 "the console's meta description must carry the v1.5 positioning"),
+    LiteralClaim("web/src/App.vue", "变更治理控制台", "absent",
+                 "governance is a built-in constraint in v1.5, not the first identity"),
+    LiteralClaim("web/src/App.vue", "执行与回滚控制面", "present",
+                 "the rail tagline must carry the v1.5 positioning"),
+    LiteralClaim("web/src/views/LoginView.vue", "全流程治理台", "absent",
+                 "the sign-in headline must not sell a governance platform (v1.5)"),
+    LiteralClaim("web/src/views/LoginView.vue", "执行与回滚控制面", "present",
+                 "the sign-in headline must carry the v1.5 positioning"),
+    LiteralClaim("web/src/views/LoginView.vue", "变更能安全做完、失败能回滚、审计能自证", "present",
+                 "the sign-in lede must carry the v1.5 external identity"),
 )
 
 COUNT_SOURCES: tuple[CountSource, ...] = (
