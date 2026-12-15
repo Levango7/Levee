@@ -716,12 +716,12 @@ func TestBuildReportSummary_NilHealth(t *testing.T) {
 // --- targetFromAlert --------------------------------------------------------
 
 func TestTargetFromAlert_Nil(t *testing.T) {
-	assert.Empty(t, targetFromAlert(nil))
+	assert.Empty(t, TargetFromAlert(nil))
 }
 
 func TestTargetFromAlert_NoLabels(t *testing.T) {
 	a := &alert.Alert{Labels: nil}
-	assert.Empty(t, targetFromAlert(a))
+	assert.Empty(t, TargetFromAlert(a))
 }
 
 func TestTargetFromAlert_InstancePriority(t *testing.T) {
@@ -732,7 +732,7 @@ func TestTargetFromAlert_InstancePriority(t *testing.T) {
 		},
 	}
 	// "instance" takes priority.
-	assert.Equal(t, "node-1", targetFromAlert(a))
+	assert.Equal(t, "node-1", TargetFromAlert(a))
 }
 
 func TestTargetFromAlert_EmptyLabelValue(t *testing.T) {
@@ -743,14 +743,14 @@ func TestTargetFromAlert_EmptyLabelValue(t *testing.T) {
 		},
 	}
 	// Empty "instance" is skipped, "host" is used.
-	assert.Equal(t, "node-2", targetFromAlert(a))
+	assert.Equal(t, "node-2", TargetFromAlert(a))
 }
 
 func TestTargetFromAlert_NoKnownKeys(t *testing.T) {
 	a := &alert.Alert{
 		Labels: map[string]string{"region": "us-east-1"},
 	}
-	assert.Empty(t, targetFromAlert(a))
+	assert.Empty(t, TargetFromAlert(a))
 }
 
 // --- severityRank / severityFromPattern / sortFindings ---------------------

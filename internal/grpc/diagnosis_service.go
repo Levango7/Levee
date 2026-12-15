@@ -146,6 +146,16 @@ func (s *DiagnosisService) gateTarget(ctx context.Context, target, action, rpc s
 	return authorizeResource(ctx, s.authorizer, env, action, rpc)
 }
 
+// GateConversationDiagnose applies the same target→environment authorization
+// the Diagnose RPC applies (apply on the target's environment, target must be
+// known to the inventory), for the conversation engine, which runs the
+// diagnosis engine outside this service. Without this gate an alert-driven
+// conversation or /diagnose <target> would be a side door around Diagnose's
+// authorization.
+func (s *DiagnosisService) GateConversationDiagnose(ctx context.Context, target string) error {
+	return s.gateTarget(ctx, target, permission.ActionApply, "ConversationDiagnose")
+}
+
 // gateTargetRead is the read-side twin of gateTarget: `view`, with the
 // unattributable caller admitted by the shared read rule rather than by
 // omission here.
