@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+### 修复（D-12：`shell.script` 支持 Windows/WinRM 目标）
+
+- `internal/executor/modules/shell/shell.go` 的 `execScript` 此前硬编码 `/tmp/levee-shell-<rand>.sh` + `chmod +x && sh`，在 WinRM 目标上必失败。现按 `Target.Type()` 分流：`winrm` 目标上传 `C:\Windows\Temp\levee-shell-<rand>.ps1`，以 `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File` 执行、`del /q` 清理；POSIX 目标（ssh/local）行为不变。
+- 解释器裁决：**PowerShell**（WinRM 原生解释器）。边界：判定依据是通道类型 `winrm` 而非 OS 探测，ssh 到 Windows 的目标仍走 POSIX 路径；`shell.exec` 行为不变。
+- 测试：`internal/executor/modules/shell/shell_test.go` 新增 `TestScriptWindowsTargetUsesPowerShell` 与 `TestScriptPOSIXTargetUnchanged`。
+- 文档：`docs/blocked-items.md` D-12 移入「已交付、不再登记」段（搁置表 20 → 19 项）；README / product-positioning 的代码规模数字由 docgen 同步刷新。
+
+### 文档（blocked-items 账本卫生：移出已解决的 D-8 / D-9 / D-11）
+
+- 按文件头「每完成一项就从本清单移除」的口径，把已解决的三项从搁置表移入「已交付、不再登记（防混淆）」段：D-8（存量部署 keyed 迁移，2026-11-23 算法维 + key epoch 维已解决）、D-9（通道配置面脱节，2026-11-28 闭环）、D-11（`audit.export_format` / `credential.storage`，2026-11-23 已交付）。搁置表 23 → 20 项（A=5 B=0 C=3 D=6 E=5 F=1 G=0），`scripts/check_blocked_items.py` 的计数注释同步更新为 20。无代码改动。
+
 ### 修复（D-5 PG 第九刀：实验室级 HA 接管回放）
 
 - 此前所有 PG 恢复回放证据都是单实例的（`docs/pg-schema-restore-2026-11.md` §10 明示「不是生产集群、HA 接管或行数据一致性证明」）。本刀补上实验室级 HA 接管证据：一次性容器内起 primary + standby 双实例流复制（primary 占 5432、standby 占 5433，无编排/云依赖），`scripts/replay_pg_schema.py --suite pg-ha` 驱动 `TestRealPostgresHAReplay`。

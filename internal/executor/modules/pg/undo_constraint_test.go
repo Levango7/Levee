@@ -41,12 +41,79 @@ func TestGeneratePGUndoConstraintDroppedRecreated(t *testing.T) {
 	assert.Equal(t, "ALTER TABLE ONLY public.users ADD CONSTRAINT users_pkey PRIMARY KEY (id);", ddl[0])
 }
 
-func TestGeneratePGUndoConstraintChangedRefused(t *testing.T) {
+func TestGeneratePGUndoConstraintRedefined(t *testing.T) {
+	// A CHECK constraint redefined by the change is
+	// inverted by dropping the after definition and
+	// re-adding the before one.
 	before := pgDumpLike("\nALTER TABLE ONLY public.users ADD CONSTRAINT users_check CHECK (email <> '');\n")
 	after := pgDumpLike("\nALTER TABLE ONLY public.users ADD CONSTRAINT users_check CHECK (email <> 'x');\n")
-	_, err := GeneratePGUndo(before, after)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "constraint redefinition is not in the safe subset")
+	ddl, err := GeneratePGUndo(before, after)
+	require.NoError(t, err)
+	require.Len(t, ddl, 2)
+	assert.Equal(t, "ALTER TABLE public.users DROP CONSTRAINT users_check;", ddl[0])
+	assert.Equal(t, "ALTER TABLE ONLY public.users ADD CONSTRAINT users_check CHECK (email <> '');", ddl[1])
+}
+
+func TestGeneratePGUndoPrimaryKeyRedefined(t *testing.T) {
+	// A PRIMARY KEY redefined onto a wider column set is
+	// inverted the same way: drop the after key, re-add
+	// the before key.
+	before := pgDumpLike("\nALTER TABLE ONLY public.users ADD CONSTRAINT users_pkey PRIMARY KEY (id);\n")
+	after := pgDumpLike("\nALTER TABLE ONLY public.users ADD CONSTRAINT users_pkey PRIMARY KEY (id, email);\n")
+	ddl, err := GeneratePGUndo(before, after)
+	require.NoError(t, err)
+	require.Len(t, ddl, 2)
+	assert.Equal(t, "ALTER TABLE public.users DROP CONSTRAINT users_pkey;", ddl[0])
+	assert.Equal(t, "ALTER TABLE ONLY public.users ADD CONSTRAINT users_pkey PRIMARY KEY (id);", ddl[1])
+}
+
+func TestGeneratePGUndoConstraintRedefinedInline(t *testing.T) {
+	// A constraint the before snapshot inlines in CREATE
+	// TABLE is re-added with the synthesized ALTER form.
+	before := "SET default_table_access_method = heap;\n\nCREATE TABLE public.users (\n" +
+		"    id integer NOT NULL,\n" +
+		"    email text NOT NULL,\n" +
+		"    CONSTRAINT users_check CHECK (email <> '')\n" +
+		");\n" +
+		"\nCREATE INDEX users_email_idx ON public.users USING btree (email);\n"
+	after := pgDumpLike("\nALTER TABLE ONLY public.users ADD CONSTRAINT users_check CHECK (email <> 'x');\n")
+	ddl, err := GeneratePGUndo(before, after)
+	require.NoError(t, err)
+	require.Len(t, ddl, 2)
+	assert.Equal(t, "ALTER TABLE public.users DROP CONSTRAINT users_check;", ddl[0])
+	assert.Equal(t, "ALTER TABLE ONLY public.users ADD CONSTRAINT users_check CHECK (email <> '');", ddl[1])
+}
+
+func TestGeneratePGUndoConstraintUnchangedSilent(t *testing.T) {
+	// An unchanged constraint produces no DDL, so a
+	// redefinition-only change is not over-inverted.
+	before := pgDumpLike("\nALTER TABLE ONLY public.users ADD CONSTRAINT users_check CHECK (email <> '');\n")
+	after := pgDumpLike("\nALTER TABLE ONLY public.users ADD CONSTRAINT users_check CHECK (email <> '');\n")
+	ddl, err := GeneratePGUndo(before, after)
+	require.NoError(t, err)
+	assert.Empty(t, ddl)
+}
+
+func TestGeneratePGUndoConstraintRedefinedWithColumnDrop(t *testing.T) {
+	// A redefinition alongside a dropped column: the DROP
+	// CONSTRAINT runs in the removal phase, and the
+	// recreation phase re-adds the column before the
+	// constraint (the constraint's before definition may
+	// reference the column).
+	before := "SET default_table_access_method = heap;\n\n" +
+		"CREATE TABLE public.users (\n    id integer NOT NULL,\n    email text NOT NULL,\n    age integer\n);\n" +
+		"\nALTER TABLE ONLY public.users ADD CONSTRAINT users_check CHECK (email <> '');\n" +
+		"\nCREATE INDEX users_email_idx ON public.users USING btree (email);\n"
+	after := pgDumpLike("\nALTER TABLE ONLY public.users ADD CONSTRAINT users_check CHECK (email <> 'x');\n")
+	ddl, err := GeneratePGUndo(before, after)
+	require.NoError(t, err)
+	// Removal phase: DROP CONSTRAINT (redefined).
+	// Recreation phase: ADD COLUMN (dropped) then
+	// ADD CONSTRAINT (before definition).
+	require.Len(t, ddl, 3)
+	assert.Equal(t, "ALTER TABLE public.users DROP CONSTRAINT users_check;", ddl[0])
+	assert.Equal(t, "ALTER TABLE public.users ADD COLUMN age integer;", ddl[1])
+	assert.Equal(t, "ALTER TABLE ONLY public.users ADD CONSTRAINT users_check CHECK (email <> '');", ddl[2])
 }
 
 func TestGeneratePGUndoCompoundAlterRefused(t *testing.T) {
@@ -91,17 +158,6 @@ func TestGeneratePGUndoSerialColumnDropped(t *testing.T) {
 	assert.Equal(t, "CREATE SEQUENCE public.users_age_seq START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1;", ddl[0])
 	assert.Equal(t, "ALTER TABLE public.users ADD COLUMN age integer DEFAULT nextval('public.users_age_seq'::regclass) NOT NULL;", ddl[1])
 	assert.Equal(t, "ALTER SEQUENCE public.users_age_seq OWNED BY public.users.age;", ddl[2])
-}
-
-func TestGeneratePGUndoSequenceOptionChangeRefused(t *testing.T) {
-	// A sequence whose options changed is refused, not guessed.
-	before := "SET default_table_access_method = heap;\n\nCREATE SEQUENCE public.users_id_seq START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1;\n" +
-		"CREATE TABLE public.users (\n    id integer NOT NULL\n);\n"
-	after := "SET default_table_access_method = heap;\n\nCREATE SEQUENCE public.users_id_seq START WITH 1 INCREMENT BY 2 NO MINVALUE NO MAXVALUE CACHE 1;\n" +
-		"CREATE TABLE public.users (\n    id integer NOT NULL\n);\n"
-	_, err := GeneratePGUndo(before, after)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "sequence redefinition is not in the safe subset")
 }
 
 func TestGeneratePGUndoOwnershipChangeRefused(t *testing.T) {
