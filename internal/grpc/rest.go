@@ -3364,7 +3364,21 @@ func (gw *Gateway) handleConversationNewSession(w http.ResponseWriter, r *http.R
 	var sess *conversation.Session
 	var err error
 	if req.AlertID != "" {
-		sess, err = gw.convEngine.NewSessionFromAlert(principal, req.AlertID)
+		// An alert-driven session reads the alert's labels (and thus its
+		// target) to run a diagnosis. The gRPC read rule on the alert's owned
+		// environment applies here too: an alert from an environment the caller
+		// cannot view must not become a diagnosis target through the
+		// conversation. Unknown alerts pass through unchecked and the engine
+		// records the lookup miss in the session instead of guessing.
+		if gw.alert != nil {
+			if a := gw.alert.LookupAlert(req.AlertID); a != nil {
+				if err := authorizeResourceRead(r.Context(), gw.authz, a.Environment, "conversation newsession"); err != nil {
+					writeGRPCError(w, err)
+					return
+				}
+			}
+		}
+		sess, err = gw.convEngine.NewSessionFromAlert(r.Context(), principal, req.AlertID)
 	} else {
 		sess, err = gw.convEngine.NewSession(principal)
 	}

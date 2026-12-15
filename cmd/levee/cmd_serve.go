@@ -569,7 +569,7 @@ func buildServeTopologySource(cfg *config.Config) diagnosis.TopologySource {
 // (default) the engine runs pure knowledge-base mode, and a construction
 // error degrades the same way with a loud warning (the same contract as
 // setupServeTracing).
-func newServeConvEngine(cfg *config.Config, changeSvc *grpc.ChangeService, kb *recommend.KnowledgeBase) (*conversation.ConversationEngine, error) {
+func newServeConvEngine(cfg *config.Config, changeSvc *grpc.ChangeService, kb *recommend.KnowledgeBase, diagEngine *diagnosis.DiagEngine, alertSvc *grpc.AlertService, diagSvc *grpc.DiagnosisService) (*conversation.ConversationEngine, error) {
 	recEngine := recommend.NewRecommendEngine(recommend.RecommendEngineConfig{
 		LLMClient:     buildServeLLMClient(cfg),
 		KnowledgeBase: kb,
@@ -583,12 +583,26 @@ func newServeConvEngine(cfg *config.Config, changeSvc *grpc.ChangeService, kb *r
 	if policyErr != nil {
 		return nil, policyErr
 	}
-	return conversation.NewConversationEngine(conversation.ConversationEngineConfig{
+	engineCfg := conversation.ConversationEngineConfig{
 		Recommend:          recEngine,
 		ChangeCreator:      grpc.NewConversationChangeCreator(changeSvc),
 		Timeout:            60 * time.Second,
 		PluginActionPolicy: pluginPolicy,
-	}), nil
+	}
+	// E-6: alert → session → diagnosis → recommendation. The alert lookup
+	// supplies labels (diagnosis.TargetFromAlert extracts the target) and the
+	// gate is the Diagnose RPC's target→environment check, so a conversation
+	// cannot bypass the authorization the Diagnose RPC enforces.
+	if diagEngine != nil {
+		engineCfg.Diagnose = diagEngine
+		if alertSvc != nil {
+			engineCfg.AlertLookup = alertSvc
+		}
+		if diagSvc != nil {
+			engineCfg.DiagnoseGate = diagSvc.GateConversationDiagnose
+		}
+	}
+	return conversation.NewConversationEngine(engineCfg), nil
 }
 
 // stopServeChatOps stops the started ChatOps bots on server exit; nil-safe
@@ -1967,7 +1981,7 @@ func buildServeServices(ctx context.Context, store state.Store, runEvents *wirin
 	// complexity sits at the lint budget) — see installServeDiagnosisReasoner.
 	installServeDiagnosisReasoner(diagSvc, cfg)
 	kb, feedbackLearner := buildServeKnowledgeBase(cfg, store, changeSvc)
-	convEngine, convErr := newServeConvEngine(cfg, changeSvc, kb)
+	convEngine, convErr := newServeConvEngine(cfg, changeSvc, kb, diagEngine, alertSvc, diagSvc)
 	if convErr != nil {
 		return serveServices{}, convErr
 	}

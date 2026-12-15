@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/nexus/levee/internal/alert"
 	"github.com/nexus/levee/internal/diagnosis"
 	"github.com/nexus/levee/internal/recommend"
 )
@@ -129,7 +130,7 @@ func TestConversationEngine_NewSession_EmptyUser(t *testing.T) {
 
 func TestConversationEngine_NewSessionFromAlert(t *testing.T) {
 	e := newTestEngine()
-	sess, err := e.NewSessionFromAlert("user-1", "alert-123")
+	sess, err := e.NewSessionFromAlert(context.Background(), "user-1", "alert-123")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 
@@ -141,11 +142,156 @@ func TestConversationEngine_NewSessionFromAlert(t *testing.T) {
 
 func TestConversationEngine_NewSessionFromAlert_EmptyArgs(t *testing.T) {
 	e := newTestEngine()
-	_, err := e.NewSessionFromAlert("", "alert-1")
+	_, err := e.NewSessionFromAlert(context.Background(), "", "alert-1")
 	require.Error(t, err)
 
-	_, err = e.NewSessionFromAlert("user-1", "")
+	_, err = e.NewSessionFromAlert(context.Background(), "user-1", "")
 	require.Error(t, err)
+}
+
+// --- alert → diagnosis → recommendation (E-6) -------------------------------
+
+// fakeAlertLookup is an in-memory AlertLookup for the alert-driven tests.
+type fakeAlertLookup struct {
+	alerts map[string]*alert.Alert
+}
+
+func (f *fakeAlertLookup) LookupAlert(id string) *alert.Alert {
+	if f == nil {
+		return nil
+	}
+	return f.alerts[id]
+}
+
+func alertWithLabels(id string, labels map[string]string) *alert.Alert {
+	return &alert.Alert{ID: id, Title: "test alert", Labels: labels}
+}
+
+func historyText(sess *Session) string {
+	var b strings.Builder
+	for _, m := range sess.History() {
+		b.WriteString(m.Content)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func TestNewSessionFromAlert_AutoDiagnosesWithLabelTarget(t *testing.T) {
+	rec := recommend.NewRecommendEngine(recommend.RecommendEngineConfig{})
+	diag := diagnosis.NewDiagEngine(diagnosis.DiagEngineConfig{})
+	lookup := &fakeAlertLookup{alerts: map[string]*alert.Alert{
+		"alert-1": alertWithLabels("alert-1", map[string]string{"instance": "host-a"}),
+	}}
+	e := NewConversationEngine(ConversationEngineConfig{
+		Recommend: rec, Diagnose: diag, AlertLookup: lookup,
+	})
+
+	sess, err := e.NewSessionFromAlert(context.Background(), "u1", "alert-1")
+	require.NoError(t, err)
+	assert.Equal(t, StateReviewing, sess.GetState(),
+		"a resolvable alert must land the session in review with a proposal")
+	assert.NotEmpty(t, sess.DiagnosisID, "the diagnosis report id must be stored for traceability")
+	assert.NotNil(t, sess.GetRecommendation())
+	assert.Contains(t, historyText(sess), "host-a",
+		"the target taken from the alert label must be visible in the session history")
+}
+
+func TestNewSessionFromAlert_NoTargetLabelStaysDiagnosing(t *testing.T) {
+	lookup := &fakeAlertLookup{alerts: map[string]*alert.Alert{
+		"alert-1": alertWithLabels("alert-1", map[string]string{"service": "api"}),
+	}}
+	e := NewConversationEngine(ConversationEngineConfig{
+		Recommend:   recommend.NewRecommendEngine(recommend.RecommendEngineConfig{}),
+		Diagnose:    diagnosis.NewDiagEngine(diagnosis.DiagEngineConfig{}),
+		AlertLookup: lookup,
+	})
+
+	sess, err := e.NewSessionFromAlert(context.Background(), "u1", "alert-1")
+	require.NoError(t, err)
+	assert.Equal(t, StateDiagnosing, sess.GetState(), "no target label must not become a guessed diagnosis")
+	assert.Empty(t, sess.DiagnosisID)
+	assert.Nil(t, sess.GetRecommendation())
+	assert.Contains(t, historyText(sess), "缺少目标标签")
+}
+
+func TestNewSessionFromAlert_UnknownAlertStaysDiagnosing(t *testing.T) {
+	lookup := &fakeAlertLookup{alerts: map[string]*alert.Alert{}}
+	e := NewConversationEngine(ConversationEngineConfig{
+		Recommend:   recommend.NewRecommendEngine(recommend.RecommendEngineConfig{}),
+		Diagnose:    diagnosis.NewDiagEngine(diagnosis.DiagEngineConfig{}),
+		AlertLookup: lookup,
+	})
+
+	sess, err := e.NewSessionFromAlert(context.Background(), "u1", "alert-missing")
+	require.NoError(t, err)
+	assert.Equal(t, StateDiagnosing, sess.GetState())
+	assert.Empty(t, sess.DiagnosisID)
+	assert.Contains(t, historyText(sess), "未找到")
+}
+
+func TestNewSessionFromAlert_GateRefusalStaysDiagnosing(t *testing.T) {
+	lookup := &fakeAlertLookup{alerts: map[string]*alert.Alert{
+		"alert-1": alertWithLabels("alert-1", map[string]string{"node": "node-7"}),
+	}}
+	var gotTarget string
+	e := NewConversationEngine(ConversationEngineConfig{
+		Recommend:   recommend.NewRecommendEngine(recommend.RecommendEngineConfig{}),
+		Diagnose:    diagnosis.NewDiagEngine(diagnosis.DiagEngineConfig{}),
+		AlertLookup: lookup,
+		DiagnoseGate: func(_ context.Context, target string) error {
+			gotTarget = target
+			return errors.New("target not in inventory")
+		},
+	})
+
+	sess, err := e.NewSessionFromAlert(context.Background(), "u1", "alert-1")
+	require.NoError(t, err)
+	assert.Equal(t, "node-7", gotTarget, "the gate must judge the label-derived target")
+	assert.Equal(t, StateDiagnosing, sess.GetState(), "a refused diagnosis must not proceed to a recommendation")
+	assert.Empty(t, sess.DiagnosisID)
+	assert.Contains(t, historyText(sess), "未获授权")
+}
+
+func TestNewSessionFromAlert_RecommendFailureFailsHonestly(t *testing.T) {
+	lookup := &fakeAlertLookup{alerts: map[string]*alert.Alert{
+		"alert-1": alertWithLabels("alert-1", map[string]string{"host": "host-b"}),
+	}}
+	e := NewConversationEngine(ConversationEngineConfig{
+		Diagnose:    diagnosis.NewDiagEngine(diagnosis.DiagEngineConfig{}),
+		AlertLookup: lookup,
+	})
+
+	sess, err := e.NewSessionFromAlert(context.Background(), "u1", "alert-1")
+	require.NoError(t, err)
+	assert.Equal(t, StateFailed, sess.GetState())
+	assert.NotEmpty(t, sess.DiagnosisID, "the diagnosis itself succeeded and stays traceable")
+	assert.Contains(t, historyText(sess), "自动生成建议失败")
+}
+
+func TestNewSessionFromAlert_NilContext(t *testing.T) {
+	e := newTestEngine()
+	sess, err := e.NewSessionFromAlert(nil, "u1", "alert-1")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, StateDiagnosing, sess.GetState())
+}
+
+func TestHandleMessage_DiagnoseGateRefusal(t *testing.T) {
+	e := NewConversationEngine(ConversationEngineConfig{
+		Recommend: recommend.NewRecommendEngine(recommend.RecommendEngineConfig{}),
+		Diagnose:  diagnosis.NewDiagEngine(diagnosis.DiagEngineConfig{}),
+		DiagnoseGate: func(_ context.Context, target string) error {
+			return errors.New("denied for " + target)
+		},
+	})
+	sess := makeSession(t, e, "u1")
+
+	reply, err := e.HandleMessage(context.Background(), sess.ID, "u1", "/diagnose host-a")
+	require.NoError(t, err)
+	require.NotNil(t, reply)
+	assert.Equal(t, StateDiagnosing, sess.GetState())
+	assert.Empty(t, sess.DiagnosisID)
+	assert.Contains(t, reply.Text, "诊断未获授权")
 }
 
 // --- GetSession -------------------------------------------------------------
@@ -1042,7 +1188,7 @@ func TestHandleMessage_FullFlow_Reject(t *testing.T) {
 
 func TestHandleMessage_FromAlertFlow(t *testing.T) {
 	e := newTestEngine()
-	sess, err := e.NewSessionFromAlert("u1", "alert-1")
+	sess, err := e.NewSessionFromAlert(context.Background(), "u1", "alert-1")
 	require.NoError(t, err)
 	require.Equal(t, StateDiagnosing, sess.GetState())
 

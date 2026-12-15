@@ -334,3 +334,56 @@ func TestModuleRegistered(t *testing.T) {
 	require.True(t, ok, "shell module should self-register via init()")
 	assert.Equal(t, "shell", m.Name())
 }
+
+// --- windows (winrm) script path -------------------------------------------
+
+type mockTarget struct{ typ string }
+
+func (t mockTarget) Host() string                       { return "example.invalid" }
+func (t mockTarget) Port() int                          { return 0 }
+func (t mockTarget) Type() string                       { return t.typ }
+func (t mockTarget) Credentials() channel.CredentialRef { return channel.CredentialRef{} }
+
+func TestScriptWindowsTargetUsesPowerShell(t *testing.T) {
+	ch := &mockChannel{connected: true}
+	ch.execResult = &channel.ExecResult{ExitCode: 0, Stdout: "ps-ran"}
+
+	m := New()
+	out, err := m.Execute(context.Background(), "script", executor.ModuleInput{
+		Args:    map[string]any{"script": "Write-Output 'ps-ran'"},
+		Target:  mockTarget{typ: "winrm"},
+		Channel: ch,
+	})
+	require.NoError(t, err)
+	require.NotNil(t, out)
+	assert.Equal(t, "ps-ran", out.Stdout)
+
+	require.Len(t, ch.uploads, 1)
+	assert.True(t, strings.HasPrefix(ch.uploads[0].path, `C:\Windows\Temp\levee-shell-`))
+	assert.True(t, strings.HasSuffix(ch.uploads[0].path, ".ps1"))
+
+	require.GreaterOrEqual(t, ch.execCount(), 2)
+	assert.Contains(t, ch.execs[0], "powershell")
+	assert.Contains(t, ch.execs[0], "-File")
+	assert.NotContains(t, ch.execs[0], "chmod")
+	assert.Contains(t, ch.lastExec(), "del /q")
+}
+
+func TestScriptPOSIXTargetUnchanged(t *testing.T) {
+	ch := &mockChannel{connected: true}
+	ch.execResult = &channel.ExecResult{ExitCode: 0, Stdout: "sh-ran"}
+
+	m := New()
+	_, err := m.Execute(context.Background(), "script", executor.ModuleInput{
+		Args:    map[string]any{"script": "echo sh-ran"},
+		Target:  mockTarget{typ: "ssh"},
+		Channel: ch,
+	})
+	require.NoError(t, err)
+	require.Len(t, ch.uploads, 1)
+	assert.True(t, strings.HasPrefix(ch.uploads[0].path, "/tmp/levee-shell-"))
+	assert.True(t, strings.HasSuffix(ch.uploads[0].path, ".sh"))
+	assert.Contains(t, ch.execs[0], "chmod +x")
+	assert.Contains(t, ch.execs[0], "sh ")
+	assert.Contains(t, ch.lastExec(), "rm -f")
+}
