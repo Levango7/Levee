@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 修复（E-6：conversation 告警驱动自动诊断闭环）
+
+- 告警→target 映射契约导出为 `diagnosis.TargetFromAlert`（`internal/diagnosis/engine.go`，labels 依次取 `instance`/`host`/`node`/`target`），`DiagnoseFromAlert` 与 conversation 共用同一提取函数。
+- `internal/conversation/engine.go` 新增 `AlertLookup` 接口与 `DiagnoseGate` 配置。`NewSessionFromAlert` 现在在诊断引擎与 `AlertLookup` 均装配时：按告警标签取 target → 经 `DiagnoseGate` 授权 → 同步 `DiagnoseFromAlert` → 存 `DiagnosisID` → 驱动 recommend 进入 `StateReviewing`（追加助手摘要消息）。查不到告警、告警无 target 标签、门禁拒绝时一律留在 `StateDiagnosing` 并把原因写入系统消息，绝不编造 target；操作员仍可用 `/diagnose <target>`。
+- 安全边界：serve 把 `DiagnosisService.GateConversationDiagnose`（与 Diagnose RPC 同一 target→environment `apply` 门禁）接为 `DiagnoseGate`，`/diagnose <target>` 与告警自动诊断同受该门禁约束；REST `POST /conversation/sessions` 在 `alert_id` 路径上按告警所属环境做 `view` 可见性判定（不可见 403）。
+- 接线：`cmd/levee/cmd_serve.go` 的 `newServeConvEngine` 接收 `diagEngine`/`alertSvc`/`diagSvc`；`AlertService.LookupAlert` 导出为进程内查询（gRPC 读面仍走 `GetAlertStatus` 授权）。CLI `converse --alert` 无告警存储，保持半自动（`StateDiagnosing`）。
+- 测试：`internal/conversation/engine_test.go` 新增 6 例（标签命中自动诊断 / 无标签 / 查无告警 / 门禁拒绝 / 建议失败 / `/diagnose` 门禁）；`internal/grpc/diagnosis_service_authz_test.go` 门禁同源、`internal/grpc/conversation_policy_test.go` 告警环境可见性、`internal/grpc/alert_service_test.go` `LookupAlert`。
+- 文档：`docs/blocked-items.md` E-6 移入「已交付、不再登记」段（搁置表 19 → 18 项，E=5 → 4），`scripts/check_blocked_items.py` 计数注释同步更新为 18。
+
 ### 修复（D-12：`shell.script` 支持 Windows/WinRM 目标）
 
 - `internal/executor/modules/shell/shell.go` 的 `execScript` 此前硬编码 `/tmp/levee-shell-<rand>.sh` + `chmod +x && sh`，在 WinRM 目标上必失败。现按 `Target.Type()` 分流：`winrm` 目标上传 `C:\Windows\Temp\levee-shell-<rand>.ps1`，以 `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File` 执行、`del /q` 清理；POSIX 目标（ssh/local）行为不变。

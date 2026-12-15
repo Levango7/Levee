@@ -20,12 +20,14 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 
+	"github.com/nexus/levee/internal/alert"
 	"github.com/nexus/levee/internal/conversation"
 	"github.com/nexus/levee/internal/grpc/pb"
 )
@@ -217,4 +219,25 @@ func TestConversationREST_NoAuthorizerMeansNoGate(t *testing.T) {
 	w := doConvREST(gw, "mallory", http.MethodPost, "/conversation/sessions")
 	assert.NotEqual(t, http.StatusForbidden, w.Code, "the deployment with no policy keeps the endpoints it had before the gate")
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// TestConversationREST_AlertFromUnviewableEnvIsRefused pins the alert-side
+// rule: opening a session from an alert reads that alert's labels (and its
+// target), so a caller who cannot view the alert's owned environment must be
+// refused before the engine ever sees the alert id.
+func TestConversationREST_AlertFromUnviewableEnvIsRefused(t *testing.T) {
+	gw, engine := convRESTGateway(t)
+	alertSvc := NewAlertService(nil, nil)
+	alertSvc.recordAlert(&alert.Alert{ID: "al-stg", Environment: "staging", Title: "staging alert"})
+	gw.SetServices(nil, nil, nil, nil, nil, alertSvc, nil, nil)
+
+	// dave holds admin in dev and nothing in staging: the write gate passes
+	// (default env dev) but the alert's staging environment is not his to read.
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/conversation/sessions", strings.NewReader(`{"user_id":"dave","alert_id":"al-stg"}`))
+	req = req.WithContext(ContextWithSubject(req.Context(), "dave"))
+	gw.dispatchConversation(w, req, http.MethodPost, "/conversation/sessions")
+	assert.Equal(t, http.StatusForbidden, w.Code,
+		"an alert from an environment the caller cannot view must not become a conversation target")
+	assert.Equal(t, 0, engine.SessionCount(), "the refused request must not reach the engine")
 }
