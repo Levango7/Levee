@@ -1,10 +1,12 @@
 package main
 
 import (
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -135,4 +137,92 @@ func (r *certReloader) Start(interval time.Duration) {
 			}
 		}
 	}()
+}
+
+// loadClientCAPool reads a PEM bundle used to verify client certificates and
+// returns a content hash so reload can log only real changes.
+func loadClientCAPool(path string) (*x509.CertPool, [32]byte, error) {
+	pemBytes, err := os.ReadFile(path)
+	if err != nil {
+		return nil, [32]byte{}, fmt.Errorf("read http client CA: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pemBytes) {
+		return nil, [32]byte{}, fmt.Errorf("http client CA %q contains no certificates", path)
+	}
+	return pool, sha256.Sum256(pemBytes), nil
+}
+
+// caReloader publishes a new client-CA bundle without rebuilding the gateway
+// listener. The TLS config's GetConfigForClient callback reads the atomic pool
+// on every handshake, so a new client certificate is accepted after the file
+// swap while the old bundle remains valid until then.
+type caReloader struct {
+	path   string
+	pool   atomic.Pointer[x509.CertPool]
+	mu     sync.Mutex
+	hash   [32]byte
+	loaded bool
+}
+
+func newCAReloader(path string) *caReloader { return &caReloader{path: path} }
+
+func (r *caReloader) reload() error {
+	pool, hash, err := loadClientCAPool(r.path)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	changed := !r.loaded || r.hash != hash
+	r.hash = hash
+	r.loaded = true
+	r.pool.Store(pool)
+	r.mu.Unlock()
+	if changed {
+		log.Info("client CA bundle reloaded", "path", r.path)
+	}
+	return nil
+}
+
+func (r *caReloader) Start(interval time.Duration) {
+	if r == nil || interval <= 0 {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for range ticker.C {
+			if err := r.reload(); err != nil {
+				log.Warn("client CA bundle reload failed; keeping the previous trust set", "error", err)
+			}
+		}
+	}()
+}
+
+// gatewayTLSConfigReloadable derives the gateway mTLS config from a base
+// server TLS config and returns the CA reloader alongside it. The base config
+// may carry its own GetCertificate callback (server certificate hot reload);
+// Clone preserves it.
+func gatewayTLSConfigReloadable(base *tls.Config, clientCAFile string) (*tls.Config, *caReloader, error) {
+	if clientCAFile == "" {
+		return nil, nil, nil
+	}
+	if base == nil {
+		return nil, nil, errors.New("--http-client-ca requires --tls-cert and --tls-key")
+	}
+	reloader := newCAReloader(clientCAFile)
+	if err := reloader.reload(); err != nil {
+		return nil, nil, err
+	}
+	cfg := base.Clone()
+	cfg.ClientCAs = reloader.pool.Load()
+	cfg.ClientAuth = tls.VerifyClientCertIfGiven
+	cfg.MinVersion = tls.VersionTLS12
+	cfg.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) {
+		clone := cfg.Clone()
+		clone.ClientCAs = reloader.pool.Load()
+		clone.GetConfigForClient = nil
+		return clone, nil
+	}
+	return cfg, reloader, nil
 }

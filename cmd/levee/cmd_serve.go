@@ -28,7 +28,6 @@ package main
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -2328,25 +2327,8 @@ func (r *serveCredentialResolver) ResolveTargetCredential(ctx context.Context, r
 // client certificate and must keep working, while the AI-proposal intake can
 // present one and be authenticated by its claim.
 func gatewayTLSConfig(base *tls.Config, clientCAFile string) (*tls.Config, error) {
-	if strings.TrimSpace(clientCAFile) == "" {
-		return nil, nil
-	}
-	if base == nil {
-		return nil, errors.New("--http-client-ca requires --tls-cert and --tls-key")
-	}
-	pemBytes, err := os.ReadFile(clientCAFile)
-	if err != nil {
-		return nil, fmt.Errorf("read http client CA: %w", err)
-	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(pemBytes) {
-		return nil, fmt.Errorf("http client CA %q contains no certificates", clientCAFile)
-	}
-	cfg := base.Clone()
-	cfg.ClientCAs = pool
-	cfg.ClientAuth = tls.VerifyClientCertIfGiven
-	cfg.MinVersion = tls.VersionTLS12
-	return cfg, nil
+	cfg, _, err := gatewayTLSConfigReloadable(base, strings.TrimSpace(clientCAFile))
+	return cfg, err
 }
 
 // buildServeGatewayTLS derives the REST gateway TLS config from the server
@@ -2354,9 +2336,12 @@ func gatewayTLSConfig(base *tls.Config, clientCAFile string) (*tls.Config, error
 // A nil config means the gateway stays plaintext (and says why when the server
 // certificate exists but no client CA does).
 func buildServeGatewayTLS(base *tls.Config, clientCAFile, trustDomain string, insecure bool) (*tls.Config, error) {
-	gwTLSCfg, err := gatewayTLSConfig(base, clientCAFile)
+	gwTLSCfg, caReloader, err := gatewayTLSConfigReloadable(base, strings.TrimSpace(clientCAFile))
 	if err != nil {
 		return nil, err
+	}
+	if caReloader != nil {
+		caReloader.Start(serveOptTLSReloadInterval)
 	}
 	if clientCAFile != "" && strings.TrimSpace(trustDomain) == "" {
 		return nil, errors.New("--http-client-ca requires a non-empty --http-client-trust-domain")
