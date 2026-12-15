@@ -55,9 +55,9 @@ var (
 // that tests can drive it without going through os.Args.
 var rootCmd = &cobra.Command{
 	Use:   "levee",
-	Short: "LEVEE - 非云原生基础设施变更流水线引擎",
+	Short: "LEVEE - 面向生产高危变更的执行与回滚控制面",
 	Long: "LEVEE (Lifecycle Enforcement & Verification Engine)\n" +
-		"面向非云原生基础设施的变更流水线引擎：计划 -> 审批 -> 分批执行 -> 验证门禁 -> 自动回滚 -> 审计留痕\n" +
+		"面向生产高危变更的执行与回滚控制面（首销场景：MySQL/PG 核心库高危变更）：计划 -> 审批 -> 分批执行 -> 验证门禁 -> 自动回滚 -> 审计留痕\n" +
 		"默认无代理、CLI 优先，与 ArgoCD/Flux 分层互补。",
 	SilenceUsage:  true,
 	SilenceErrors: true,
