@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 修复（D-7：preflight EXPLAIN 结构化解析 + 探针谓词失真修正）
+
+- 新增 `internal/executor/preflight` 包：把 MySQL / PostgreSQL 的 EXPLAIN 输出解析为统一结构化报告（`Report{engine,notice,tables[{table,row_estimate,row_estimate_source,plan[...]}]}`）。`row_estimate` 在 MySQL `NULL` 或 PostgreSQL `reltuples = -1`（未分析）时为 `null`，不把未知报成 0。
+- 探针改为机器可读计划：MySQL `EXPLAIN FORMAT=JSON`（`mysql -N -B -r` 保留 JSON 换行，新增 `runMysqlReadRaw`），PostgreSQL `EXPLAIN (FORMAT JSON)`；每表前输出 `LEVEE_PREFLIGHT_TABLE` 哨兵行，解析器据此拆分多表输出（MySQL 递归收集表节点，PG 递归解析计划树含子节点）。
+- 输出格式：stdout 首行为估算声明（`-- levee.preflight: EXPLAIN rows = optimizer ESTIMATE; row_estimate = catalog estimate; NOT measured lock time`），随后保留原始客户端输出，末尾附单行 `-- levee.preflight.structured: <JSON>`。此前声明只写在 SQL 注释里，客户端并不回显，实际输出无任何自述——现已真正落到 stdout。
+- **修掉探针失真**：原 `WHERE 1=0`（MySQL）/ `WHERE false`（PG）会被优化器剪枝成 `Impossible WHERE` / `Result + One-Time Filter: false`（已在 MySQL 8.4 / PostgreSQL 18 实测），原输出根本不含表计划；现改为无谓词 `EXPLAIN SELECT *`（EXPLAIN 不执行语句，只读性不变）。
+- 解析失败 fail-closed：输出不可拆分、JSON 非法、缺表计划节点、行数估计非整数一律报错，不输出空计划。输出仍只作 run 证据（step stdout），不进 plan 制品 / `plan_hash`。
+- 测试：`internal/executor/preflight` 单测（两引擎真实形态夹具、嵌套计划、null 估计、fail-closed 用例、`Attach` 头/JSON）；`internal/executor/modules/mysql` 与 `pg` 的 preflight 单测更新（断言新 SQL 且不含旧谓词、解析结果、不可解析即报错）。
+- 文档：`docs/blocked-items.md` D-7 更新剩余项为「自动 pre-apply hook + 国产库取证」。
+
 ### 修复（E-6：conversation 告警驱动自动诊断闭环）
 
 - 告警→target 映射契约导出为 `diagnosis.TargetFromAlert`（`internal/diagnosis/engine.go`，labels 依次取 `instance`/`host`/`node`/`target`），`DiagnoseFromAlert` 与 conversation 共用同一提取函数。

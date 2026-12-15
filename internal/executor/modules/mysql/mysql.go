@@ -73,6 +73,7 @@ import (
 
 	"github.com/nexus/levee/internal/channel"
 	"github.com/nexus/levee/internal/executor"
+	"github.com/nexus/levee/internal/executor/preflight"
 	"github.com/nexus/levee/internal/executor/sqlguard"
 
 	"github.com/xwb1989/sqlparser"
@@ -225,14 +226,22 @@ func runMysqlRead(ctx context.Context, ch channel.Channel, conn mysqlConn, sql s
 // runMysqlReadNamed retains field names for vertical SHOW output. The usual
 // -N mode is right for scalar probes but turns SHOW ...\G into unnamed values.
 func runMysqlReadNamed(ctx context.Context, ch channel.Channel, conn mysqlConn, sql string) (*executor.ModuleOutput, error) {
-	return runMysqlChangedMode(ctx, ch, conn, sql, false, true)
+	return runMysqlChangedMode(ctx, ch, conn, sql, false, true, false)
+}
+
+// runMysqlReadRaw keeps newlines unescaped (--raw) so the multi-line
+// EXPLAIN FORMAT=JSON documents the preflight probe asks for survive for the
+// structured parser; batch mode alone would turn them into literal \n outside
+// JSON string context and make the document unparseable.
+func runMysqlReadRaw(ctx context.Context, ch channel.Channel, conn mysqlConn, sql string) (*executor.ModuleOutput, error) {
+	return runMysqlChangedMode(ctx, ch, conn, sql, false, false, true)
 }
 
 func runMysqlChanged(ctx context.Context, ch channel.Channel, conn mysqlConn, sql string, changed bool) (*executor.ModuleOutput, error) {
-	return runMysqlChangedMode(ctx, ch, conn, sql, changed, false)
+	return runMysqlChangedMode(ctx, ch, conn, sql, changed, false, false)
 }
 
-func runMysqlChangedMode(ctx context.Context, ch channel.Channel, conn mysqlConn, sql string, changed, columnNames bool) (*executor.ModuleOutput, error) {
+func runMysqlChangedMode(ctx context.Context, ch channel.Channel, conn mysqlConn, sql string, changed, columnNames, raw bool) (*executor.ModuleOutput, error) {
 	if err := validateHost("host", conn.Host); err != nil {
 		return nil, err
 	}
@@ -250,6 +259,9 @@ func runMysqlChangedMode(ctx context.Context, ch channel.Channel, conn mysqlConn
 	flags := "-N -B"
 	if columnNames {
 		flags = "-B --column-names"
+	}
+	if raw {
+		flags += " -r"
 	}
 	encoded := base64.StdEncoding.EncodeToString([]byte(sql))
 	cmd := fmt.Sprintf("base64 -d <<'LEVEE_EOF' | mysql %s -h %s -P %s -u %s",
@@ -374,11 +386,13 @@ func snapshotSQL(tables []string) string {
 // preflight captures LIVE impact facts for the tables a change touches, on
 // the target machine and before anything mutates it (D-7). It is strictly
 // read-only and fail-closed: EXPLAIN estimates and information_schema row
-// counts are printed with a self-describing header, and any error (bad args,
-// channel failure, non-zero exit, empty output) becomes an error — never a
-// fabricated number. Lock DURATION is deliberately NOT reported: EXPLAIN does
-// not yield it, and inventing a second count would make an approver stop
-// asking. Changed=false so the run's evidence does not claim a mutation.
+// counts are parsed into a structured report (internal/executor/preflight)
+// whose header and JSON "notice" say what the numbers are, and any error (bad
+// args, channel failure, non-zero exit, empty output, unparseable EXPLAIN) is
+// an error — never a fabricated number. Lock DURATION is deliberately NOT
+// reported: EXPLAIN does not yield it, and inventing a second count would make
+// an approver stop asking. Changed=false so the run's evidence does not claim
+// a mutation.
 func (m *Module) preflight(ctx context.Context, input executor.ModuleInput) (*executor.ModuleOutput, error) {
 	tables, err := sqlguard.TableList(input.Args, "tables")
 	if err != nil {
@@ -391,7 +405,7 @@ func (m *Module) preflight(ctx context.Context, input executor.ModuleInput) (*ex
 		return nil, fmt.Errorf("mysql.preflight: args.password is not supported — credentials come from ~/.my.cnf on the target")
 	}
 	conn := connFromArgs(input)
-	out, err := runMysqlRead(ctx, input.Channel, conn, preflightSQL(tables))
+	out, err := runMysqlReadRaw(ctx, input.Channel, conn, preflightSQL(tables))
 	if err != nil {
 		return nil, fmt.Errorf("mysql.preflight: %w", err)
 	}
@@ -399,24 +413,36 @@ func (m *Module) preflight(ctx context.Context, input executor.ModuleInput) (*ex
 		return nil, fmt.Errorf("mysql.preflight: live probe failed (exit=%d, empty output=%t) — refusing to guess impact numbers",
 			out.ExitCode, strings.TrimSpace(out.Stdout) == "")
 	}
+	report, err := preflight.ParseMySQL(out.Stdout)
+	if err != nil {
+		return nil, fmt.Errorf("mysql.preflight: cannot structure EXPLAIN output: %w", err)
+	}
+	structured, err := preflight.Attach(out.Stdout, report)
+	if err != nil {
+		return nil, fmt.Errorf("mysql.preflight: render structured report: %w", err)
+	}
+	out.Stdout = structured
 	return out, nil
 }
 
-// preflightSQL renders the live, read-only probe. Each table gets an EXPLAIN
-// (optimizer ESTIMATE of rows/plan) and an information_schema row-count
-// ESTIMATE. The header states the nature of both so no reader mistakes them
-// for measured post-change facts. DDL has no EXPLAIN plan; that is stated too.
+// preflightSQL renders the live, read-only probe. Each table gets an
+// EXPLAIN FORMAT=JSON (optimizer ESTIMATE of rows/plan, one machine-readable
+// document per table) and an information_schema row-count ESTIMATE. The
+// comment is echoed into stdout by the Go side (preflight.Attach) because SQL
+// comments never reach the client's output.
+//
+// No WHERE predicate: `WHERE 1=0` is folded by the optimizer into
+// "Impossible WHERE" and reports no table plan at all (verified against
+// MySQL 8.4), so the earlier probe measured nothing it claimed to measure.
+// EXPLAIN does not execute the statement, so a plain SELECT * is read-only.
 func preflightSQL(tables []string) string {
 	var b strings.Builder
-	b.WriteString("-- levee.preflight: EXPLAIN rows = optimizer ESTIMATE; TABLE_ROWS = estimate; NOT measured lock time\n")
-	// information_schema gives a row estimate without touching the table;
-	// EXPLAIN shows the optimizer's plan for a no-op read. Both are estimates,
-	// never a measured lock duration (which EXPLAIN cannot yield).
+	b.WriteString("-- levee.preflight: " + preflight.Notice + "\n")
 	for _, t := range tables {
 		_, base := sqlguard.SplitQualifier(t)
-		fmt.Fprintf(&b, "SELECT 'TABLE', %q, 'row_estimate', (SELECT TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA=COALESCE(DATABASE(),'') AND TABLE_NAME=%q);\n",
-			t, base)
-		fmt.Fprintf(&b, "EXPLAIN SELECT * FROM %s WHERE 1=0;\n", quoteMySQLIdent(t))
+		fmt.Fprintf(&b, "SELECT '%s', %q, 'row_estimate', (SELECT TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA=COALESCE(DATABASE(),'') AND TABLE_NAME=%q);\n",
+			preflight.SentinelPrefix, t, base)
+		fmt.Fprintf(&b, "EXPLAIN FORMAT=JSON SELECT * FROM %s;\n", quoteMySQLIdent(t))
 	}
 	return b.String()
 }
