@@ -119,6 +119,29 @@ func TestDiagnose_NoAuthorizerMeansNoGate(t *testing.T) {
 	require.NotNil(t, rep)
 }
 
+// TestGateConversationDiagnose_MatchesDiagnoseGate pins that the conversation
+// engine's gate is the SAME rule the Diagnose RPC applies: a subject who may
+// not diagnose a staging host through the RPC must not reach it through an
+// alert-driven conversation either, and an unknown target stays refused.
+func TestGateConversationDiagnose_MatchesDiagnoseGate(t *testing.T) {
+	svc, _ := seededDiagService(t, true)
+
+	// alice holds view (not apply) in staging, so the RPC refuses her there;
+	// the conversation gate must give the same answer for the same target.
+	err := svc.GateConversationDiagnose(asSubject("alice"), "stg-1.example")
+	require.Error(t, err)
+	assert.Equal(t, codes.PermissionDenied, codeOf(t, err))
+	assert.Contains(t, err.Error(), "staging", "the refusal must name the environment it judged")
+
+	err = svc.GateConversationDiagnose(asSubject("dave"), "10.9.9.9")
+	require.Error(t, err, "a target the inventory does not know must stay refused")
+	assert.Equal(t, codes.PermissionDenied, codeOf(t, err))
+
+	// dave is admin in dev: the allowed path must work, or the refusals above
+	// would just be a broken gate.
+	require.NoError(t, svc.GateConversationDiagnose(asSubject("dave"), "dev-1.example"))
+}
+
 func TestGetDiagnosis_EnforcedPerReportEnv(t *testing.T) {
 	svc, _ := seededDiagService(t, true)
 

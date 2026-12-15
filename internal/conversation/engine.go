@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nexus/levee/internal/alert"
 	"github.com/nexus/levee/internal/chatops"
 	"github.com/nexus/levee/internal/diagnosis"
 	"github.com/nexus/levee/internal/dsl"
@@ -62,6 +63,17 @@ const (
 	DefaultConversationTimeout = 60 * time.Second
 )
 
+// --- AlertLookup ------------------------------------------------------------
+
+// AlertLookup resolves an alert id to its stored alert record. It is the
+// alert→target mapping contract the engine consumes: the target comes from
+// diagnosis.TargetFromAlert (labels "instance" / "host" / "node" / "target"),
+// never from the alert id or from anything the session guesses. Implementations
+// must return nil for an unknown or expired id.
+type AlertLookup interface {
+	LookupAlert(id string) *alert.Alert
+}
+
 // --- ConversationEngineConfig ----------------------------------------------
 
 // ConversationEngineConfig configures a ConversationEngine. Recommend is
@@ -75,6 +87,18 @@ type ConversationEngineConfig struct {
 	// NewSessionFromAlert. May be nil; in that case diagnose commands
 	// return an error.
 	Diagnose *diagnosis.DiagEngine
+	// AlertLookup resolves an alert id to its record so an alert-driven
+	// session can obtain the target from the alert's labels. Nil keeps the
+	// half-automatic behaviour: the session stays in StateDiagnosing and the
+	// operator supplies /diagnose <target>.
+	AlertLookup AlertLookup
+	// DiagnoseGate, when non-nil, is asked to authorize every diagnosis the
+	// engine runs — alert-driven or /diagnose <target> — before any collector
+	// executes. A non-nil error refuses the run: the session stays in
+	// StateDiagnosing with the reason recorded and nothing is diagnosed or
+	// recommended. Serve wires the same target→environment gate the Diagnose
+	// RPC applies; nil keeps the engine's direct behaviour (CLI, tests).
+	DiagnoseGate func(ctx context.Context, target string) error
 	// ChangeCreator turns a confirmed recommendation into a draft Change
 	// (change_bridge.go). Nil keeps the pre-bridge behaviour: the approval
 	// is recorded and the reply says plainly that nothing was submitted.
@@ -110,6 +134,8 @@ type ConversationEngine struct {
 	sessions      map[string]*Session
 	recommend     *recommend.RecommendEngine
 	diagnose      *diagnosis.DiagEngine
+	alertLookup   AlertLookup
+	diagnoseGate  func(ctx context.Context, target string) error
 	changeCreator ChangeCreator
 	closers       []io.Closer
 	log           *slog.Logger
@@ -146,6 +172,8 @@ func NewConversationEngine(cfg ConversationEngineConfig) *ConversationEngine {
 		sessions:           make(map[string]*Session),
 		recommend:          cfg.Recommend,
 		diagnose:           cfg.Diagnose,
+		alertLookup:        cfg.AlertLookup,
+		diagnoseGate:       cfg.DiagnoseGate,
 		changeCreator:      cfg.ChangeCreator,
 		log:                lg,
 		timeout:            timeout,
@@ -204,19 +232,37 @@ func (e *ConversationEngine) NewSession(userID string) (*Session, error) {
 }
 
 // NewSessionFromAlert creates a new session linked to the given alert and
-// transitions it to StateDiagnosing. It does NOT auto-run a diagnosis: an
-// alert ID is not a target host, and inferring one would fabricate the very
-// input the diagnosis operates on. The operator must supply a target via
-// /diagnose <target>; until then the session stays in StateDiagnosing.
-// (The older comment promised an automatic synchronous diagnosis from the
-// alert, but no alert→target mapping exists in the current contract — see
-// docs/blocked-items.md E-6.)
-func (e *ConversationEngine) NewSessionFromAlert(userID, alertID string) (*Session, error) {
+// transitions it to StateDiagnosing.
+//
+// When both a diagnosis engine and an AlertLookup are configured, the alert's
+// labels supply the diagnosis target (diagnosis.TargetFromAlert) and the
+// diagnosis runs synchronously: the report id is stored on the session and the
+// recommend engine is driven, leaving the session in StateReviewing with a
+// proposal (or StateFailed when the proposal cannot be produced). It never
+// fabricates a target — an unknown alert, an alert without a target label, or
+// a refusal from DiagnoseGate leaves the session in StateDiagnosing with a
+// system message explaining why, and the operator can still supply
+// /diagnose <target>. Without a lookup (or with a nil diagnose engine) the
+// session also stays in StateDiagnosing, preserving the half-automatic mode.
+//
+// The diagnosis is synchronous on purpose: the caller's next read of the
+// session already reflects the outcome, and the diagnosis engine's own
+// timeout bounds the wait (the conversation timeout applies when ctx has no
+// deadline).
+func (e *ConversationEngine) NewSessionFromAlert(ctx context.Context, userID, alertID string) (*Session, error) {
 	if strings.TrimSpace(userID) == "" {
 		return nil, fmt.Errorf("conversation: new session from alert: %w", ErrEmptyMessage)
 	}
 	if strings.TrimSpace(alertID) == "" {
 		return nil, fmt.Errorf("conversation: new session from alert: empty alert id")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, e.timeout)
+		defer cancel()
 	}
 	sess := newSession(userID, alertID)
 	sess.SetState(StateDiagnosing)
@@ -225,7 +271,57 @@ func (e *ConversationEngine) NewSessionFromAlert(userID, alertID string) (*Sessi
 	e.mu.Unlock()
 	e.log.Info("conversation: session created from alert",
 		"session_id", sess.ID, "user_id", userID, "alert_id", alertID)
+	if e.diagnose != nil && e.alertLookup != nil {
+		e.autoDiagnoseFromAlert(ctx, sess, alertID)
+	}
 	return sess, nil
+}
+
+// autoDiagnoseFromAlert closes the alert → diagnosis → recommendation loop
+// for a session created from an alert. Every precondition is checked before
+// anything runs, and every refusal is recorded in the session history while
+// the session stays in StateDiagnosing — an alert that cannot be resolved to
+// a target must not turn into a guessed diagnosis.
+func (e *ConversationEngine) autoDiagnoseFromAlert(ctx context.Context, sess *Session, alertID string) {
+	a := e.alertLookup.LookupAlert(alertID)
+	if a == nil {
+		sess.AddMessage(RoleSystem, fmt.Sprintf(
+			"告警 %s 未找到（可能已过期或不在本进程的告警环内）；请用 /diagnose <target> 指定诊断目标", alertID))
+		e.log.Warn("conversation: alert lookup miss", "session_id", sess.ID, "alert_id", alertID)
+		return
+	}
+	target := diagnosis.TargetFromAlert(a)
+	if target == "" {
+		sess.AddMessage(RoleSystem, fmt.Sprintf(
+			"告警 %s 缺少目标标签（instance/host/node/target），不自动推断诊断目标；请用 /diagnose <target> 指定", alertID))
+		e.log.Warn("conversation: alert has no target label", "session_id", sess.ID, "alert_id", alertID)
+		return
+	}
+	if e.diagnoseGate != nil {
+		if err := e.diagnoseGate(ctx, target); err != nil {
+			sess.AddMessage(RoleSystem, fmt.Sprintf(
+				"告警 %s 指向目标 %s，但诊断未获授权：%v；请用 /diagnose 在具备权限后重试", alertID, target, err))
+			e.log.Warn("conversation: alert diagnosis refused",
+				"session_id", sess.ID, "alert_id", alertID, "target", target, "error", err)
+			return
+		}
+	}
+	report := e.diagnose.DiagnoseFromAlert(ctx, a)
+	sess.DiagnosisID = report.ID
+	sess.AddMessage(RoleSystem, fmt.Sprintf(
+		"已根据告警 %s 自动诊断目标 %s（报告 %s）", alertID, target, report.ID))
+	rec, err := e.produceRecommendation(ctx, sess, &report)
+	if err != nil {
+		sess.SetState(StateFailed)
+		sess.AddMessage(RoleSystem, "自动生成建议失败: "+err.Error())
+		e.log.Error("conversation: alert recommendation failed",
+			"session_id", sess.ID, "alert_id", alertID, "error", err)
+		return
+	}
+	sess.AddMessage(RoleAssistant, answerFromRecommendation(rec, ""))
+	e.log.Info("conversation: alert-driven diagnosis complete",
+		"session_id", sess.ID, "alert_id", alertID, "target", target,
+		"report_id", report.ID, "recommendation_id", rec.ID)
 }
 
 // GetSession returns the session with the given id. It returns
@@ -459,6 +555,12 @@ func (e *ConversationEngine) runDiagnose(_ctx context.Context, sess *Session, ta
 	if e.diagnose == nil {
 		sess.SetState(StateDiagnosing)
 		return &Reply{Text: "诊断引擎未配置，无法执行 /diagnose"}, nil
+	}
+	if e.diagnoseGate != nil {
+		if err := e.diagnoseGate(_ctx, target); err != nil {
+			sess.SetState(StateDiagnosing)
+			return &Reply{Text: "诊断未获授权: " + err.Error()}, nil
+		}
 	}
 	sess.SetState(StateDiagnosing)
 	report := e.diagnose.Diagnose(_ctx, target)

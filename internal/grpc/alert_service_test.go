@@ -110,6 +110,25 @@ func TestGetAlertStatus_Success(t *testing.T) {
 	assert.Equal(t, "firing", resp.GetStatus())
 }
 
+// TestLookupAlert_ExposesLabelsForConversation pins the in-process lookup the
+// conversation engine uses: it returns the stored alert (labels included) and
+// nil for an unknown id.
+func TestLookupAlert_ExposesLabelsForConversation(t *testing.T) {
+	svc := NewAlertService(nil, nil)
+	_, err := svc.ReceiveAlert(context.Background(), &pb.AlertMessage{
+		Id:     "alert-003",
+		Source: "custom",
+		Title:  "cpu high",
+		Labels: map[string]string{"instance": "host-9"},
+	})
+	require.NoError(t, err)
+
+	a := svc.LookupAlert("alert-003")
+	require.NotNil(t, a)
+	assert.Equal(t, "host-9", a.Labels["instance"])
+	assert.Nil(t, svc.LookupAlert("ghost"))
+}
+
 // TestGetAlertStatus_NotFound returns NotFound for an unknown id.
 func TestGetAlertStatus_NotFound(t *testing.T) {
 	svc := NewAlertService(nil, nil)
