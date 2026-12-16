@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -64,9 +63,8 @@ func TestApprovalExpiryResolverZeroMeansNoTimeout(t *testing.T) {
 // (like the other serve wiring guards) this reads cmd_serve.go and asserts both
 // calls sit inside the sweeper's announcement callback.
 func TestExpirySweeperNotifiesBothMirrors(t *testing.T) {
-	src, err := os.ReadFile("cmd_serve.go")
-	require.NoError(t, err)
-	text := string(src)
+	src := serveAssemblySource(t)
+	text := src
 
 	// Anchor on the announcer the sweeper callback delegates to; if that moves,
 	// this guard must be re-pointed rather than pass vacuously. The body is

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -30,9 +29,8 @@ func TestAuditRetentionSweeperIntervalDefault(t *testing.T) {
 // unit test cannot drive, so this reads cmd_serve.go and asserts the
 // sweeper is constructed from the config and started.
 func TestServeStartsRetentionSweeper(t *testing.T) {
-	src, err := os.ReadFile("cmd_serve.go")
-	require.NoError(t, err)
-	text := string(src)
+	src := serveAssemblySource(t)
+	text := src
 
 	require.Greater(t, strings.Index(text, "audit.NewRetentionSweeper(store,"), -1,
 		"serve must construct the audit retention sweeper")
