@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 测试（活进程 mTLS 轮换演练）
+
+- 新增 `scripts/drill/mtls_rotation_lab.py` 与手动/PR workflow `mtls-rotation-lab`：用 OpenSSL 生成服务端 root CA 与两个独立客户端 CA，启动真实 `levee serve`（HTTPS + `VerifyClientCertIfGiven`），验证旧 CA→旧+新→新 CA 的活进程轮换，以及原子替换服务端证书后同一监听器的 serial 变化与 `/healthz` 200。
+- 本机 WSL 实跑通过：`old accepted / new rejected` → `old+new both accepted` → `old rejected / new accepted` → `server leaf serial changed`；脱敏回执 `evidence/mtls-rotation-live.json`。
+- 边界：实验室 CA，不是生产 CA；生产轮换仍需真实 CA 环境复跑。
+
 ### 证书生命周期（客户端 CA bundle 热加载）
 
 - `levee serve --tls-reload-interval` 现在同时轮询 `--http-client-ca`：`GetConfigForClient` 在每次握手读取原子 `x509.CertPool`，CA bundle 可在不关闭网关监听器的情况下从 `旧CA+新CA` 收敛到 `新CA`；加载失败保留旧信任集。

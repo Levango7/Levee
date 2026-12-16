@@ -204,7 +204,22 @@ TLS），用于到期告警。
   不得用于生产。
 - 非 intake REST 与 gRPC 仍需 Bearer token；证书不会替代它们。
 
-## 10. 参考
+## 10. 活进程轮换演练
+
+`scripts/drill/mtls_rotation_lab.py`（workflow `mtls-rotation-lab`）用 OpenSSL 生成
+一个服务端 root CA 与两个独立客户端 CA，启动真实 `levee serve`（HTTPS +
+`VerifyClientCertIfGiven`），验证：
+
+1. 初始只信任旧客户端 CA：旧客户端证书 200，新证书拒绝；
+2. `--http-client-ca` 切到旧+新 bundle：两张证书都 200；
+3. 收敛为只信任新 CA：旧证书拒绝，新证书 200；
+4. 原子替换 `--tls-cert/--tls-key`：同一监听器下一次握手的 serial 改变，
+   `/healthz` 仍 200。
+
+脚本只把脱敏回执写入 `evidence/mtls-rotation-live.json`，私钥留在临时目录。
+这是实验室 CA，不是生产 CA；生产轮换仍需按第 6 节在真实 CA 环境复跑。
+
+## 11. 参考
 
 - `docs/cli-reference.md` 的 `--http-client-ca` / `--http-client-trust-domain`
 - `docs/adr/ADR-010-ai-change-cross-product-contract.md` §认证

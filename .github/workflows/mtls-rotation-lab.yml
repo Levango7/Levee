@@ -1,0 +1,51 @@
+name: mtls-rotation-lab
+
+# Manual/PR-triggered live rotation drill for levee serve. Builds real OpenSSL
+# CA material, starts a real HTTPS gateway, and exercises the #602/#605 hot
+# reload paths (old CA -> old+new -> new CA; server leaf swap). No production
+# CA, no Docker and no cloud resources are used.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/drill/mtls_rotation_lab.py
+      - .github/workflows/mtls-rotation-lab.yml
+
+permissions:
+  contents: read
+
+jobs:
+  rotation-lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout LEVEE
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # was: @v5
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # was: @v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build levee
+        run: go build -o "$RUNNER_TEMP/levee" ./cmd/levee
+
+      - name: Run live mTLS rotation lab
+        run: |
+          python3 scripts/drill/mtls_rotation_lab.py \
+            --work-dir "$RUNNER_TEMP/mtls-rotation-lab" \
+            --levee-bin "$RUNNER_TEMP/levee"
+
+      - name: Upload sanitized rotation evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # was: @v4
+        with:
+          name: mtls-rotation-lab-evidence
+          path: ${{ runner.temp }}/mtls-rotation-lab/evidence/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Remove lab work directory
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/mtls-rotation-lab"
