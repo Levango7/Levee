@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/nexus/levee/internal/cluster"
 	"github.com/nexus/levee/internal/grpc"
@@ -54,40 +53,10 @@ func newServeGateway(gwCfg grpc.ServeGatewayConfig, svcStore state.Store, gateSv
 	return gw
 }
 
-// loadTLSConfig reads the cert/key pair and returns a *tls.Config suitable for
-// grpc.WithTLS. When both paths are empty it returns (nil, nil) to keep the
-// server in plaintext mode. Supplying only one of the two is an error.
-func loadTLSConfig(certPath, keyPath string) (*tls.Config, error) {
-	if certPath == "" && keyPath == "" {
-		return nil, nil
-	}
-	if certPath == "" || keyPath == "" {
-		return nil, errors.New("tls-cert and tls-key must both be supplied together")
-	}
-	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
-	if err != nil {
-		return nil, fmt.Errorf("load x509 key pair: %w", err)
-	}
-	leaf, err := x509.ParseCertificate(cert.Certificate[0])
-	if err != nil {
-		return nil, fmt.Errorf("parse server certificate: %w", err)
-	}
-	cert.Leaf = leaf
-	now := time.Now().UTC()
-	if !leaf.NotAfter.After(now) {
-		return nil, fmt.Errorf("server TLS certificate expired at %s", leaf.NotAfter.UTC().Format(time.RFC3339))
-	}
-	if leaf.NotAfter.Before(now.Add(30 * 24 * time.Hour)) {
-		log.Warn("server TLS certificate expires within 30 days",
-			"not_after", leaf.NotAfter.UTC().Format(time.RFC3339),
-			"days_left", int(leaf.NotAfter.Sub(now).Hours()/24))
-	}
-	// MinVersion pins TLS 1.2 explicitly: Go servers default to 1.2 today,
-	// but the zero value is a moving floor — state it so an upgrade cannot
-	// silently widen the accepted range. gatewayTLSConfig already pins the
-	// gateway side; this aligns the gRPC listener.
-	return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, nil
-}
+// loadTLSConfig lives in tls_reload.go since the TLS hot-reload merge
+// (f534fd5): the startup-only form and loadReloadableTLSConfig share
+// loadServerCertificate there. The old copy in this file was removed to
+// avoid redeclaring it.
 
 // gatewayTLSConfig enables HTTPS on the REST gateway when --http-client-ca is
 // set. The gateway uses the same server certificate as the gRPC listener but
