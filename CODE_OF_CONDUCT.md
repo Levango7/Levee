@@ -59,9 +59,12 @@ appointed representative at an online or offline event.
 ## Enforcement
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
-reported to the community leaders responsible for enforcement at
-opencode@huawei.com.
-TODO: replace with real contact address for this project.
+reported to the community leaders responsible for enforcement by opening an
+issue at https://github.com/Levango7/Levee/issues.
+
+Public issues are visible to everyone. Do not post private information about
+yourself or others in the issue body — include only a short summary and ask a
+maintainer to move the discussion to a private channel before sharing details.
 
 All complaints will be reviewed and investigated promptly and fairly.
 

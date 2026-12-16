@@ -169,9 +169,8 @@ func TestLoadTargetOwnershipRegistryConsistentInventoryDoesNotWarn(t *testing.T)
 func TestServeWiresOwnershipRegistryIntoTheDiagnosisResolver(t *testing.T) {
 	// Tests run with the package directory as cwd, so this is the file the
 	// compiler used.
-	src, err := os.ReadFile("cmd_serve.go")
-	require.NoError(t, err, "the wiring gate reads cmd_serve.go next to itself")
-	text := string(src)
+	src := serveAssemblySource(t)
+	text := src
 	compact := strings.Join(strings.Fields(text), "")
 
 	assert.Contains(t, compact, "ownershipReg,oerr:=loadTargetOwnershipRegistry(cfg,store)",

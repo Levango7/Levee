@@ -13,7 +13,6 @@
 package main
 
 import (
-	"os"
 	"strings"
 	"testing"
 
@@ -22,9 +21,8 @@ import (
 )
 
 func TestPgStoreDBUnwrapsDecorators(t *testing.T) {
-	raw, err := os.ReadFile(serveRepoFile(t, "cmd/levee/cmd_serve.go"))
-	require.NoError(t, err)
-	src := string(raw)
+	raw := serveAssemblySource(t)
+	src := raw
 
 	fnAt := strings.Index(src, "func pgStoreDB(store state.Store) *sql.DB {")
 	require.GreaterOrEqual(t, fnAt, 0, "pgStoreDB must exist — the guard reads its body")

@@ -93,6 +93,7 @@ const (
 	familyAlertsProcessed = "levee_alerts_processed_total"
 	familyTakeovers       = "levee_takeover_events_total"
 	familyDispatch        = "levee_dispatched_runs_total"
+	familyTLSCertExpiry   = "levee_tls_cert_expiry_timestamp_seconds"
 )
 
 // Dispatch results for levee_dispatched_runs_total.
@@ -296,8 +297,9 @@ type Metrics struct {
 	batchSumNanos atomic.Int64
 	batchCount    atomic.Int64
 
-	locksHeld atomic.Int64
-	rollbacks atomic.Int64
+	locksHeld     atomic.Int64
+	rollbacks     atomic.Int64
+	tlsCertExpiry atomic.Int64
 }
 
 // New constructs an empty collector with the fixed label sets
@@ -368,6 +370,17 @@ func (m *Metrics) IncBackup(result string) { m.backups.inc(result) }
 // IncAlertsProcessed records one processed alert from the given source
 // (e.g. "prometheus").
 func (m *Metrics) IncAlertsProcessed(source string) { m.alerts.inc(source) }
+
+// SetTLSCertExpiry records the NotAfter instant of the server certificate
+// currently being served. It is exposed as a Unix-seconds gauge so rotation
+// dashboards can alert before the certificate actually expires.
+func (m *Metrics) SetTLSCertExpiry(notAfter time.Time) {
+	m.tlsCertExpiry.Store(notAfter.UTC().Unix())
+}
+
+// TLSCertExpiry returns the recorded certificate NotAfter as Unix seconds.
+// Zero means no server certificate has been loaded.
+func (m *Metrics) TLSCertExpiry() int64 { return m.tlsCertExpiry.Load() }
 
 // ChangesTotal returns the counter value for one change status.
 func (m *Metrics) ChangesTotal(status string) int64 { return m.changes.value(status) }
@@ -493,6 +506,10 @@ func (m *Metrics) render(b *strings.Builder) {
 	writeCounterFamily(b, familyDispatch,
 		"Total number of cross-node dispatch outcomes for approved runs, partitioned by result.",
 		"result", m.dispatch.snapshot())
+
+	writeGauge(b, familyTLSCertExpiry,
+		"Unix timestamp of the NotAfter instant of the server TLS certificate currently being served (0 = no TLS certificate loaded).",
+		m.TLSCertExpiry())
 }
 
 // writeCounterFamily renders one single-label counter family with its
