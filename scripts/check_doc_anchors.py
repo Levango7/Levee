@@ -131,7 +131,10 @@ CLAIMS: tuple[Claim, ...] = (
     Claim(
         "docs/product-roadmap.md",
         "变更日历已装进 serve",
-        "cmd/levee/cmd_serve.go",
+        # PR #591 split: serve-side assembly moved to serve_build.go, the
+        # CLI-side path kept calendar wiring in engine_cli.go. The claim
+        # anchors the symbol, so it follows the file that now carries it.
+        "cmd/levee/engine_cli.go",
         "WithChangeCalendar",
     ),
     Claim(
@@ -149,7 +152,7 @@ CLAIMS: tuple[Claim, ...] = (
     Claim(
         "docs/product-roadmap.md",
         "approval 观察者改为扇出（不再互相挤掉）",
-        "internal/grpc/change_service.go",
+        "internal/grpc/change_service_options.go",
         "WithApprovalCreateObserver",
     ),
     Claim(
@@ -161,13 +164,13 @@ CLAIMS: tuple[Claim, ...] = (
     Claim(
         "docs/product-roadmap.md",
         "human 门禁的 approver 已装进 serve",
-        "cmd/levee/cmd_serve.go",
+        "cmd/levee/serve_build.go",  # PR #591 split: out of cmd_serve.go
         "WithGateApprover",
     ),
     Claim(
         "docs/product-roadmap.md",
         "插件执行面接缝存在（notifier/module/channel 共用）",
-        "cmd/levee/cmd_serve.go",
+        "cmd/levee/serve_build.go",  # PR #591 split: out of cmd_serve.go
         "installPluginExecutionSurfaces",
     ),
     Claim(
@@ -205,13 +208,13 @@ CLAIMS: tuple[Claim, ...] = (
     Claim(
         "docs/product-roadmap.md",
         "runToPB 的 Label 改用 dsl.DisplayName（不再是整段源）",
-        "internal/grpc/change_service.go",
+        "internal/grpc/change_service_convert.go",
         "dsl.DisplayName",
     ),
     Claim(
         "docs/product-roadmap.md",
         "buildEngineServeOptions 是引擎 serve 选项的生产构造点",
-        "cmd/levee/cmd_serve.go",
+        "cmd/levee/cmd_serve_chatops.go",  # PR #591 split: out of cmd_serve.go
         "buildEngineServeOptions",
     ),
     Claim(
@@ -318,7 +321,7 @@ CLAIMS: tuple[Claim, ...] = (
     Claim(
         "docs/blocked-items.md",
         "A-3：serve 把推送接到审批创建那一刻",
-        "cmd/levee/cmd_serve.go",
+        "cmd/levee/serve_build.go",  # PR #591 split: out of cmd_serve.go
         "wireServeMobileApprovalPush",
     ),
     Claim(

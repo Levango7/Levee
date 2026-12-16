@@ -1,4 +1,5 @@
 import { createApp } from 'vue'
+import { createPinia } from 'pinia'
 import ElementPlus from 'element-plus'
 // Element Plus's Chinese locale. Without it every built-in string stays in the
 // library's default English: an empty table reads "No Data", the pager reads
@@ -30,6 +31,10 @@ for (const [name, component] of Object.entries(ElementPlusIconsVue)) {
   app.component(name, component)
 }
 
+// Pinia before the router: route guards and lazy view modules may read
+// stores during navigation, and useStore() outside setup requires the active
+// pinia to be installed first.
+app.use(createPinia())
 app.use(ElementPlus, { locale: zhCn })
 app.use(router)
 app.mount('#app')

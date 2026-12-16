@@ -5,29 +5,33 @@
 import axios, { AxiosError, AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios'
 
 import type { ApiError } from '@/types/levee'
+import { clearStoredToken, readStoredToken, writeStoredToken } from '@/stores/useSessionStore'
 
 const BASE_URL = '/api/v1'
 
-// Token storage helpers. We keep the token in localStorage so that a page
-// refresh preserves the session. The key is namespaced to avoid collisions
-// with other apps on the same origin.
-const TOKEN_KEY = 'levee.token'
+// Token storage helpers. Since P1 the token semantics live in
+// src/stores/useSessionStore.ts: the key is namespaced there and the storage
+// remains the source of truth so a page refresh preserves the session. These
+// wrappers keep their historical signatures — six call sites (sso, identity,
+// useSSEStream, login views, App) import them by name — while delegating to
+// the store module's pure functions, so there is exactly one place that
+// defines what a session is. The pure functions are used directly, not
+// useSessionStore(): this module is imported before the app mounts (no active
+// pinia yet), and tests rebuild the module graph with vi.resetModules(),
+// which resets the pinia module itself — see the store file for the full
+// lifecycle argument.
 
 export function getToken(): string {
-  return localStorage.getItem(TOKEN_KEY) || ''
+  return readStoredToken()
 }
 
 export function setToken(token: string): void {
-  if (token) {
-    localStorage.setItem(TOKEN_KEY, token)
-  } else {
-    localStorage.removeItem(TOKEN_KEY)
-  }
+  writeStoredToken(token)
 }
 
 // Explicit counterpart to setToken for logout / login-page "clear" actions.
 export function clearToken(): void {
-  localStorage.removeItem(TOKEN_KEY)
+  clearStoredToken()
 }
 
 // Singleton axios instance. Created once and reused; exporting the instance

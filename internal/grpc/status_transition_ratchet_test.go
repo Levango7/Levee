@@ -24,6 +24,7 @@ package grpc
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -33,24 +34,41 @@ import (
 	"github.com/nexus/levee/internal/runstatus"
 )
 
-// transitionFuncSource returns the body of isValidTransition as written in the
-// product file. go test runs with the package directory as the working
+// transitionFuncSource returns the body of isValidTransition as written in
+// the product files. go test runs with the package directory as the working
 // directory, so the source is read directly rather than through a repo-root
-// guess (which is how a relocated script starts lying).
+// guess (which is how a relocated script starts lying). The anchor is looked
+// up across every change_service*.go product file rather than one hard-coded
+// name, so the guard survives file splits — the ratchet pins the function,
+// not its address.
 func transitionFuncSource(t *testing.T) string {
 	t.Helper()
-	b, err := os.ReadFile("change_service.go")
-	require.NoError(t, err, "reading change_service.go from the package directory")
 	const marker = "func isValidTransition(from, to string) bool {"
-	i := strings.Index(string(b), marker)
-	require.Greater(t, i, -1, "isValidTransition not found in change_service.go — the guard anchor moved")
-	rest := string(b)[i:]
-	end := strings.Index(rest, "\n}\n")
-	require.Greater(t, end, -1, "isValidTransition's closing brace not found; the function shape changed")
-	body := rest[:end]
-	// Non-vacuity: a truncated or empty extraction would satisfy "no literals".
-	require.Greater(t, len(body), 500, "extracted function body is suspiciously short (%d bytes)", len(body))
-	return body
+	paths, err := filepath.Glob("change_service*.go")
+	require.NoError(t, err, "globbing change_service files from the package directory")
+	require.NotEmpty(t, paths, "no change_service*.go files in the package directory")
+	var scanned []string
+	for _, p := range paths {
+		if strings.HasSuffix(p, "_test.go") {
+			continue
+		}
+		scanned = append(scanned, p)
+		b, err := os.ReadFile(p)
+		require.NoError(t, err, "reading %s from the package directory", p)
+		i := strings.Index(string(b), marker)
+		if i < 0 {
+			continue
+		}
+		rest := string(b)[i:]
+		end := strings.Index(rest, "\n}\n")
+		require.Greater(t, end, -1, "isValidTransition's closing brace not found; the function shape changed")
+		body := rest[:end]
+		// Non-vacuity: a truncated or empty extraction would satisfy "no literals".
+		require.Greater(t, len(body), 500, "extracted function body is suspiciously short (%d bytes)", len(body))
+		return body
+	}
+	t.Fatalf("isValidTransition not found in %v — the guard anchor moved or the signature changed", scanned)
+	return ""
 }
 
 func TestIsValidTransition_UsesRunstatusConstantsOnly(t *testing.T) {

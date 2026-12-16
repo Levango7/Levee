@@ -42,3 +42,11 @@ for (const name of ['localStorage', 'sessionStorage'] as const) {
     value: new MemoryStorage(),
   })
 }
+
+// Pinia: the client helpers (getToken/setToken/clearToken) delegate to the
+// session store, and this module is imported before the app mounts in
+// production. Tests call those helpers directly, so give every test file an
+// active pinia — per file, because vitest runs each file in a fresh
+// worker/module graph.
+import { createPinia, setActivePinia } from 'pinia'
+setActivePinia(createPinia())

@@ -45,10 +45,39 @@ func serveRepoFile(t *testing.T, rel string) string {
 	return ""
 }
 
-func TestServeBackgroundLoopsCrossTheRunEventFunnel(t *testing.T) {
-	raw, err := os.ReadFile(serveRepoFile(t, "cmd/levee/cmd_serve.go"))
+// serveAssemblySource returns the concatenated source of every serve-command
+// product file in this package. The serve split (cmd_serve.go ->
+// serve_tls/auth/loops/build/diag) moved assembly bodies out of cmd_serve.go,
+// and these structural pins follow the assembly, not the filename. Files are
+// separated with a marker comment so strings cannot glue across boundaries.
+func serveAssemblySource(t *testing.T) string {
+	t.Helper()
+	dir := serveRepoFile(t, "cmd/levee")
+	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
-	src := string(raw)
+	var sb strings.Builder
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		if name != "cmd_serve.go" && !strings.HasPrefix(name, "serve_") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		require.NoError(t, err)
+		sb.WriteString("// ---- " + name + " ----\n")
+		sb.WriteString(strings.ReplaceAll(string(raw), "\r\n", "\n"))
+		sb.WriteString("\n")
+	}
+	out := sb.String()
+	require.NotEmpty(t, out, "serve assembly source must not be empty")
+	return out
+}
+
+func TestServeBackgroundLoopsCrossTheRunEventFunnel(t *testing.T) {
+	raw := serveAssemblySource(t)
+	src := raw
 
 	// 1. The funnel exists and is built before the loops start.
 	funnelAt := strings.Index(src, "wiring.NewRunEventStore(store)")
