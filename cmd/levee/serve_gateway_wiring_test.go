@@ -21,7 +21,6 @@ package main
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -93,9 +92,8 @@ func serveGatewayCall(t *testing.T, src string) string {
 func TestServeCallSitePassesTheLiveManager(t *testing.T) {
 	// Tests run with the package directory as cwd, so this is the same file the
 	// compiler used; no path is guessed.
-	src, err := os.ReadFile("cmd_serve.go")
-	require.NoError(t, err, "the wiring gate reads cmd_serve.go next to itself")
-	text := string(src)
+	src := serveAssemblySource(t)
+	text := src
 
 	call := serveGatewayCall(t, text)
 	closing := strings.TrimSpace(call)

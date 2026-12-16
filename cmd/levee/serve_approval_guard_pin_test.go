@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"strings"
 	"testing"
 
@@ -18,9 +17,8 @@ import (
 // be installed on approvalSvc from the same loaded authorizer the change
 // service gets.
 func TestServeInstallsTheApprovalDecisionGuard(t *testing.T) {
-	raw, err := os.ReadFile("cmd_serve.go")
-	require.NoError(t, err)
-	src := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	raw := serveAssemblySource(t)
+	src := strings.ReplaceAll(raw, "\r\n", "\n")
 
 	handoff := strings.Index(src, "changeSvc.WithAuthorizer(authzSvc)")
 	require.GreaterOrEqual(t, handoff, 0,

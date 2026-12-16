@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"strings"
 	"testing"
 
@@ -17,9 +16,8 @@ import (
 // So it is pinned structurally, the way TestCLIHasOneSQLiteOpener pins the
 // single store opener.
 func TestServeInstallsTheAuthzDenialRecorder(t *testing.T) {
-	raw, err := os.ReadFile("cmd_serve.go")
-	require.NoError(t, err)
-	src := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	raw := serveAssemblySource(t)
+	src := strings.ReplaceAll(raw, "\r\n", "\n")
 
 	load := strings.Index(src, "authz.Load(")
 	require.GreaterOrEqual(t, load, 0,
