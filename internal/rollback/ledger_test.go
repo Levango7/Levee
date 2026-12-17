@@ -10,6 +10,7 @@ import (
 
 	"github.com/nexus/levee/internal/batch"
 	"github.com/nexus/levee/internal/dsl"
+	"github.com/nexus/levee/internal/executor"
 	"github.com/nexus/levee/internal/plan"
 )
 
@@ -104,6 +105,28 @@ func TestLedgerFromBatchResults_DerivesDispatchEvidence(t *testing.T) {
 	empty := LedgerFromBatchResults(nil)
 	require.NotNil(t, empty, "nil input must still yield a usable ledger")
 	assert.Equal(t, 0, empty.RanCount())
+}
+
+// A pre-dispatch refusal is not evidence that target state changed. It must
+// not become a required compensation merely because ExecuteFunc returned an
+// error.
+func TestLedgerFromBatchResults_PreDispatchRefusalNeverRan(t *testing.T) {
+	refusal := executor.NotExecuted(errors.New("destructive statement rejected"))
+	in := []*batch.BatchResult{{
+		BatchIndex: 0,
+		TargetResults: []batch.TargetResult{{
+			Target: "h1",
+			StepResults: []batch.StepResult{
+				{StepName: "mysql.query", Error: refusal},
+			},
+		}},
+	}}
+
+	ledger := LedgerFromBatchResults(in)
+	require.NotNil(t, ledger)
+	assert.False(t, ledger.Ran("h1", "mysql.query"))
+	assert.False(t, ledger.SideEffectsUnknown("h1", "mysql.query"))
+	assert.Zero(t, ledger.RanCount())
 }
 
 // --- RollbackWithLedger verdicts (D-2 v2 design item 3) -----------------------

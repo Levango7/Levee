@@ -85,6 +85,10 @@ type Batch struct {
 
 // Step is a per-host step execution record. One Step corresponds to one
 // action executed on one host within one batch.
+//
+// ExitCode is nil when no target process was started. A failed row with a nil
+// code records a pre-dispatch refusal and is not compensation evidence; every
+// dispatched failure carries the process exit code.
 type Step struct {
 	ID          string     `json:"id"`
 	RunID       string     `json:"run_id"`

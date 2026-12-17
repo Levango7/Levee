@@ -337,3 +337,55 @@ func TestLedgerFromStoredSteps_NoUndoNoUncertainty(t *testing.T) {
 	assert.True(t, l.Ran("web-1", "work"))
 	assert.False(t, l.CompensationUncertain("web-1", "work"))
 }
+
+// A failed row with no exit code records a pre-dispatch refusal: no target
+// command ran, so a later manual rollback must not compensate it.
+func TestLedgerFromStoredSteps_PreDispatchRefusalNeverRan(t *testing.T) {
+	rec := &loopRecorder{}
+	e, store := newLoopEngine(t, rec)
+	seedLocalTargets(t, store, "web-1")
+	seedRun(t, store, "run-refused", rbWorkflowYAML)
+	planAndPersist(t, e, store, "run-refused", []string{"web-1"})
+
+	ctx := context.Background()
+	seedEvidenceStep(t, store, "run-refused", "web-1", "work", "failed")
+
+	p, err := e.loadStoredPlan(ctx, "run-refused")
+	require.NoError(t, err)
+	l, err := e.ledgerFromStoredSteps(ctx, "run-refused", p)
+	require.NoError(t, err)
+
+	assert.False(t, l.Ran("web-1", "work"), "a refusal before dispatch never ran")
+	assert.False(t, l.SideEffectsUnknown("web-1", "work"))
+	assert.Zero(t, l.RanCount())
+}
+
+// A dispatched failure still carries an exit code and must remain compensable;
+// the pre-dispatch exemption must not swallow ordinary failures.
+func TestLedgerFromStoredSteps_DispatchedFailureStillRan(t *testing.T) {
+	rec := &loopRecorder{}
+	e, store := newLoopEngine(t, rec)
+	seedLocalTargets(t, store, "web-1")
+	seedRun(t, store, "run-dispatched-fail", rbWorkflowYAML)
+	planAndPersist(t, e, store, "run-dispatched-fail", []string{"web-1"})
+
+	ctx := context.Background()
+	batchID := "bat-run-dispatched-fail"
+	seedFailedBatch(t, store, "run-dispatched-fail", batchID)
+	exitCode := 1
+	at := evidenceBase.Add(time.Minute)
+	require.NoError(t, store.CreateStep(ctx, &state.Step{
+		ID: "stp-dispatched-fail", RunID: "run-dispatched-fail", BatchID: batchID,
+		Host: "web-1", StepName: "work", Action: "shell.exec", Status: "failed",
+		ExitCode: &exitCode, StartedAt: &at, CompletedAt: &at,
+	}))
+
+	p, err := e.loadStoredPlan(ctx, "run-dispatched-fail")
+	require.NoError(t, err)
+	l, err := e.ledgerFromStoredSteps(ctx, "run-dispatched-fail", p)
+	require.NoError(t, err)
+
+	assert.True(t, l.Ran("web-1", "work"))
+	assert.True(t, l.SideEffectsUnknown("web-1", "work"))
+	assert.Equal(t, 1, l.RanCount())
+}

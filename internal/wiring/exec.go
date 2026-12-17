@@ -122,7 +122,11 @@ func (r *runExec) exec(ctx context.Context, host string, step dsl.Step) error {
 		Target:  ct,
 		Channel: ch,
 	})
-	if r.outputs != nil {
+	// A pre-dispatch refusal has no process exit code. Leaving the output
+	// slot empty preserves that distinction in the persisted step row, where
+	// a failed row with a nil ExitCode means "never dispatched" and must not
+	// be compensated by a later manual rollback.
+	if r.outputs != nil && !executor.WasNotExecuted(err) {
 		r.mu.Lock()
 		if out != nil {
 			r.outputs[outputKey(host, step.Name)] = stepOutput{

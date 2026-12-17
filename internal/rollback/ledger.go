@@ -2,6 +2,7 @@ package rollback
 
 import (
 	"github.com/nexus/levee/internal/batch"
+	"github.com/nexus/levee/internal/executor"
 )
 
 // ExecutionLedger records what actually ran during the forward apply, so a
@@ -193,6 +194,9 @@ func (l *ExecutionLedger) CompensatedCount() int {
 //   - a step with a non-nil error  → dispatched & failed → MarkUnknown
 //     (MarkUnknown implies MarkRan: a failed forward step still needs its
 //     declared compensation)
+//   - a pre-dispatch refusal (executor.ErrNotExecuted) carries no side effect
+//     and is treated exactly like a step that never ran — compensating it
+//     would restore state the change never touched
 //   - a target/batch skipped before or between dispatches contributes no
 //     step rows and therefore no ledger marks — compensating it would undo
 //     state that was never changed.
@@ -209,6 +213,9 @@ func LedgerFromBatchResults(batchResults []*batch.BatchResult) *ExecutionLedger 
 		for _, tr := range br.TargetResults {
 			for _, sr := range tr.StepResults {
 				if sr.Error != nil {
+					if executor.WasNotExecuted(sr.Error) {
+						continue
+					}
 					l.MarkUnknown(tr.Target, sr.StepName)
 				} else {
 					l.MarkRan(tr.Target, sr.StepName)

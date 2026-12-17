@@ -294,19 +294,21 @@ func runRemote(ctx context.Context, ch channel.Channel, cmd string, changed bool
 // query runs args["sql"] (idempotent-by-authorship). Database is optional
 // and taken from args["database"].
 func (m *Module) query(ctx context.Context, input executor.ModuleInput) (*executor.ModuleOutput, error) {
+	// Every branch before runMysql refuses the step before any mysql client
+	// command is sent, so it must not be recorded as a dispatched failure.
 	sqlText, err := stringArg(input.Args, "sql")
 	if err != nil {
-		return nil, fmt.Errorf("mysql.query: %w", err)
+		return nil, executor.NotExecuted(fmt.Errorf("mysql.query: %w", err))
 	}
 	if strings.TrimSpace(sqlText) == "" {
-		return nil, fmt.Errorf("mysql.query: empty sql")
+		return nil, executor.NotExecuted(fmt.Errorf("mysql.query: empty sql"))
 	}
 	// Refuse a password argument instead of ignoring it (see the package
 	// comment): silently dropping it turns into an auth failure the operator
 	// cannot explain.
 	if v, ok := stringOk(input.Args, "password"); ok && v != "" {
-		return nil, fmt.Errorf("mysql.query: args.password is not supported — LEVEE never puts credentials on a command line; " +
-			"configure ~/.my.cnf (mode 0600) on the target and drop the argument")
+		return nil, executor.NotExecuted(fmt.Errorf("mysql.query: args.password is not supported — LEVEE never puts credentials on a command line; " +
+			"configure ~/.my.cnf (mode 0600) on the target and drop the argument"))
 	}
 	// Guard: multi-statement payloads with destructive verbs are rejected
 	// unless explicitly marked. query is the "safe" action; DROP/DROP
@@ -314,7 +316,7 @@ func (m *Module) query(ctx context.Context, input executor.ModuleInput) (*execut
 	// The classifier is shared with pg.query — the rule is about the SQL, not
 	// about the client binary.
 	if err := sqlguard.RejectDestructive(sqlText, "mysql.query"); err != nil {
-		return nil, fmt.Errorf("mysql.query: %w", err)
+		return nil, executor.NotExecuted(fmt.Errorf("mysql.query: %w", err))
 	}
 
 	conn := connFromArgs(input)

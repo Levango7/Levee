@@ -19,6 +19,7 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"sync"
@@ -26,6 +27,26 @@ import (
 
 	"github.com/nexus/levee/internal/channel"
 )
+
+// ErrNotExecuted marks a refusal that happened before the module sent any
+// command to the target. It is deliberately narrow: a timeout, connection
+// loss, non-zero exit code or any error raised after dispatch are NOT
+// covered, because they may have left partial side effects.
+var ErrNotExecuted = errors.New("operation was not executed")
+
+// NotExecuted wraps a refusal that provably happened before target dispatch.
+// Callers may use this only when no command could have reached the target.
+func NotExecuted(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", ErrNotExecuted, err)
+}
+
+// WasNotExecuted reports whether err was classified as a pre-dispatch refusal.
+func WasNotExecuted(err error) bool {
+	return errors.Is(err, ErrNotExecuted)
+}
 
 // --- Module ----------------------------------------------------------------
 

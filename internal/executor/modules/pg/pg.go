@@ -189,23 +189,25 @@ func connFromArgs(input executor.ModuleInput) pgConn {
 // query runs args["sql"] through psql with ON_ERROR_STOP, so a failed statement
 // fails the step instead of being reported as a successful no-op.
 func (m *Module) query(ctx context.Context, input executor.ModuleInput) (*executor.ModuleOutput, error) {
+	// Every branch before runPsql refuses the step before any psql command is
+	// sent, so it must not be recorded as a dispatched failure.
 	sqlText, err := stringArg(input.Args, "sql")
 	if err != nil {
-		return nil, fmt.Errorf("pg.query: %w", err)
+		return nil, executor.NotExecuted(fmt.Errorf("pg.query: %w", err))
 	}
 	if strings.TrimSpace(sqlText) == "" {
-		return nil, fmt.Errorf("pg.query: empty sql")
+		return nil, executor.NotExecuted(fmt.Errorf("pg.query: empty sql"))
 	}
 	// Refuse a password argument instead of ignoring it. See the package doc:
 	// an accepted-but-unused credential input is a silent auth failure.
 	if v, ok := stringOk(input.Args, "password"); ok && v != "" {
-		return nil, fmt.Errorf("pg.query: args.password is not supported — LEVEE never puts credentials on a command line; " +
-			"configure ~/.pgpass (mode 0600) or peer authentication on the target and drop the argument")
+		return nil, executor.NotExecuted(fmt.Errorf("pg.query: args.password is not supported — LEVEE never puts credentials on a command line; " +
+			"configure ~/.pgpass (mode 0600) or peer authentication on the target and drop the argument"))
 	}
 	// Same R2 boundary as mysql.query, from the same classifier: the rule is
 	// about the SQL, not about the client binary.
 	if err := sqlguard.RejectDestructive(sqlText, "pg.query"); err != nil {
-		return nil, fmt.Errorf("pg.query: %w", err)
+		return nil, executor.NotExecuted(fmt.Errorf("pg.query: %w", err))
 	}
 
 	conn := connFromArgs(input)
