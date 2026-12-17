@@ -1,0 +1,40 @@
+{
+  "schema_version": "levee-design-partner-intake/v1",
+  "partner": {
+    "name": "Example Partner (replace before use)",
+    "contact": "platform-owner@example.invalid",
+    "headcount": 180
+  },
+  "icp": {
+    "core_database": "mysql",
+    "database_version": "8.0.36",
+    "production_change_volume_per_year": 420
+  },
+  "scenario": {
+    "description": "Add an index and backfill one column on a non-production copy of the orders database; the last manual attempt overran its window.",
+    "environment": "non_production",
+    "contains_production_data": false,
+    "rollback_strategy": "snapshot",
+    "rollback_strategy_detail": "Capture schema and row baseline before the change; on failure restore the affected tables and verify row counts."
+  },
+  "roles": {
+    "dba": "dba-oncall",
+    "approver": "change-approver",
+    "auditor": "security-auditor",
+    "evidence_owner": "platform-owner"
+  },
+  "security": {
+    "dsn_secret_reference": "env:LEVEE_PILOT_DB_DSN",
+    "sanitized_evidence": true,
+    "data_handling_agreed": true
+  },
+  "commitments": {
+    "real_nonprod_change": true,
+    "two_feedback_sessions": true,
+    "accepts_no_sla": true
+  },
+  "evidence": {
+    "contact": "platform-owner@example.invalid",
+    "retention_days": 30
+  }
+}
