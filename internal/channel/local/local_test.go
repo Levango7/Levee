@@ -3,8 +3,10 @@ package local
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -424,4 +426,133 @@ func TestUploadLargeContent(t *testing.T) {
 	got, err := io.ReadAll(r)
 	require.NoError(t, err)
 	assert.Len(t, got, len(big))
+}
+
+// --- enablement state machine -------------------------------------------------
+
+func TestSetEnabledTogglesChannel(t *testing.T) {
+	resetPolicy()
+	defer resetPolicy()
+
+	_, on := CurrentPolicy()
+	assert.False(t, on, "channel disabled by default")
+
+	SetEnabled(true)
+	_, on = CurrentPolicy()
+	assert.True(t, on)
+
+	SetEnabled(false)
+	_, on = CurrentPolicy()
+	assert.False(t, on)
+}
+
+func TestSetPolicyInstallsAndEnables(t *testing.T) {
+	resetPolicy()
+	defer resetPolicy()
+
+	SetPolicy(Policy{RootDir: t.TempDir(), Programs: map[string]ArgPolicy{"echo": ArgShell}})
+	p, on := CurrentPolicy()
+	assert.True(t, on, "SetPolicy implicitly enables the channel")
+	assert.Equal(t, ArgShell, p.Programs["echo"])
+}
+
+// --- WrapShell policy validation ----------------------------------------------
+
+// A WrapShell policy that mixes in a restrictive argument policy looks
+// like a restriction but the shell line ignores it, so Exec must fail
+// closed rather than silently weaken the gate.
+func TestValidateWrapShellPolicy(t *testing.T) {
+	assert.NoError(t, validateWrapShellPolicy(nil))
+	assert.NoError(t, validateWrapShellPolicy(map[string]ArgPolicy{"echo": ArgShell}))
+
+	err := validateWrapShellPolicy(map[string]ArgPolicy{"echo": ArgShell, "mysql": ArgNone})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrPolicyDenied)
+	assert.Contains(t, err.Error(), `"mysql"`)
+	assert.Contains(t, err.Error(), "WrapShell requires every allow-listed program to use ArgShell")
+}
+
+func TestExecWrapShellRejectsRestrictiveProgram(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("platform gate fires before policy validation on windows")
+	}
+	resetPolicy()
+	defer resetPolicy()
+	SetPolicy(Policy{
+		RootDir:   t.TempDir(),
+		Programs:  map[string]ArgPolicy{"echo": ArgShell, "mysql": ArgNone},
+		WrapShell: true,
+	})
+
+	_, err := New().Exec(context.Background(), "echo hi")
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrPolicyDenied)
+	assert.Contains(t, err.Error(), "WrapShell requires every allow-listed program to use ArgShell")
+}
+
+// --- exit code extraction ------------------------------------------------------
+
+func TestExitCodeOf(t *testing.T) {
+	assert.Equal(t, 0, exitCodeOf(nil))
+	assert.Equal(t, -1, exitCodeOf(errors.New("boom")))
+
+	if runtime.GOOS == "windows" {
+		t.Skip("ExitError branch covered on unix CI")
+	}
+	cmd := exec.Command("sh", "-c", "exit 42")
+	err := cmd.Run()
+	require.Error(t, err)
+	assert.Equal(t, 42, exitCodeOf(err))
+}
+
+// --- policy edge cases ---------------------------------------------------------
+
+func TestCheckPolicyUnknownArgPolicy(t *testing.T) {
+	mustPolicy(t, t.TempDir(), map[string]ArgPolicy{"echo": ArgPolicy(99)})
+	err := CheckPolicy(context.Background(), "echo", nil)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrPolicyDenied)
+	assert.Contains(t, err.Error(), "unknown argument policy")
+}
+
+// --- upload / download error branches ------------------------------------------
+
+func TestUploadDownloadContextCancellation(t *testing.T) {
+	dir := t.TempDir()
+	mustPolicy(t, dir, nil)
+
+	ch := New()
+	require.NoError(t, ch.Connect(context.Background()))
+	defer func() { _ = ch.Close() }()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.Error(t, ch.Upload(ctx, "x.txt", strings.NewReader("x")))
+	_, err := ch.Download(ctx, "x.txt")
+	require.Error(t, err)
+}
+
+func TestUploadCreateFailsOnExistingDirectory(t *testing.T) {
+	dir := t.TempDir()
+	mustPolicy(t, dir, nil)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "adir"), 0o750))
+
+	ch := New()
+	require.NoError(t, ch.Connect(context.Background()))
+	defer func() { _ = ch.Close() }()
+
+	err := ch.Upload(context.Background(), "adir", strings.NewReader("x"))
+	require.Error(t, err)
+}
+
+func TestDownloadMissingFileFails(t *testing.T) {
+	dir := t.TempDir()
+	mustPolicy(t, dir, nil)
+
+	ch := New()
+	require.NoError(t, ch.Connect(context.Background()))
+	defer func() { _ = ch.Close() }()
+
+	_, err := ch.Download(context.Background(), "does-not-exist.txt")
+	require.Error(t, err)
 }
