@@ -1,14 +1,16 @@
 name: mtls-rotation-lab
 
-# Manual/PR-triggered live rotation drill for levee serve. Builds real OpenSSL
-# CA material, starts a real HTTPS gateway, and exercises the #602/#605 hot
-# reload paths (old CA -> old+new -> new CA; server leaf swap). No production
-# CA, no Docker and no cloud resources are used.
+# Manual/PR-triggered live rotation drill for levee serve. Builds OpenSSL CA
+# material, starts a real HTTPS gateway, and exercises the #602/#605 hot reload
+# paths. The second lab uses a staging-shaped two-tier PKI (offline root ->
+# intermediate -> leaf) and rotates both the intermediate and the root. No
+# production CA, no Docker and no cloud resources are used.
 on:
   workflow_dispatch:
   pull_request:
     paths:
       - scripts/drill/mtls_rotation_lab.py
+      - scripts/drill/ca_staging_rotation_lab.py
       - .github/workflows/mtls-rotation-lab.yml
 
 permissions:
@@ -17,7 +19,7 @@ permissions:
 jobs:
   rotation-lab:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout LEVEE
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # was: @v5
@@ -37,6 +39,12 @@ jobs:
             --work-dir "$RUNNER_TEMP/mtls-rotation-lab" \
             --levee-bin "$RUNNER_TEMP/levee"
 
+      - name: Run staging-style two-tier CA rotation lab
+        run: |
+          python3 scripts/drill/ca_staging_rotation_lab.py \
+            --work-dir "$RUNNER_TEMP/ca-staging-rotation" \
+            --levee-bin "$RUNNER_TEMP/levee"
+
       - name: Upload sanitized rotation evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # was: @v4
@@ -46,6 +54,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      - name: Remove lab work directory
+      - name: Upload sanitized CA hierarchy evidence
         if: always()
-        run: rm -rf "$RUNNER_TEMP/mtls-rotation-lab"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # was: @v4
+        with:
+          name: ca-staging-rotation-evidence
+          path: ${{ runner.temp }}/ca-staging-rotation/evidence/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Remove lab work directories
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/mtls-rotation-lab" "$RUNNER_TEMP/ca-staging-rotation"
