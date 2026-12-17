@@ -769,7 +769,15 @@ func capturePGSchemaDDL(ctx context.Context, ch channel.Channel, target channel.
 }
 
 // capturePGFullRows stores the full DDL+rows baseline for one table.
+// A table referenced through an inbound CASCADE/SET NULL/SET DEFAULT
+// foreign key is captured with its transitive cascade closure: the
+// manifest records cascade_children and each child is captured too, so
+// the restore set can rebuild a parent without cascading into rows the
+// snapshot never captured.
 func capturePGFullRows(ctx context.Context, ch channel.Channel, target channel.Target, step plan.PlanStep, table string, out map[string]string) error {
+	if _, done := out[pgFullPayloadPrefix+table]; done {
+		return nil
+	}
 	args := cloneStepArgs(step.Args)
 	args["tables"] = []any{table}
 	capture, err := pg.New().Execute(ctx, "schema_snapshot_full", executor.ModuleInput{
@@ -782,12 +790,18 @@ func capturePGFullRows(ctx context.Context, ch channel.Channel, target channel.T
 		return fmt.Errorf("capture full snapshot for table %q failed: %s", table, strings.TrimSpace(capture.Stderr))
 	}
 	var header struct {
-		Table string `json:"table"`
+		Table           string   `json:"table"`
+		CascadeChildren []string `json:"cascade_children"`
 	}
 	if err := json.Unmarshal([]byte(capture.Stdout), &header); err != nil || header.Table == "" {
 		return fmt.Errorf("capture full snapshot for table %q returned an invalid payload", table)
 	}
 	out[pgFullPayloadPrefix+header.Table] = capture.Stdout
+	for _, child := range header.CascadeChildren {
+		if err := capturePGFullRows(ctx, ch, target, step, child, out); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

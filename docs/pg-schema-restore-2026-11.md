@@ -42,7 +42,7 @@
 
 - 继承、视图、库级 DDL，以及自定义 IDENTITY 序列选项。表组只覆盖组内 FK，不声称库级一致性；分区树按 §9 整体处理，不拆分到表组。
 - schema-only 路径本身不覆盖或修补仍存在的表：`pg.schema_restore` 仅在关系缺失时重建。现存表的列/索引/约束/拥有序列增删、列非空与默认值修改、序列所有权附着/分离、序列选项修改（INCREMENT/MINVALUE/MAXVALUE/CACHE/CYCLE，START WITH 除外）、触发器定义增删由 `pg.schema_undo_apply` 用前后快照生成的逆变换就地回滚（见 §10、§13）；列类型/约束/序列/所有权/触发器**重定义**、触发器函数增删/重定义、序列 START WITH 改动、复合 ALTER、分区改动仍拒绝，必须人工或用显式 rollback steps 处理。**列重命名同样拒绝**：前后快照只存最终列名，无法把「重命名」与「删一列加一同定义列」区分开，逆变换若猜成 DROP+ADD 会销毁被重命名列的数据，故生成器对定义签名相同而列名不同的前后列判为 probable rename 并 fail-closed 拒绝。
-- 带用户触发器或入向 CASCADE/SET NULL/SET DEFAULT 副作用的 full DML 恢复；这些关系可能改写快照外表，捕获和恢复执行前均拒绝。
+- 带用户触发器的 full DML 恢复：触发器函数可写任意关系，其写集不可静态判定，捕获和恢复执行前均拒绝。入向 CASCADE/SET NULL/SET DEFAULT 副作用不再整表拒绝，而是按传递闭包捕获（见 §7.1）。
 - 不支持的形态不是“尽力恢复”，而是捕获/恢复失败并保留人工处理入口。
 
 ## 5. 真实回放证据
@@ -87,13 +87,27 @@ plain IDENTITY 支持 ALWAYS 与 BY DEFAULT，包括 pg_dump 的 ADD/SET GENERAT
 纯 DML 的表仍存在时，`allow_existing` 提供显式覆盖语义，但仅在以下条件全部满足时执行：
 
 - 当前 DDL 与基线完全一致，否则在任何 DELETE/DDL 前拒绝；
-- 捕获和现存表恢复前都检查用户触发器与入向 CASCADE/SET NULL/SET DEFAULT 外键；任何可能改写快照外表的副作用均 fail-closed，NO ACTION/RESTRICT 不在此项拒绝范围内；
+- 捕获和现存表恢复前都检查用户触发器；入向 CASCADE/SET NULL/SET DEFAULT 外键按传递闭包处理（见 §7.1），NO ACTION/RESTRICT 不在此项拒绝范围内；
 - 按 manifest 中的约束名先 drop 全部自引用/跨表 FK，再 DELETE 当前行、INSERT 基线行、setval、补回全部 FK；
 - 全部在同一事务内，失败即回滚。关系不存在时仍走原缺表创建路径，不额外 DELETE。
 
 snapshotter 对纯 INSERT/UPDATE/DELETE 自动捕获 full payload 并开启该选项；混合 DDL+DML 按表同时捕获 schema 与 full 负载，恢复时先就地 undo 把 schema 还原到基线，再恢复行基线（full 恢复要求当前 DDL 与基线一致，故顺序不可颠倒）。
 
-真实回放 `REAL_PG_FULL_REPLAY PASS` 覆盖：两行/NULL/JSONB/bytea/数组/负数、`nextval` 序列状态、跨表与自引用 FK、缺表恢复，以及 UPDATE 后现存表回滚。还验证了合法 NULL 关系修改后约束按名称 drop/delete/insert/re-add，最终 2 PK + 2 FK 和行内容均恢复。新增真实 ON DELETE CASCADE 回归：旧实现错误接受父表单表快照而变红，加入目录检查后转绿；真实 AFTER INSERT 触发器也在捕获时拒绝。捕获后新增级联依赖的恢复前拒绝由定向单测覆盖。
+### 7.1 2026-12-16 入向级联闭包捕获与恢复
+
+此前 full 捕获把入向 CASCADE/SET NULL/SET DEFAULT 外键整表拒绝，导致父表单表无法回滚。本切片把拒绝降为**传递闭包捕获**：捕获父表时用递归 CTE 沿 `pg_constraint.confrelid` 图展开所有入向级联子表（`ON DELETE/UPDATE CASCADE/SET NULL/SET DEFAULT`），manifest 新增可选字段 `cascade_children`（`omitempty`，旧快照闭包恒空，nil 语义正确，无版本号），每个子表随父表一并捕获。
+
+- **闭包计算**：`WITH RECURSIVE closure` 沿 confrelid 传递展开，`UNION` 去重，自引用排除（`c.oid <> to_regclass(表)`），环与多级链安全终止。每个闭包成员独立校验为普通表（relkind `r`）且无用户触发器，否则整表拒绝——分区成员或带触发器的子表无法被忠实捕获。
+- **集合上限**：闭包大小 + 父表本身不得超过 `maxSchemaSnapshotSetSize`（32），超出拒绝。
+- **恢复校验**：解码时校验 manifest 的 `cascade_children ⊆ 快照集 targets`（缺成员拒绝，fail-closed）；现存表恢复前对**当前**库重算 live 闭包，要求闭包成员均在快照集内——捕获后新增的级联依赖拒绝，防止父表恢复级联改写快照未捕获的表。
+- **恢复机制**：复用多表 set 恢复（`deferredConstraintNames` 丢出向 FK、`BEGIN → DELETE → INSERT → COMMIT` 重加约束校验），字母序即可。
+- **snapshotter**：`capturePGFullRows` 递归展开闭包子表并逐表捕获（`out` 去重防自引用/环），恢复端 `restorePGFullPayloads` 收集全部 full 负载一次性 set 恢复。
+- **动作面不变**：复用 `pg.schema_snapshot_full`/`pg.schema_restore`，无新动作。
+- **仍 fail-closed**：用户触发器（捕获/恢复/闭包成员均拒）、分区成员、闭包超 32、单表恢复级联父表、捕获后新增级联、inline 跨表 FK。
+
+真实回放 `REAL_PG_CASCADE_CLOSURE PASS` 覆盖：多级传递闭包（祖父→父→叶）捕获与整组恢复、自引用级联 FK 排除、双向循环引用去重。
+
+真实回放 `REAL_PG_FULL_REPLAY PASS` 覆盖：两行/NULL/JSONB/bytea/数组/负数、`nextval` 序列状态、跨表与自引用 FK、缺表恢复，以及 UPDATE 后现存表回滚。还验证了合法 NULL 关系修改后约束按名称 drop/delete/insert/re-add，最终 2 PK + 2 FK 和行内容均恢复。真实 ON DELETE CASCADE 闭包捕获与恢复：父表捕获记录传递闭包子表，级联删除后整组恢复使父与子行基线一致；真实 AFTER INSERT 触发器仍在捕获时拒绝。捕获后新增级联依赖的恢复前拒绝由定向单测覆盖。
 
 ## 8. 2026-12-12 混合 DDL+DML 恢复
 
@@ -101,7 +115,7 @@ snapshotter 对纯 INSERT/UPDATE/DELETE 自动捕获 full payload 并开启该�
 
 恢复顺序固定为：存在探测 →（全缺表时）schema 组恢复 → schema 负载就地 undo 或整表重建 → full 负载行恢复。顺序不可颠倒：full 恢复的安全守卫要求现存关系的当前 DDL 与基线逐字一致，而混合表在 undo 之前仍处于 after 状态，故行基线必须在 schema 还原之后写入。缺表的混合表先由 schema 负载重建基线表，再由 full 负载写入基线行。
 
-安全边界不变：full 捕获与恢复前的副作用检查（用户触发器、入向 CASCADE/SET NULL/SET DEFAULT 外键）仍对每张表独立执行；undo 生成器仍对列类型/约束/序列/分区/重命名 fail-closed，混合步骤中不可逆的 DDL 改动会让整个恢复失败并保留人工处理入口，而不是降级为部分恢复。无新动作面，复用 `pg.schema_snapshot_ddl`/`schema_snapshot_full`/`schema_restore`/`schema_undo_apply`，动作计数不变。混合捕获与「schema 先于行恢复」的顺序由定向单测覆盖。
+安全边界不变：full 捕获与恢复前的用户触发器检查仍对每张表独立执行，入向级联闭包按 §7.1 传递展开；undo 生成器仍对列类型/约束/序列/分区/重命名 fail-closed，混合步骤中不可逆的 DDL 改动会让整个恢复失败并保留人工处理入口，而不是降级为部分恢复。无新动作面，复用 `pg.schema_snapshot_ddl`/`schema_snapshot_full`/`schema_restore`/`schema_undo_apply`，动作计数不变。混合捕获与「schema 先于行恢复」的顺序由定向单测覆盖。
 
 ## 9. 2026-12-12 分区树捕获与恢复
 

@@ -27,6 +27,14 @@ type fullSnapshot struct {
 	DDL    string `json:"ddl"`
 	Rows   string `json:"rows"`
 	SHA256 string `json:"sha256"`
+	// CascadeChildren lists the transitive inbound-cascade closure
+	// captured with this table: every table that references it with
+	// ON DELETE/UPDATE CASCADE, SET NULL or SET DEFAULT. A parent-row
+	// restore would otherwise cascade into these relations, so the
+	// restore set must contain all of them. It is empty (and omitted)
+	// for tables without inbound cascading foreign keys, which keeps
+	// manifests captured before this field existed valid.
+	CascadeChildren []string `json:"cascade_children,omitempty"`
 }
 
 func (m *Module) schemaSnapshotFull(ctx context.Context, input executor.ModuleInput) (*executor.ModuleOutput, error) {
@@ -41,14 +49,21 @@ func (m *Module) schemaSnapshotFull(ctx context.Context, input executor.ModuleIn
 	if header.Partitioned {
 		return nil, fmt.Errorf("pg.schema_snapshot_full: partitioned table %q is outside this recovery format; the schema tree is captured by pg.schema_snapshot_ddl, and row recovery for a partition tree is not in the safe subset — author the recovery manually", header.Table)
 	}
-	if err := checkFullSnapshotSideEffects(ctx, input.Channel, connFromArgs(input), header.Table); err != nil {
+	if err := checkFullSnapshotTriggers(ctx, input.Channel, connFromArgs(input), header.Table); err != nil {
 		return nil, fmt.Errorf("pg.schema_snapshot_full: %w", err)
+	}
+	cascade, err := inboundCascadeClosure(ctx, input.Channel, connFromArgs(input), header.Table)
+	if err != nil {
+		return nil, fmt.Errorf("pg.schema_snapshot_full: %w", err)
+	}
+	if len(cascade)+1 > maxSchemaSnapshotSetSize {
+		return nil, fmt.Errorf("pg.schema_snapshot_full: inbound cascade closure of %q has %d tables, exceeding the %d-table snapshot set limit — author the recovery manually", header.Table, len(cascade)+1, maxSchemaSnapshotSetSize)
 	}
 	rows, err := captureFullRows(ctx, input.Channel, connFromArgs(input), header.Table, header.DDL)
 	if err != nil {
 		return nil, fmt.Errorf("pg.schema_snapshot_full: %w", err)
 	}
-	manifest, err := encodeFullSnapshot(header.Table, header.DDL, rows)
+	manifest, err := encodeFullSnapshot(header.Table, header.DDL, rows, cascade)
 	if err != nil {
 		return nil, fmt.Errorf("pg.schema_snapshot_full: %w", err)
 	}
@@ -87,38 +102,106 @@ func captureFullRows(ctx context.Context, ch channel.Channel, conn pgConn, table
 	return rows, nil
 }
 
-// checkFullSnapshotSideEffects refuses row changes that can silently modify
-// relations outside the snapshot. A parent-only manifest cannot restore child
-// rows removed by CASCADE/SET NULL/SET DEFAULT, and a user trigger can write to
-// an arbitrary relation. Inbound NO ACTION/RESTRICT constraints remain valid:
-// they may make the restore fail and roll back, but cannot cause partial data
-// recovery elsewhere.
-func checkFullSnapshotSideEffects(ctx context.Context, ch channel.Channel, conn pgConn, table string) error {
+// checkFullSnapshotTriggers refuses row changes whose restore would fire a
+// user trigger. A user trigger's function can write to an arbitrary relation,
+// and that write set is not statically decidable (dynamic SQL, functions
+// calling functions), so the only faithful boundary is to refuse the capture
+// rather than restore the table and silently leave trigger-written relations
+// stale. Inbound NO ACTION/RESTRICT constraints remain valid: they may make
+// the restore fail and roll back, but cannot cause partial data recovery
+// elsewhere.
+func checkFullSnapshotTriggers(ctx context.Context, ch channel.Channel, conn pgConn, table string) error {
 	relation := quoteLiteral(regclassLiteral(table, ""))
-	query := `SELECT 'trigger:' || t.tgname
+	query := `SELECT t.tgname
 FROM pg_trigger t
 WHERE t.tgrelid = to_regclass(` + relation + `) AND NOT t.tgisinternal
-UNION ALL
-SELECT 'cascading foreign key:' || c.conname
-FROM pg_constraint c
-WHERE c.confrelid = to_regclass(` + relation + `)
-  AND c.contype = 'f'
-  AND (c.confdeltype IN ('c', 'n', 'd') OR c.confupdtype IN ('c', 'n', 'd'))
 ORDER BY 1`
 	out, err := runPsqlRead(ctx, ch, conn, query)
 	if err != nil {
-		return fmt.Errorf("side-effect check: %w", err)
+		return fmt.Errorf("trigger check: %w", err)
 	}
 	if out.ExitCode != 0 {
-		return fmt.Errorf("side-effect check failed: %s", strings.TrimSpace(out.Stderr))
+		return fmt.Errorf("trigger check failed: %s", strings.TrimSpace(out.Stderr))
 	}
-	if effects := strings.TrimSpace(out.Stdout); effects != "" {
-		return fmt.Errorf("table %q has out-of-snapshot row side effects; refusing full DML recovery: %s", table, effects)
+	if triggers := strings.TrimSpace(out.Stdout); triggers != "" {
+		return fmt.Errorf("table %q has user triggers (%s); a user trigger can write to an arbitrary relation, so full DML recovery is refused — author the recovery manually", table, triggers)
 	}
 	return nil
 }
 
-func encodeFullSnapshot(table, ddl, rows string) (string, error) {
+// inboundCascadeClosure returns the transitive set of tables that reference
+// table through an inbound CASCADE/SET NULL/SET DEFAULT foreign key. A
+// parent-row restore (DELETE FROM parent; INSERT baseline) would otherwise
+// cascade into these children, so the restore set must contain every one of
+// them. The recursive CTE follows the confrelid graph transitively, UNION
+// de-duplicates cycles, and the self-reference is excluded. Each child is
+// validated to be an ordinary table without user triggers, because a child
+// that is partitioned or trigger-bearing cannot itself be faithfully
+// captured, which would leave the closure unrestorable.
+func inboundCascadeClosure(ctx context.Context, ch channel.Channel, conn pgConn, table string) ([]string, error) {
+	relation := quoteLiteral(regclassLiteral(table, ""))
+	cascade := func(alias string) string {
+		return alias + `.contype = 'f' AND (` + alias + `.confdeltype IN ('c', 'n', 'd') OR ` + alias + `.confupdtype IN ('c', 'n', 'd'))`
+	}
+	query := `WITH RECURSIVE closure(child) AS (` +
+		`SELECT c.conrelid FROM pg_constraint c WHERE c.confrelid = to_regclass(` + relation + `) AND ` + cascade("c") +
+		` UNION ` +
+		`SELECT c2.conrelid FROM pg_constraint c2 JOIN closure cl ON c2.confrelid = cl.child WHERE ` + cascade("c2") +
+		`) SELECT n.nspname || '.' || c.relname || '|' || c.relkind::text || '|' || ` +
+		`(SELECT count(*) FROM pg_trigger t WHERE t.tgrelid = c.oid AND NOT t.tgisinternal) ` +
+		`FROM closure cl JOIN pg_class c ON c.oid = cl.child JOIN pg_namespace n ON n.oid = c.relnamespace ` +
+		`WHERE c.oid <> to_regclass(` + relation + `) ORDER BY 1`
+	out, err := runPsqlRead(ctx, ch, conn, query)
+	if err != nil {
+		return nil, fmt.Errorf("inbound cascade closure: %w", err)
+	}
+	if out.ExitCode != 0 {
+		return nil, fmt.Errorf("inbound cascade closure check failed: %s", strings.TrimSpace(out.Stderr))
+	}
+	var children []string
+	for _, line := range strings.Split(strings.TrimSpace(out.Stdout), "\n") {
+		if line == "" {
+			continue
+		}
+		fields := strings.SplitN(line, "|", 3)
+		if len(fields) != 3 {
+			return nil, fmt.Errorf("inbound cascade closure returned an unreadable row %q", line)
+		}
+		name, kind, triggers := fields[0], fields[1], fields[2]
+		if kind != "r" {
+			return nil, fmt.Errorf("inbound cascade child %q is a %q relation, not an ordinary table; refusing full DML recovery — author the recovery manually", name, kind)
+		}
+		if triggers != "0" {
+			return nil, fmt.Errorf("inbound cascade child %q has user triggers (%s); a user trigger can write to an arbitrary relation, so full DML recovery is refused — author the recovery manually", name, triggers)
+		}
+		children = append(children, name)
+	}
+	return children, nil
+}
+
+// checkFullSnapshotSideEffectsInSet is the restore-side guard. It keeps the
+// user-trigger refusal and, instead of refusing every inbound cascade outright,
+// requires the live transitive cascade closure to be inside the snapshot set.
+// A cascade child that appeared after capture, or one outside the set, is
+// refused so a parent-only restore cannot silently wipe or null out rows the
+// snapshot never captured.
+func checkFullSnapshotSideEffectsInSet(ctx context.Context, ch channel.Channel, conn pgConn, table string, targets map[string]bool) error {
+	if err := checkFullSnapshotTriggers(ctx, ch, conn, table); err != nil {
+		return err
+	}
+	cascade, err := inboundCascadeClosure(ctx, ch, conn, table)
+	if err != nil {
+		return err
+	}
+	for _, child := range cascade {
+		if !targets[child] {
+			return fmt.Errorf("table %q has inbound cascading foreign key from %q, which is outside the snapshot set; a parent-row restore would cascade into it — include it in the snapshot set or author the recovery manually", table, child)
+		}
+	}
+	return nil
+}
+
+func encodeFullSnapshot(table, ddl, rows string, cascadeChildren []string) (string, error) {
 	ddl = strings.TrimSpace(ddl) + "\n"
 	rows = strings.TrimSpace(rows) + "\n"
 	if err := validateSchemaRestoreScriptCapture(ddl, table); err != nil {
@@ -129,6 +212,9 @@ func encodeFullSnapshot(table, ddl, rows string) (string, error) {
 	}
 	sum := sha256.Sum256([]byte(ddl + "\n" + rows))
 	manifest := fullSnapshot{Format: fullSnapshotFormat, Table: table, DDL: ddl, Rows: rows, SHA256: hex.EncodeToString(sum[:])}
+	if len(cascadeChildren) > 0 {
+		manifest.CascadeChildren = append([]string(nil), cascadeChildren...)
+	}
 	data, err := json.Marshal(manifest)
 	if err != nil {
 		return "", fmt.Errorf("encode full snapshot: %w", err)
@@ -172,7 +258,31 @@ func decodeFullSnapshot(raw, requestedTable string) (*fullSnapshot, error) {
 	if err := validateFullRows(manifest.Rows, manifest.Table, manifest.DDL); err != nil {
 		return nil, err
 	}
+	if err := validateCascadeChildren(manifest.CascadeChildren); err != nil {
+		return nil, err
+	}
 	return &manifest, nil
+}
+
+// validateCascadeChildren checks the recorded closure names are
+// schema-qualified, valid table names and free of duplicates, so a
+// tampered manifest cannot point the restore at an unreadable relation.
+func validateCascadeChildren(children []string) error {
+	seen := map[string]bool{}
+	for _, child := range children {
+		if _, name := sqlguard.SplitQualifier(child); name == child {
+			return fmt.Errorf("cascade child %q must be schema-qualified", child)
+		}
+		valid, err := sqlguard.TableList(map[string]any{"tables": []any{child}}, "tables")
+		if err != nil || len(valid) != 1 || valid[0] != child {
+			return fmt.Errorf("invalid cascade child %q", child)
+		}
+		if seen[child] {
+			return fmt.Errorf("cascade child %q appears twice", child)
+		}
+		seen[child] = true
+	}
+	return nil
 }
 
 func isFullSnapshotManifest(raw string) bool {
@@ -322,7 +432,7 @@ func (m *Module) schemaRestoreFullSet(ctx context.Context, input executor.Module
 	}
 	allowExisting, _ := input.Args["allow_existing"].(bool)
 	conn := connFromArgs(input)
-	if err := checkFullSnapshotRelations(ctx, input.Channel, conn, entries, allowExisting); err != nil {
+	if err := checkFullSnapshotRelations(ctx, input.Channel, conn, entries, targets, allowExisting); err != nil {
 		return nil, err
 	}
 	script, err := buildFullRestoreScript(entries, targets)
@@ -381,10 +491,17 @@ func decodeFullSnapshotEntries(raws []string) ([]fullSnapshotEntry, map[string]b
 		entries[i].base = base
 		entries[i].deferred = deferred
 	}
+	for i := range entries {
+		for _, child := range entries[i].manifest.CascadeChildren {
+			if !targets[child] {
+				return nil, nil, fmt.Errorf("pg.schema_restore: snapshot for %q requires cascade child %q in the set; a parent-only restore would cascade into it — include it or author the recovery manually", entries[i].manifest.Table, child)
+			}
+		}
+	}
 	return entries, targets, nil
 }
 
-func checkFullSnapshotRelations(ctx context.Context, ch channel.Channel, conn pgConn, entries []fullSnapshotEntry, allowExisting bool) error {
+func checkFullSnapshotRelations(ctx context.Context, ch channel.Channel, conn pgConn, entries []fullSnapshotEntry, targets map[string]bool, allowExisting bool) error {
 	for i := range entries {
 		probe, err := runPsqlRead(ctx, ch, conn,
 			"SELECT COALESCE(to_regclass("+quoteLiteral(regclassLiteral(entries[i].manifest.Table, ""))+")::text, '')")
@@ -406,7 +523,7 @@ func checkFullSnapshotRelations(ctx context.Context, ch channel.Channel, conn pg
 			if currentDDL != entries[i].manifest.DDL {
 				return fmt.Errorf("pg.schema_restore: current schema of %q differs from the baseline; refusing to replace rows", entries[i].manifest.Table)
 			}
-			if err := checkFullSnapshotSideEffects(ctx, ch, conn, entries[i].manifest.Table); err != nil {
+			if err := checkFullSnapshotSideEffectsInSet(ctx, ch, conn, entries[i].manifest.Table, targets); err != nil {
 				return fmt.Errorf("pg.schema_restore: %w", err)
 			}
 		}

@@ -29,12 +29,13 @@ CREATE INDEX users_email_idx ON public.users USING btree (email);
 `
 
 type pgSchemaFake struct {
-	mu       sync.Mutex
-	exists   bool
-	ddl      string
-	execs    []string
-	commands []string
-	tables   map[string]*pgSchemaTable
+	mu              sync.Mutex
+	exists          bool
+	ddl             string
+	execs           []string
+	commands        []string
+	tables          map[string]*pgSchemaTable
+	closureChildren map[string][]string
 }
 
 type pgSchemaTable struct {
@@ -126,6 +127,13 @@ func (f *pgSchemaFake) execSet(cmd string) (*channel.ExecResult, error) {
 	sql := string(raw)
 	f.execs = append(f.execs, sql)
 	switch {
+	case strings.HasPrefix(sql, "WITH RECURSIVE closure"):
+		table := relationFromCommand(sql)
+		var closure strings.Builder
+		for _, child := range f.closureChildren[table] {
+			closure.WriteString(child + "|r|0\n")
+		}
+		return &channel.ExecResult{ExitCode: 0, Stdout: closure.String()}, nil
 	case strings.Contains(sql, "n.nspname || '.' || c.relname"):
 		table := relationFromCommand(sql)
 		if row := f.tables[table]; row != nil && row.exists {
@@ -152,7 +160,7 @@ func (f *pgSchemaFake) execSet(cmd string) (*channel.ExecResult, error) {
 			}
 		}
 		return &channel.ExecResult{ExitCode: 0, Stdout: strings.Repeat("|", wantPipes) + "\n"}, nil
-	case strings.HasPrefix(sql, "SELECT 'trigger:'"):
+	case strings.HasPrefix(sql, "SELECT t.tgname"):
 		return &channel.ExecResult{ExitCode: 0}, nil
 	case strings.HasPrefix(sql, "SET statement_timeout"):
 		for _, row := range f.tables {
@@ -436,6 +444,38 @@ func TestPGSnapshotterCapturesAndRestoresRowsForDML(t *testing.T) {
 	assert.Contains(t, script, "setval('public.rows_full_id_seq', 1, true)")
 	assert.NotContains(t, script, "CREATE TABLE")
 	assert.True(t, fake.tables["public.rows_full"].exists)
+}
+
+func TestPGSnapshotterCapturesCascadeClosure(t *testing.T) {
+	// A parent table referenced by an inbound CASCADE foreign key
+	// must capture its transitive closure with it, so a rollback
+	// can rebuild the parent without cascading into rows the
+	// snapshot never captured.
+	parentDDL := "CREATE TABLE public.parent (id integer PRIMARY KEY);\n"
+	parentRows := "INSERT INTO public.parent (id) VALUES (1);\n"
+	childDDL := "CREATE TABLE public.child (id integer PRIMARY KEY, parent_id integer);\n" +
+		"ALTER TABLE ONLY public.child ADD CONSTRAINT child_parent_fk FOREIGN KEY (parent_id) REFERENCES public.parent(id) ON DELETE CASCADE;\n"
+	childRows := "INSERT INTO public.child (id, parent_id) VALUES (1, 1);\n"
+	fake := &pgSchemaFake{tables: map[string]*pgSchemaTable{
+		"public.parent": {ddl: parentDDL, rows: parentRows, exists: true},
+		"public.child":  {ddl: childDDL, rows: childRows, exists: true},
+	}, closureChildren: map[string][]string{"public.parent": {"public.child"}}}
+	s := newPGSchemaSnapshotter(t, fake)
+	step := pgSchemaStep("UPDATE parent SET id = 2 WHERE id = 1")
+	require.NoError(t, s.CaptureForStep(context.Background(), "run-apply", "web1", step))
+
+	snaps, err := s.mgr.Store().List(context.Background(), "chg-pg-schema", "web1")
+	require.NoError(t, err)
+	require.Len(t, snaps, 1)
+	payloads, err := rollback.ReadSnapshotPayloads(snaps[0].Path)
+	require.NoError(t, err)
+	assert.Contains(t, payloads[pgFullPayloadPrefix+"public.parent"], "levee.pg.full/v1")
+	assert.Contains(t, payloads[pgFullPayloadPrefix+"public.child"], "levee.pg.full/v1")
+	assert.Contains(t, payloads[pgFullPayloadPrefix+"public.parent"], `"cascade_children":["public.child"]`)
+
+	require.NoError(t, s.RestoreForStep(context.Background(), "run-rollback", "web1", step))
+	assert.True(t, fake.tables["public.parent"].exists)
+	assert.True(t, fake.tables["public.child"].exists)
 }
 
 func TestPGSnapshotterRestoresMixedDDLAndDML(t *testing.T) {
