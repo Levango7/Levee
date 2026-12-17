@@ -10,6 +10,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/nexus/levee/internal/channel"
+	"github.com/nexus/levee/internal/executor"
+	"github.com/nexus/levee/internal/executor/modules/file"
+	"github.com/nexus/levee/internal/executor/modules/mysql"
+	"github.com/nexus/levee/internal/executor/modules/pg"
+	"github.com/nexus/levee/internal/executor/modules/pkg"
+	"github.com/nexus/levee/internal/executor/modules/shell"
+	"github.com/nexus/levee/internal/executor/modules/svc"
+	"github.com/nexus/levee/internal/executor/modules/user"
 )
 
 type probeChannel struct {
@@ -73,10 +81,10 @@ func TestProbeReportsObservedCapabilitiesWithoutMutating(t *testing.T) {
 	assert.Equal(t, Unsupported, byName["mysql.query"].Status)
 	assert.Equal(t, Unknown, byName["mysql.replica_switch"].Status)
 	assert.Equal(t, Unsupported, byName["user.add"].Status)
-	assert.Equal(t, 25, report.Summary.Supported)
+	assert.Equal(t, 26, report.Summary.Supported)
 	assert.Equal(t, 9, report.Summary.Unsupported)
 	assert.Equal(t, 1, report.Summary.Unknown)
-	assert.Len(t, report.Actions, 35)
+	assert.Len(t, report.Actions, 36)
 
 	for _, command := range ch.execs {
 		for _, forbidden := range []string{"apk add", "apk del", "apk upgrade", "DROP ", "systemctl start", "service "} {
@@ -97,4 +105,42 @@ func TestCommandOutputFailsClosedToEmpty(t *testing.T) {
 	}}
 	assert.Empty(t, commandOutput(context.Background(), ch, "uname -s"))
 	assert.False(t, strings.Contains(commandOutput(context.Background(), ch, "uname -s"), "not-a-kernel"))
+}
+
+// TestProbeCoversEveryRegisteredAction is the drift guard for the
+// action-count surface: the probe must report exactly the action set
+// the executor registry knows about. A module that gains an action
+// without the probe learning its name (the pg.schema_snapshot_full
+// omission this test was written for) makes the self-diagnosis
+// under-report capability and desynchronises the "N actions" prose
+// in docs/cli-reference.md and docs/compatibility-matrix.md.
+func TestProbeCoversEveryRegisteredAction(t *testing.T) {
+	e := executor.NewExecutor()
+	e.RegisterModule(&file.Module{})
+	e.RegisterModule(&mysql.Module{})
+	e.RegisterModule(&pg.Module{})
+	e.RegisterModule(&pkg.Module{})
+	e.RegisterModule(&shell.Module{})
+	e.RegisterModule(&svc.Module{})
+	e.RegisterModule(&user.Module{})
+
+	expected := map[string]bool{}
+	for _, name := range e.Modules() {
+		m, ok := e.Module(name)
+		require.True(t, ok, "module %q should be retrievable", name)
+		for _, action := range m.Actions() {
+			expected[name+"."+action] = true
+		}
+	}
+	require.NotEmpty(t, expected, "registry must enumerate the built-in modules")
+
+	ch := &probeChannel{responses: map[string]channel.ExecResult{}}
+	report, err := Probe(context.Background(), ch, "drift-guard")
+	require.NoError(t, err)
+
+	reported := map[string]bool{}
+	for _, action := range report.Actions {
+		reported[action.Name] = true
+	}
+	assert.Equal(t, expected, reported, "probe action set must equal the executor registry action set")
 }
