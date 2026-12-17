@@ -1,0 +1,50 @@
+name: pg-ha-replay-lab
+
+# Manual/PR-triggered replay of the existing PostgreSQL HA takeover lab. The
+# launcher builds a disposable Postgres+sshd container, sets up primary/standby
+# streaming replication, promotes the standby after stopping the primary, and
+# runs the real schema-restore proof against the promoted node. No production
+# database, cloud resource or published DB port is used.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/replay_pg_schema.py
+      - .github/workflows/pg-ha-replay-lab.yml
+
+permissions:
+  contents: read
+
+jobs:
+  pg-ha:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout LEVEE
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # was: @v5
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff  # was: @v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Run PostgreSQL HA takeover replay
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 scripts/replay_pg_schema.py --suite pg-ha 2>&1 \
+            | tee "$RUNNER_TEMP/pg-ha-replay.log"
+
+      - name: Upload replay proof log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # was: @v4
+        with:
+          name: pg-ha-replay-proof
+          path: ${{ runner.temp }}/pg-ha-replay.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Remove disposable replay container
+        if: always()
+        run: docker rm -f levee-pg-replay || true
