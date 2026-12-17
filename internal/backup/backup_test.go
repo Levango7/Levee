@@ -381,6 +381,26 @@ func TestBackupSQLiteOutputAlreadyExists(t *testing.T) {
 	assert.Contains(t, err.Error(), "vacuum into")
 }
 
+func TestBackupPostgresOutputAlreadyExistsPreservesArtifact(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "existing.sql")
+	require.NoError(t, os.WriteFile(out, []byte("known-good-backup"), 0o600))
+	require.NoError(t, WriteChecksumFile(out))
+	before, err := os.ReadFile(out + ChecksumSuffix)
+	require.NoError(t, err)
+
+	// Refusal happens before opening the DSN: an existing recovery artifact
+	// must survive even when the requested backup cannot be produced.
+	err = NewManagerPostgres(unreachableDSN).BackupPostgreSQL(context.Background(), out)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "already exists")
+	content, readErr := os.ReadFile(out)
+	require.NoError(t, readErr)
+	assert.Equal(t, "known-good-backup", string(content))
+	after, readErr := os.ReadFile(out + ChecksumSuffix)
+	require.NoError(t, readErr)
+	assert.Equal(t, before, after)
+}
+
 func TestRestoreSQLiteTargetIsDirectory(t *testing.T) {
 	ctx := context.Background()
 	dbPath := newTestSQLiteDB(t)
@@ -392,11 +412,39 @@ func TestRestoreSQLiteTargetIsDirectory(t *testing.T) {
 	// every platform (rename cannot replace a directory with a file).
 	dirTarget := filepath.Join(t.TempDir(), "target.db")
 	require.NoError(t, os.Mkdir(dirTarget, 0o755))
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		require.NoError(t, os.WriteFile(dirTarget+suffix, []byte("sentinel"+suffix), 0o600))
+	}
 	m := NewManagerSQLite(dirTarget)
 
 	err := m.RestoreSQLite(ctx, backupPath)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "replace database file")
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		content, readErr := os.ReadFile(dirTarget + suffix)
+		require.NoError(t, readErr, "failed restore must preserve old sidecar %s", suffix)
+		assert.Equal(t, "sentinel"+suffix, string(content))
+	}
+}
+
+func TestRestoreSQLiteRejectsNonRegularSidecar(t *testing.T) {
+	ctx := context.Background()
+	dbPath := newTestSQLiteDB(t)
+	src := NewManagerSQLite(dbPath)
+	backupPath := filepath.Join(t.TempDir(), "backup.db")
+	require.NoError(t, src.BackupSQLite(ctx, backupPath))
+	before, err := os.ReadFile(dbPath)
+	require.NoError(t, err)
+
+	// A directory at a sidecar path cannot be safely removed as a SQLite
+	// sidecar. The restore must fail before replacing the live database.
+	require.NoError(t, os.Mkdir(dbPath+"-wal", 0o755))
+	err = NewManagerSQLite(dbPath).RestoreSQLite(ctx, backupPath)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "sidecar")
+	after, readErr := os.ReadFile(dbPath)
+	require.NoError(t, readErr)
+	assert.Equal(t, before, after)
 }
 
 func TestWriteChecksumFileSidecarPathOccupied(t *testing.T) {
@@ -532,6 +580,9 @@ func TestRenderSQLValue(t *testing.T) {
 	assert.Equal(t, "1.25", renderSQLValue(float32(1.25)))
 	assert.Equal(t, `'it''s'`, renderSQLValue("it's"))
 	assert.Equal(t, `'\x0102'`, renderSQLValue([]byte{0x01, 0x02}))
+	assert.Equal(t, `'{"quote":"it''s","path":"C:\\tmp"}'`,
+		renderSQLValueForType([]byte(`{"quote":"it's","path":"C:\\tmp"}`), "jsonb"))
+	assert.Equal(t, `'\x0102'`, renderSQLValueForType([]byte{0x01, 0x02}, "bytea"))
 
 	ts := time.Date(2026, 8, 27, 10, 30, 0, 0, time.UTC)
 	assert.Equal(t, "'2026-08-27 10:30:00+00:00'", renderSQLValue(ts))
