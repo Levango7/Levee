@@ -153,6 +153,7 @@ func buildActions(ctx context.Context, ch channel.Channel, r *Report) []Action {
 		ddlStatus, ddlReason = Supported, "psql and pg_dump --restrict-key detected"
 	}
 	add(ddlStatus, ddlReason, "pg.schema_snapshot_ddl", "pg.schema_restore", "pg.schema_undo")
+	add(ddlStatus, ddlReason, "pg.schema_snapshot_full")
 	add(ddlStatus, ddlReason, "pg.schema_snapshot_db", "pg.schema_restore_db")
 	add(ddlStatus, ddlReason, "pg.schema_snapshot_full_db")
 

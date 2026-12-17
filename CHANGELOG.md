@@ -37,6 +37,13 @@
 - 新增 `TestReportOpsMeshResultOutboxConnectionRefusedThenSweepDelivers`：ChangeResolution 投递先打到已关闭的 localhost 端口，断言 outbox 保持 `pending`、`attempts=1`、`last_error` 可见；同端口重新绑定真实 HTTP server 后，sweep 恰好投递一次，已投递行不重投。
 - 边界：这覆盖“OpsMesh 不可达 → 恢复”的自动化证据；OpsMesh 进程停机后告警仍显示未解决/待回传的两仓人工演练仍未做，不宣称 `JOINT-P0-EXIT` 全闭合。
 
+### 修复（targetcap 探针漏报 pg.schema_snapshot_full）
+
+- `levee capabilities` 自诊断此前漏列 `pg.schema_snapshot_full`：动作注册面（executor 模块 `Actions()`、`internal/dsl` typechecker 签名表、`docs/compatibility-matrix.json`）均为 36 个动作，而探针 `buildActions` 只报 35，使目标自诊断低估可用能力。
+- `pg.schema_snapshot_full` 使用 `pg_dump --data-only --restrict-key`，与 ddl 组同要求，现加入该组。
+- 同步两处散文计数（`docs/cli-reference.md`、`docs/compatibility-matrix.md`「35 个动作」→「36 个动作」）与两处测试断言（`internal/targetcap/probe_test.go`、`cmd/levee/cmd_capabilities_test.go`）。
+- 新增守卫测试 `TestProbeCoversEveryRegisteredAction`：断言探针报告的动作名集合 == 注册表动作名集合，未来注册表新增动作而探针漏列即红，杜绝同类漂移复发。
+
 ### 修复（D-7：preflight EXPLAIN 结构化解析 + 探针谓词失真修正）
 
 - 新增 `internal/executor/preflight` 包：把 MySQL / PostgreSQL 的 EXPLAIN 输出解析为统一结构化报告（`Report{engine,notice,tables[{table,row_estimate,row_estimate_source,plan[...]}]}`）。`row_estimate` 在 MySQL `NULL` 或 PostgreSQL `reltuples = -1`（未分析）时为 `null`，不把未知报成 0。
