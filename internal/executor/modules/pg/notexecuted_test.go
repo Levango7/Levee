@@ -21,3 +21,18 @@ func TestDestructiveQueryRefusalIsMarkedNotExecuted(t *testing.T) {
 	assert.ErrorContains(t, err, "destructive statement rejected")
 	assert.Empty(t, ch.execs, "a refused query must not reach the channel")
 }
+
+func TestInvalidConnectionArgsAreMarkedNotExecuted(t *testing.T) {
+	for name, args := range map[string]map[string]any{
+		"invalid host":     {"sql": "SELECT 1", "host": "bad host"},
+		"invalid database": {"sql": "SELECT 1", "database": "bad db"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ch := &mockChannel{}
+			_, err := New().Execute(context.Background(), "query", input(ch, args))
+			require.Error(t, err)
+			assert.True(t, executor.WasNotExecuted(err))
+			assert.Empty(t, ch.execs, "connection validation happens before dispatch")
+		})
+	}
+}

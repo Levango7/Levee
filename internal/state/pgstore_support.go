@@ -471,6 +471,13 @@ END $$`,
 			`CREATE INDEX IF NOT EXISTS idx_ai_manifests_change ON ai_proposal_manifests (tenant_id, change_id)`,
 		},
 	},
+	{
+		// PostgreSQL twin of SQLite v16: explicit pre-dispatch evidence.
+		version: 15,
+		stmts: []string{
+			`ALTER TABLE steps ADD COLUMN not_executed BOOLEAN NOT NULL DEFAULT FALSE`,
+		},
+	},
 }
 
 // MigratePostgres applies the embedded PostgreSQL schema (pgschema.sql) and

@@ -283,7 +283,7 @@ func validateConnection(conn pgConn) error {
 
 func runPsqlChanged(ctx context.Context, ch channel.Channel, conn pgConn, sql string, changed bool) (*executor.ModuleOutput, error) {
 	if err := validateConnection(conn); err != nil {
-		return nil, err
+		return nil, executor.NotExecuted(err)
 	}
 
 	// base64(UTF-8 SQL) contains only [A-Za-z0-9+/=] — it cannot break out of

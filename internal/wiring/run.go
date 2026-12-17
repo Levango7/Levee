@@ -815,10 +815,10 @@ func (e *Engine) checkSnapshotCapability(p *plan.Plan) error {
 // persisted step evidence (D-2 v2 design item 1). Only rows that match a
 // FORWARD plan step of p on its declaring batch/target count:
 //   - status "success" → ran (MarkRan)
-//   - status "failed" with an exit code → dispatched and failed
+//   - status "failed" with not_executed=false → dispatched and failed
 //     (MarkUnknown: it still needs its declared compensation; residue
 //     undetermined)
-//   - status "failed" with no exit code → refused before dispatch
+//   - status "failed" with not_executed=true → refused before dispatch
 //     (executor.ErrNotExecuted): no target command ran, so no compensation
 //     is required and the row is ignored
 //   - status "skipped" → resume marker, not a dispatch — ignored (the
@@ -986,10 +986,9 @@ func readStepEvidence(rows []*state.Step, forward map[string]map[string]bool) (
 			note(latestForward, row.Host, row.StepName, row.CompletedAt)
 			ledger.MarkRan(row.Host, row.StepName)
 		case "failed":
-			// No exit code means no process was started: the module refused
-			// before dispatch (see runExec.exec). Treat it as never-run so a
-			// manual rollback does not compensate untouched state.
-			if row.ExitCode == nil {
+			// Explicit pre-dispatch evidence: no target command ran, so a
+			// manual rollback must not compensate untouched state.
+			if row.NotExecuted {
 				continue
 			}
 			note(latestForward, row.Host, row.StepName, row.CompletedAt)

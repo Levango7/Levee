@@ -9,7 +9,7 @@
 - 新增 `executor.ErrNotExecuted` 分类：只有发生在任何目标命令发出之前的拒绝才可标记，超时、断连、非零退出和派发后错误明确不纳入。
 - `mysql.query` / `pg.query` 的参数校验与 destructive SQL 拒绝改为 `NotExecuted`；自动 rollback 的 ledger 视为“从未运行”，不再把 untouched snapshot 当作需要恢复的 after-state。
 - 若整个 run 没有任何 step 真正派发，closure 直接落 `failed` 而不是启动空补偿；`wiring.exec` 不为这类拒绝伪造 `-1` 退出码。
-- 持久化后的手工 rollback 以“failed + nil ExitCode”识别执行前拒绝；已派发失败仍保留 exit code、`MarkUnknown` 和补偿语义。测试覆盖 MySQL/PG、自动/手工 ledger、空回滚跳过与 dispatched-failure 对照组；真实 MySQL DROP 演练为 `failed` 且表与 2 行数据未变。
+- steps 证据新增显式 `not_executed` 列（SQLite v16 / PostgreSQL v15），手工 rollback 仅在该标志为真时跳过补偿；历史 NULL exit_code 仍按保守的“已派发、可能未知”处理。已派发失败保留 exit code、`MarkUnknown` 和补偿语义。测试覆盖 MySQL/PG、自动/手工 ledger、空回滚跳过、manual 策略与 dispatched-failure 对照组；真实 MySQL DROP 演练为 `failed` 且表与 2 行数据未变。
 
 ### 恢复（D-5 PG 第十五刀：整库 full-DML 基线，覆盖带用户触发器的表）
 

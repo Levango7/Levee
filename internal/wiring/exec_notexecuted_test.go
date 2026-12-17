@@ -42,4 +42,9 @@ func TestRunExecPreDispatchRefusalHasNoExitCodeEvidence(t *testing.T) {
 	rx.mu.Unlock()
 	assert.False(t, captured,
 		"a pre-dispatch refusal must not persist a synthetic exit code; nil marks it never-dispatched")
+
+	err = rx.exec(context.Background(), "unregistered-host", step)
+	require.Error(t, err)
+	assert.True(t, executor.WasNotExecuted(err),
+		"inventory resolution fails before any target command")
 }

@@ -50,11 +50,14 @@ func TestRunChange_ConnectTimeoutBoundsDial(t *testing.T) {
 	_, success, phase, err := e.runChange(context.Background(), "run-connect-to", false, 1)
 	require.NoError(t, err)
 	assert.False(t, success)
-	assert.Equal(t, "rollback_incomplete", phase)
+	// A dial that never connected cannot have touched the target: the run
+	// fails without pretending an empty compensation is required.
+	assert.Equal(t, "failed", phase)
 
 	s := stepByNameHost(stepsOf(t, store, "run-connect-to"), "noop", "web-1")
 	require.NotNil(t, s)
 	assert.Equal(t, "failed", s.Status)
+	assert.True(t, s.NotExecuted, "a failed dial is explicit pre-dispatch evidence")
 	assert.Contains(t, s.Stderr, "context deadline exceeded",
 		"the dial must be cut off by connect_timeout")
 }

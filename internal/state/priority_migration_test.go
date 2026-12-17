@@ -116,6 +116,9 @@ func TestV9BackfillMovesOnlyUnambiguousValues(t *testing.T) {
 		_, err = db.ExecContext(ctx, `ALTER TABLE runs DROP COLUMN `+col)
 		require.NoError(t, err, "dropping %s", col)
 	}
+	// A v8 database predates the v16 pre-dispatch column.
+	_, err = db.ExecContext(ctx, `ALTER TABLE steps DROP COLUMN not_executed`)
+	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `DELETE FROM schema_version`)
 	require.NoError(t, err)
 	_, err = db.ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (8)`)

@@ -140,6 +140,7 @@ func (e *Engine) persistClosureResults(
 					StepName:    sr.StepName,
 					Action:      action,
 					Status:      stepStatus,
+					NotExecuted: sr.Error != nil && executor.WasNotExecuted(sr.Error),
 					DurationMs:  int(sr.Duration.Milliseconds()),
 					StartedAt:   ptrTo(now.Add(-sr.Duration)),
 					CompletedAt: ptrTo(now),

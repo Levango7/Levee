@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/nexus/levee/internal/dsl"
 	"github.com/nexus/levee/internal/executor"
 )
 
@@ -58,4 +59,27 @@ func TestClosureRunner_DispatchedFailureStillRollsBack(t *testing.T) {
 	require.NotNil(t, result.RollbackResult)
 	assert.Equal(t, 1, exec.callsFor("downgrade"))
 	assert.Equal(t, 1, result.RollbackResult.UnknownSideEffects)
+}
+
+// A manual policy must not ask the operator to roll back a run whose only
+// "failure" was a pre-dispatch refusal.
+func TestClosureRunner_PreDispatchRefusalManualPolicyNeedsNoOperatorRollback(t *testing.T) {
+	store := newTestStore(t)
+	cr := newTestClosureRunner(t, store)
+	p := newTestPlan([][]string{{"host-a"}})
+	p.Rollback = &dsl.RollbackSpec{OnFailure: dsl.RollbackOnFailureManual}
+	exec := &mockExecutor{failOn: func(_ string, action string) error {
+		if action == "upgrade" {
+			return executor.NotExecuted(errors.New("refused before dispatch"))
+		}
+		return nil
+	}}
+
+	result, err := cr.Run(context.Background(), p, exec.exec)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	assert.Equal(t, PhaseFailed, result.Phase)
+	assert.False(t, result.ManualRollbackRequired)
+	assert.Nil(t, result.RollbackResult)
+	assert.Zero(t, exec.callsFor("downgrade"))
 }

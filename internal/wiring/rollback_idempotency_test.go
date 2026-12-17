@@ -338,9 +338,30 @@ func TestLedgerFromStoredSteps_NoUndoNoUncertainty(t *testing.T) {
 	assert.False(t, l.CompensationUncertain("web-1", "work"))
 }
 
-// A failed row with no exit code records a pre-dispatch refusal: no target
-// command ran, so a later manual rollback must not compensate it.
-func TestLedgerFromStoredSteps_PreDispatchRefusalNeverRan(t *testing.T) {
+// Legacy rows with a failed status and a NULL exit code are ambiguous. They
+// must stay compensable: nil alone no longer proves "never dispatched".
+func TestLedgerFromStoredSteps_LegacyNilExitCodeStillRuns(t *testing.T) {
+	rec := &loopRecorder{}
+	e, store := newLoopEngine(t, rec)
+	seedLocalTargets(t, store, "web-1")
+	seedRun(t, store, "run-legacy-nil", rbWorkflowYAML)
+	planAndPersist(t, e, store, "run-legacy-nil", []string{"web-1"})
+
+	ctx := context.Background()
+	seedEvidenceStep(t, store, "run-legacy-nil", "web-1", "work", "failed")
+
+	p, err := e.loadStoredPlan(ctx, "run-legacy-nil")
+	require.NoError(t, err)
+	l, err := e.ledgerFromStoredSteps(ctx, "run-legacy-nil", p)
+	require.NoError(t, err)
+
+	assert.True(t, l.Ran("web-1", "work"), "ambiguous legacy rows keep the conservative reading")
+	assert.True(t, l.SideEffectsUnknown("web-1", "work"))
+	assert.Equal(t, 1, l.RanCount())
+}
+
+// Explicit pre-dispatch evidence is the only signal that skips compensation.
+func TestLedgerFromStoredSteps_ExplicitNotExecutedNeverRan(t *testing.T) {
 	rec := &loopRecorder{}
 	e, store := newLoopEngine(t, rec)
 	seedLocalTargets(t, store, "web-1")
@@ -348,7 +369,14 @@ func TestLedgerFromStoredSteps_PreDispatchRefusalNeverRan(t *testing.T) {
 	planAndPersist(t, e, store, "run-refused", []string{"web-1"})
 
 	ctx := context.Background()
-	seedEvidenceStep(t, store, "run-refused", "web-1", "work", "failed")
+	batchID := "bat-run-refused"
+	seedFailedBatch(t, store, "run-refused", batchID)
+	at := evidenceBase.Add(time.Minute)
+	require.NoError(t, store.CreateStep(ctx, &state.Step{
+		ID: "stp-refused", RunID: "run-refused", BatchID: batchID,
+		Host: "web-1", StepName: "work", Action: "shell.exec", Status: "failed",
+		NotExecuted: true, StartedAt: &at, CompletedAt: &at,
+	}))
 
 	p, err := e.loadStoredPlan(ctx, "run-refused")
 	require.NoError(t, err)

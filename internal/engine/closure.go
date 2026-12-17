@@ -748,6 +748,16 @@ func (cr *ClosureRunner) Run(ctx context.Context, p *plan.Plan, execFn rollback.
 		return result, result.Error
 	}
 	if triggerRollback {
+		// A failure that never dispatched a step (for example a module's
+		// pre-dispatch safety refusal) has nothing to compensate. Check this
+		// before the manual policy: an operator must not be told to perform a
+		// rollback that has no work.
+		ledger := rollback.LedgerFromBatchResults(result.BatchResults)
+		if ledger.RanCount() == 0 {
+			result.Phase = PhaseFailed
+			result.Error = fmt.Errorf("closure: %s; no forward step was dispatched, automatic rollback skipped", rollbackReason)
+			return result, nil
+		}
 		// Run-level policy (plan.Rollback.OnFailure, spec §7.1). "manual"
 		// suppresses the automatic compensation: the failed run keeps its
 		// applied batches and waits for an operator-triggered rollback
@@ -796,17 +806,6 @@ func (cr *ClosureRunner) Run(ctx context.Context, p *plan.Plan, execFn rollback.
 		// failed are compensated and counted in UnknownSideEffects —
 		// surfaced below for operator inspection, informational per
 		// design item 3.
-		ledger := rollback.LedgerFromBatchResults(result.BatchResults)
-		// A failure that never dispatched a step (for example a module's
-		// pre-dispatch safety refusal) has nothing to compensate. Running the
-		// rollback machinery anyway would ask snapshot strategies to restore a
-		// baseline whose "after" state was never captured and turn a clean
-		// refusal into rollback_incomplete.
-		if ledger.RanCount() == 0 {
-			result.Phase = PhaseFailed
-			result.Error = fmt.Errorf("closure: %s; no forward step was dispatched, automatic rollback skipped", rollbackReason)
-			return result, nil
-		}
 		rbResult := cr.rollback.RollbackWithLedger(context.Background(), executedPlan, execFn, ledger)
 		result.RollbackResult = rbResult
 

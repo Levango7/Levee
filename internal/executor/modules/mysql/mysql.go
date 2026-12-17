@@ -104,7 +104,7 @@ func (Module) Idempotent() bool { return false }
 func (m *Module) Execute(ctx context.Context, action string, input executor.ModuleInput) (*executor.ModuleOutput, error) {
 	if port, ok := stringOk(input.Args, "port"); ok && port != "" {
 		if err := validatePort(port); err != nil {
-			return nil, err
+			return nil, executor.NotExecuted(err)
 		}
 	}
 	switch action {
@@ -243,14 +243,14 @@ func runMysqlChanged(ctx context.Context, ch channel.Channel, conn mysqlConn, sq
 
 func runMysqlChangedMode(ctx context.Context, ch channel.Channel, conn mysqlConn, sql string, changed, columnNames, raw bool) (*executor.ModuleOutput, error) {
 	if err := validateHost("host", conn.Host); err != nil {
-		return nil, err
+		return nil, executor.NotExecuted(err)
 	}
 	if err := validateIdent("user", conn.User); err != nil {
-		return nil, err
+		return nil, executor.NotExecuted(err)
 	}
 	if conn.Database != "" {
 		if err := validateIdent("database", conn.Database); err != nil {
-			return nil, err
+			return nil, executor.NotExecuted(err)
 		}
 	}
 
