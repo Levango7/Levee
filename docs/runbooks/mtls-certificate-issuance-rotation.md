@@ -57,6 +57,11 @@ PKI 签回证书时必须保留 CSR 的 SAN 与 EKU。若用 `openssl x509 -req`
 服务端证书使用独立 CSR，SAN 至少包含客户端实际连接的 DNS 名（或 IP），EKU 为
 `serverAuth`；不要把客户端证书复用为服务端证书。
 
+生产建议使用两级 CA：root 私钥离线保存，由 online intermediate 签发叶证书。
+LEVEE 的 `--http-client-ca` 只放 root，不放 intermediate；服务端 `--tls-cert` 文件
+必须是 `leaf + intermediate` 的完整链，OpsMesh 客户端证书文件同理。这样轮换
+intermediate 时不需要改 LEVEE 的信任锚，root 轮换才走 bundle 重叠窗口（见第 6 节）。
+
 ## 4. 配置
 
 LEVEE：
@@ -206,6 +211,8 @@ TLS），用于到期告警。
 
 ## 10. 活进程轮换演练
 
+### 10.1 独立 CA 轮换（旧 CA → 旧+新 → 新 CA）
+
 `scripts/drill/mtls_rotation_lab.py`（workflow `mtls-rotation-lab`）用 OpenSSL 生成
 一个服务端 root CA 与两个独立客户端 CA，启动真实 `levee serve`（HTTPS +
 `VerifyClientCertIfGiven`），验证：
@@ -217,7 +224,28 @@ TLS），用于到期告警。
    `/healthz` 仍 200。
 
 脚本只把脱敏回执写入 `evidence/mtls-rotation-live.json`，私钥留在临时目录。
-这是实验室 CA，不是生产 CA；生产轮换仍需按第 6 节在真实 CA 环境复跑。
+
+### 10.2 两级 CA staging 形态（root → intermediate → leaf）
+
+`scripts/drill/ca_staging_rotation_lab.py`（同一 workflow）模拟生产 PKI 的两级
+结构：离线 root A 签发 intermediate A，intermediate A 同时签发 LEVEE 服务端叶
+与 OpsMesh 客户端叶；服务端与客户端都提交 `leaf + intermediate` 链，LEVEE 的
+`--http-client-ca` 只放 root A。验证：
+
+1. baseline：root A 信任链上的旧客户端 200，root B 链上的新客户端拒绝；
+2. intermediate 轮换：root A 不变，intermediate B 签发的新客户端无需改
+   `--http-client-ca` 即 200，旧客户端仍 200；服务端链切到 B 后 serial 改变；
+3. root 轮换：root B + intermediate C 引入，bundle 走 A → A+B → B；重叠窗口内
+   旧、新客户端都 200；收敛到 B 后旧客户端拒绝、新客户端 200，服务端链切到 C
+   后 `/healthz` 仍 200；
+4. 每个阶段都发送真实 `/healthz` 请求，不以裸握手成功代替客户端证书被接受
+   （TLS 1.3 的 client-auth alert 可能晚于客户端认为的握手完成）。
+
+回执写入 `evidence/ca-hierarchy-rotation.json`，只含阶段、serial 与判定，不含
+私钥或证书 PEM。该演练证明的是**轮换机制与顺序**；生产仍需使用组织 PKI 签发的
+真实证书，并在 staging 环境按第 6 节复跑。
+
+两个脚本都只使用实验室 CA，不是生产 CA；生产轮换仍需按第 6 节在真实 CA 环境复跑。
 
 ## 11. 参考
 
