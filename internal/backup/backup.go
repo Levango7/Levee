@@ -216,7 +216,8 @@ func integrityCheckSQLite(ctx context.Context, dbPath string) error {
 // replaces the manager's database file with the backup contents. The
 // replacement is staged through a temporary file in the target directory so a
 // crash mid-copy never leaves a half-written database behind. Stale
-// WAL/journal sidecars of the old database are removed before the swap.
+// WAL/journal sidecars of the old database are removed only after the swap
+// succeeded, so a failed restore leaves the previous database fully intact.
 func (m *Manager) RestoreSQLite(ctx context.Context, backupPath string) error {
 	if m.dbPath == "" {
 		return fmt.Errorf("backup: sqlite: empty database path")
@@ -260,12 +261,41 @@ func (m *Manager) RestoreSQLite(ctx context.Context, backupPath string) error {
 			state.ErrSchemaTooNew, applied, supported, supported)
 	}
 
-	// A leftover WAL/journal from the previous database instance would be
-	// replayed on top of the restored snapshot and silently corrupt it.
-	removeSQLiteSidecars(m.dbPath)
+	// A directory, symlink or device at a sidecar path is not a SQLite sidecar,
+	// and deleting it could destroy unrelated data. Fail while the live
+	// database is still untouched.
+	if err := checkSQLiteSidecars(m.dbPath); err != nil {
+		return err
+	}
 
 	if err := os.Rename(tmpPath, m.dbPath); err != nil {
 		return fmt.Errorf("backup: replace database file: %w (is the database still open?)", err)
+	}
+
+	// A leftover WAL/journal from the previous database instance would be
+	// replayed on top of the restored snapshot and silently corrupt it. This
+	// runs only after the swap succeeded: deleting the sidecars first would
+	// throw away the old database's recovery state when the rename fails.
+	removeSQLiteSidecars(m.dbPath)
+	return nil
+}
+
+// checkSQLiteSidecars verifies that every WAL/shared-memory/journal path is
+// either absent or a regular file, so the post-restore cleanup can never
+// remove something that is not a SQLite sidecar.
+func checkSQLiteSidecars(dbPath string) error {
+	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+		path := dbPath + suffix
+		info, err := os.Lstat(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("backup: stat sqlite sidecar %q: %w", path, err)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("backup: sqlite sidecar %q is not a regular file (mode %s); refusing to replace the live database", path, info.Mode())
+		}
 	}
 	return nil
 }
@@ -585,7 +615,7 @@ func (s *pgLiveSource) forEachRow(ctx context.Context, table string, cols []colu
 		}
 		literals := make([]string, len(values))
 		for i, v := range values {
-			literals[i] = renderSQLValue(v)
+			literals[i] = renderSQLValueForType(v, cols[i].DataType)
 		}
 		if err := emit(literals); err != nil {
 			return err
@@ -611,6 +641,16 @@ func (m *Manager) BackupPostgreSQL(ctx context.Context, outputPath string) error
 	}
 	if err := validateOutputPath(outputPath); err != nil {
 		return err
+	}
+	// Refuse before opening the DSN. os.Create below truncates, and the error
+	// paths remove the partial file, so an existing artifact would be destroyed
+	// even when the requested dump can never be produced (unreachable server,
+	// cancelled context). A previous backup is a recovery point, not scratch
+	// space: the operator must pick a fresh path or delete it deliberately.
+	if _, err := os.Stat(outputPath); err == nil {
+		return fmt.Errorf("backup: postgres: output %s already exists; refusing to overwrite an existing backup", outputPath)
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("backup: postgres: stat output path: %w", err)
 	}
 
 	db, err := openPostgres(m.dsn)
@@ -1196,6 +1236,23 @@ func renderSQLValue(v any) string {
 	default:
 		return "'" + escapeSQLLiteral(fmt.Sprintf("%v", t)) + "'"
 	}
+}
+
+// renderSQLValueForType renders a scanned value using the column's PostgreSQL
+// type. The driver hands back []byte for every textual type it does not map to
+// a Go string — jsonb, xml, uuid, enums and arrays included — so rendering all
+// byte slices as bytea hex silently turns `targets.labels` into an
+// undecodable '\x7b...' literal on replay. Only bytea is genuinely binary in
+// PostgreSQL, so everything else keeps its text form.
+func renderSQLValueForType(v any, dataType string) string {
+	b, ok := v.([]byte)
+	if !ok {
+		return renderSQLValue(v)
+	}
+	if strings.EqualFold(strings.TrimSpace(dataType), "bytea") {
+		return renderSQLValue(b)
+	}
+	return renderSQLValue(string(b))
 }
 
 // renderCreateTable builds a simplified CREATE TABLE IF NOT EXISTS statement

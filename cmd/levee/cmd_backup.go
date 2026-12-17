@@ -185,29 +185,39 @@ func runRestore(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// Opt-in disaster recovery into a database that still holds data.
+	// Meaningful only for PostgreSQL (SQLite restore replaces the file).
+	// Validated before any snapshot is staged: a flag the command is going to
+	// reject must not touch the operator's recovery points first.
+	if restoreOptAllowDestructive && mgr.Driver() != backup.DriverPostgres {
+		return fmt.Errorf("--allow-destructive-restore only applies to PostgreSQL restores")
+	}
+
 	// Safety net: snapshot the current database before it is overwritten so
 	// an accidental restore can itself be rolled back. Only SQLite has a
-	// local file to snapshot.
-	preRestore := ""
+	// local file to snapshot. The snapshot stays pending until the restore
+	// succeeds, so a rejected backup cannot destroy the previous snapshot.
+	pendingSnapshot := ""
 	if mgr.Driver() == backup.DriverSQLite {
-		if preRestore, err = snapshotPreRestore(ctx, mgr); err != nil {
+		if pendingSnapshot, err = snapshotPreRestore(ctx, mgr); err != nil {
 			return fmt.Errorf("pre-restore snapshot: %w", err)
 		}
 	}
 
 	var restoreErr error
 	if restoreOptAllowDestructive {
-		// Opt-in disaster recovery into a database that still holds data.
-		// Meaningful only for PostgreSQL (SQLite restore replaces the file).
-		if mgr.Driver() != backup.DriverPostgres {
-			return fmt.Errorf("--allow-destructive-restore only applies to PostgreSQL restores")
-		}
 		restoreErr = mgr.RestorePostgreSQLOpt(ctx, restoreOptInput, backup.RestoreOptions{AllowDestructive: true})
 	} else {
 		restoreErr = mgr.Restore(ctx, restoreOptInput)
 	}
 	if restoreErr != nil {
+		discardPreRestoreSnapshot(pendingSnapshot)
 		return fmt.Errorf("restore failed: %w", restoreErr)
+	}
+
+	preRestore, err := publishPreRestoreSnapshot(mgr, pendingSnapshot)
+	if err != nil {
+		return fmt.Errorf("restore succeeded, but publishing the pre-restore snapshot failed: %w", err)
 	}
 
 	payload := backupPayload("restore", mgr, restoreOptInput)
@@ -222,9 +232,12 @@ func runRestore(cmd *cobra.Command, args []string) error {
 	return emitResult(payload, payload["target"])
 }
 
-// snapshotPreRestore writes <db>.pre-restore next to the SQLite database so
-// the pre-restore state can be recovered. A stale snapshot from an earlier
-// restore is replaced. Returns "" when the database file does not exist yet.
+// snapshotPreRestore stages a snapshot of the SQLite database in a pending
+// temporary file next to it, and returns that pending path. The published
+// <db>.pre-restore snapshot is deliberately left alone: it is the previous
+// recovery point, and overwriting it before the backup has even been verified
+// would destroy it exactly when the operator needs it. Returns "" when the
+// database file does not exist yet.
 func snapshotPreRestore(ctx context.Context, mgr *backup.Manager) (string, error) {
 	dbPath := mgr.Source()
 	if _, err := os.Stat(dbPath); err != nil {
@@ -234,17 +247,73 @@ func snapshotPreRestore(ctx context.Context, mgr *backup.Manager) (string, error
 		return "", fmt.Errorf("stat database: %w", err)
 	}
 
-	pre := dbPath + preRestoreSuffix
-	// VACUUM INTO refuses to overwrite: drop the previous snapshot and its
-	// sidecar so this one can be written. Removal errors are best-effort
-	// (missing files are the normal case).
-	_ = os.Remove(pre)
-	_ = os.Remove(pre + backup.ChecksumSuffix)
+	// VACUUM INTO refuses to overwrite an existing file, so reserve a unique
+	// name and drop the placeholder before the snapshot is written.
+	placeholder, err := os.CreateTemp(filepath.Dir(dbPath), ".levee-pre-restore-*.db")
+	if err != nil {
+		return "", fmt.Errorf("reserve pre-restore snapshot path: %w", err)
+	}
+	pending := placeholder.Name()
+	if err := placeholder.Close(); err != nil {
+		_ = os.Remove(pending)
+		return "", fmt.Errorf("reserve pre-restore snapshot path: %w", err)
+	}
+	if err := os.Remove(pending); err != nil {
+		return "", fmt.Errorf("reserve pre-restore snapshot path: %w", err)
+	}
 
-	if err := mgr.BackupSQLite(ctx, pre); err != nil {
+	if err := mgr.BackupSQLite(ctx, pending); err != nil {
+		discardPreRestoreSnapshot(pending)
 		return "", err
 	}
-	return pre, nil
+	return pending, nil
+}
+
+// discardPreRestoreSnapshot removes a pending snapshot that will not be
+// published. Empty paths and missing files are not errors.
+func discardPreRestoreSnapshot(pending string) {
+	if pending == "" {
+		return
+	}
+	_ = os.Remove(pending)
+	_ = os.Remove(pending + backup.ChecksumSuffix)
+}
+
+// publishPreRestoreSnapshot moves a pending snapshot to <db>.pre-restore once
+// the restore has succeeded, replacing the snapshot of the previous restore.
+// Returns "" when no snapshot was staged.
+func publishPreRestoreSnapshot(mgr *backup.Manager, pending string) (string, error) {
+	if pending == "" {
+		return "", nil
+	}
+	final := mgr.Source() + preRestoreSuffix
+	if err := replaceSnapshotFile(pending, final); err != nil {
+		return "", err
+	}
+	if err := replaceSnapshotFile(pending+backup.ChecksumSuffix, final+backup.ChecksumSuffix); err != nil {
+		return "", err
+	}
+	return final, nil
+}
+
+// replaceSnapshotFile renames from onto to. os.Rename cannot replace an
+// existing file on Windows, so the superseded file is removed first; this is
+// only called after the restore succeeded, when the previous snapshot is
+// already obsolete.
+func replaceSnapshotFile(from, to string) error {
+	if _, err := os.Stat(from); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("stat pre-restore snapshot: %w", err)
+	}
+	if err := os.Remove(to); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("remove previous pre-restore snapshot: %w", err)
+	}
+	if err := os.Rename(from, to); err != nil {
+		return fmt.Errorf("publish pre-restore snapshot: %w", err)
+	}
+	return nil
 }
 
 // confirmProceed asks for an explicit interactive confirmation. It returns

@@ -339,17 +339,73 @@ func TestRestoreCmdMissingInputFile(t *testing.T) {
 	assert.Contains(t, err.Error(), "stat backup file")
 }
 
+func writePreRestoreSentinel(t *testing.T, dbPath string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile(dbPath+preRestoreSuffix, []byte("previous-recovery-point"), 0o600))
+	require.NoError(t, os.WriteFile(dbPath+preRestoreSuffix+backup.ChecksumSuffix, []byte("previous-checksum"), 0o600))
+}
+
+func assertPreRestoreSentinel(t *testing.T, dbPath string) {
+	t.Helper()
+	content, err := os.ReadFile(dbPath + preRestoreSuffix)
+	require.NoError(t, err)
+	assert.Equal(t, "previous-recovery-point", string(content))
+	content, err = os.ReadFile(dbPath + preRestoreSuffix + backup.ChecksumSuffix)
+	require.NoError(t, err)
+	assert.Equal(t, "previous-checksum", string(content))
+}
+
+func TestRestoreCmdInvalidBackupPreservesPreRestoreSnapshot(t *testing.T) {
+	defer resetRootFlags()
+	defer resetBackupFlags()
+
+	t.Run("missing input", func(t *testing.T) {
+		dir := withBackupDataDir(t)
+		dbPath := filepath.Join(dir, "levee.db")
+		insertTestAudit(t, dbPath)
+		writePreRestoreSentinel(t, dbPath)
+		_, err := executeCommand("restore", "--input", filepath.Join(dir, "missing.db"), "--yes", "--json")
+		require.Error(t, err)
+		assertPreRestoreSentinel(t, dbPath)
+	})
+
+	t.Run("newer schema", func(t *testing.T) {
+		resetBackupFlags()
+		dir := withBackupDataDir(t)
+		dbPath := filepath.Join(dir, "levee.db")
+		insertTestAudit(t, dbPath)
+		backupPath := filepath.Join(dir, "too-new.db")
+		require.NoError(t, backup.NewManagerSQLite(dbPath).BackupSQLite(context.Background(), backupPath))
+		db, err := sql.Open("sqlite", backupPath)
+		require.NoError(t, err)
+		_, err = db.Exec(`INSERT INTO schema_version(version) VALUES (?)`, state.SupportedSQLiteSchemaVersion()+1)
+		require.NoError(t, err)
+		require.NoError(t, db.Close())
+		require.NoError(t, backup.WriteChecksumFile(backupPath))
+		writePreRestoreSentinel(t, dbPath)
+
+		_, err = executeCommand("restore", "--input", backupPath, "--yes", "--json")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "schema")
+		assertPreRestoreSentinel(t, dbPath)
+	})
+}
+
 func TestRestoreCmdAllowDestructiveRejectsSQLite(t *testing.T) {
 	defer resetRootFlags()
 	defer resetBackupFlags()
 
 	dir := withBackupDataDir(t)
+	dbPath := filepath.Join(dir, "levee.db")
+	insertTestAudit(t, dbPath)
+	writePreRestoreSentinel(t, dbPath)
 	// --allow-destructive-restore is PostgreSQL-only; on the default SQLite
 	// manager it must fail fast before anything is replaced.
 	_, err := executeCommand("restore", "--input", filepath.Join(dir, "x.db"),
 		"--yes", "--allow-destructive-restore", "--json")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--allow-destructive-restore")
+	assertPreRestoreSentinel(t, dbPath)
 }
 
 func TestBackupCmdPostgresUnreachable(t *testing.T) {

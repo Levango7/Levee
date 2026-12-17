@@ -87,7 +87,7 @@ func openScratch(t *testing.T, dsn string) *sql.DB {
 }
 
 // drillTables are the FK-linked tables the drill seeds and compares.
-var drillTables = []string{"runs", "batches", "steps", "trace", "approvals"}
+var drillTables = []string{"runs", "batches", "steps", "trace", "approvals", "targets", "credentials"}
 
 // drillTableChecksums maps each drill table to "<count>/<md5 of ordered row
 // texts>", a compact full-content fingerprint that survives a dump/restore
@@ -127,6 +127,19 @@ func seedDrillData(t *testing.T, ctx context.Context, db *sql.DB) {
 		_, err := db.ExecContext(ctx, s)
 		require.NoError(t, err)
 	}
+
+	// JSONB and BYTEA both reach database/sql as []byte with pgx. Keep both in
+	// the real round trip so a type-blind literal renderer cannot pass the drill.
+	_, err := db.ExecContext(ctx, `INSERT INTO targets
+		(id, hostname, port, channel_type, labels, reachable, last_checked_at, created_at)
+		VALUES ($1, $2, $3, $4, $5::jsonb, TRUE, NOW(), NOW())`,
+		"target-1", "host-1", 22, "ssh", `{"quote":"it's","path":"C:\\tmp","中文":"值"}`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `INSERT INTO credentials
+		(id, name, type, encrypted_data, created_at, rotated_at)
+		VALUES ($1, $2, $3, $4, NOW(), NULL)`,
+		"cred-1", "credential-1", "token", []byte{0x00, 0x01, 0x02, 0xff, '\'', '\\'})
+	require.NoError(t, err)
 }
 
 func TestPostgresBackupRestoreDrill(t *testing.T) {
@@ -174,4 +187,17 @@ func TestPostgresBackupRestoreDrill(t *testing.T) {
 	_, err = dst.ExecContext(ctx, `DELETE FROM trace`)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "WORM violation")
+
+	// Safe refusal is read-only: an older/non-LEVEE non-empty target must not
+	// be migrated first and only then rejected as non-empty.
+	occupiedDSN := drillDatabase(t, base, "levee_drill_occupied")
+	occupied := openScratch(t, occupiedDSN)
+	_, err = occupied.ExecContext(ctx, `CREATE TABLE existing_data (id INTEGER PRIMARY KEY); INSERT INTO existing_data VALUES (1)`)
+	require.NoError(t, err)
+	err = NewManagerPostgres(occupiedDSN).Restore(ctx, backupPath)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not empty")
+	var migratedTable sql.NullString
+	require.NoError(t, occupied.QueryRowContext(ctx, `SELECT to_regclass('public.runs')`).Scan(&migratedTable))
+	assert.False(t, migratedTable.Valid, "default refusal must not create the LEVEE schema")
 }
