@@ -154,6 +154,7 @@ func buildActions(ctx context.Context, ch channel.Channel, r *Report) []Action {
 	}
 	add(ddlStatus, ddlReason, "pg.schema_snapshot_ddl", "pg.schema_restore", "pg.schema_undo")
 	add(ddlStatus, ddlReason, "pg.schema_snapshot_db", "pg.schema_restore_db")
+	add(ddlStatus, ddlReason, "pg.schema_snapshot_full_db")
 
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

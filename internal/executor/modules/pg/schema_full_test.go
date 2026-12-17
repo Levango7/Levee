@@ -34,7 +34,7 @@ SELECT pg_catalog.setval('public.rows_full_id_seq', 2, true);
 
 func fullManifestForTest(t *testing.T) string {
 	t.Helper()
-	manifest, err := encodeFullSnapshot("public.rows_full", fullRowsDDL, fullRowsData, nil)
+	manifest, err := encodeFullSnapshot("public.rows_full", fullRowsDDL, fullRowsData, nil, false)
 	require.NoError(t, err)
 	return manifest
 }
@@ -178,7 +178,7 @@ func TestSchemaRestoreFullExistingRefusesNewCascadeBeforeDelete(t *testing.T) {
 func TestSchemaRestoreFullSetRefusesMissingCascadeChild(t *testing.T) {
 	parentDDL := "CREATE TABLE public.parent (id integer PRIMARY KEY);\n"
 	parentRows := "INSERT INTO public.parent (id) VALUES (1);\n"
-	parent, err := encodeFullSnapshot("public.parent", parentDDL, parentRows, []string{"public.child"})
+	parent, err := encodeFullSnapshot("public.parent", parentDDL, parentRows, []string{"public.child"}, false)
 	require.NoError(t, err)
 	raw, err := json.Marshal([]string{parent})
 	require.NoError(t, err)
@@ -198,9 +198,9 @@ func TestSchemaRestoreFullSetRestoresCascadeClosure(t *testing.T) {
 		"ALTER TABLE ONLY public.child ADD CONSTRAINT child_parent_fk FOREIGN KEY (parent_id) REFERENCES public.parent(id) ON DELETE CASCADE;\n"
 	parentRows := "INSERT INTO public.parent (id) VALUES (1);\nSELECT pg_catalog.setval('public.parent_id_seq', 1, true);\n"
 	childRows := "INSERT INTO public.child (id, parent_id) VALUES (1, 1);\nSELECT pg_catalog.setval('public.child_id_seq', 1, true);\n"
-	parent, err := encodeFullSnapshot("public.parent", parentDDL, parentRows, []string{"public.child"})
+	parent, err := encodeFullSnapshot("public.parent", parentDDL, parentRows, []string{"public.child"}, false)
 	require.NoError(t, err)
-	child, err := encodeFullSnapshot("public.child", childDDL, childRows, nil)
+	child, err := encodeFullSnapshot("public.child", childDDL, childRows, nil, false)
 	require.NoError(t, err)
 	raw, err := json.Marshal([]string{child, parent})
 	require.NoError(t, err)
@@ -237,9 +237,9 @@ func TestSchemaRestoreFullSetDefersForeignKeysUntilRows(t *testing.T) {
 		"ALTER TABLE ONLY public.child ADD CONSTRAINT child_self_fk FOREIGN KEY (self_id) REFERENCES public.child(id);\n"
 	parentRows := "INSERT INTO public.parent (id) VALUES (1);\nSELECT pg_catalog.setval('public.parent_id_seq', 1, true);\n"
 	childRows := "INSERT INTO public.child (id, parent_id, self_id) VALUES (1, 1, 1);\nSELECT pg_catalog.setval('public.child_id_seq', 1, true);\n"
-	parent, err := encodeFullSnapshot("public.parent", parentDDL, parentRows, nil)
+	parent, err := encodeFullSnapshot("public.parent", parentDDL, parentRows, nil, false)
 	require.NoError(t, err)
-	child, err := encodeFullSnapshot("public.child", childDDL, childRows, nil)
+	child, err := encodeFullSnapshot("public.child", childDDL, childRows, nil, false)
 	require.NoError(t, err)
 	raw, err := json.Marshal([]string{child, parent})
 	require.NoError(t, err)
@@ -273,9 +273,9 @@ func TestSchemaRestoreFullExistingSetDropsAndReaddsForeignKeys(t *testing.T) {
 		"ALTER TABLE ONLY public.child ADD CONSTRAINT child_self_fk FOREIGN KEY (self_id) REFERENCES public.child(id);\n"
 	parentRows := "INSERT INTO public.parent (id) VALUES (1);\nSELECT pg_catalog.setval('public.parent_id_seq', 1, true);\n"
 	childRows := "INSERT INTO public.child (id, parent_id, self_id) VALUES (1, 1, 1);\nSELECT pg_catalog.setval('public.child_id_seq', 1, true);\n"
-	parent, err := encodeFullSnapshot("public.parent", parentDDL, parentRows, nil)
+	parent, err := encodeFullSnapshot("public.parent", parentDDL, parentRows, nil, false)
 	require.NoError(t, err)
-	child, err := encodeFullSnapshot("public.child", childDDL, childRows, nil)
+	child, err := encodeFullSnapshot("public.child", childDDL, childRows, nil, false)
 	require.NoError(t, err)
 	raw, err := json.Marshal([]string{child, parent})
 	require.NoError(t, err)

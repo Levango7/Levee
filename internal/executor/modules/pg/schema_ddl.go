@@ -26,6 +26,11 @@ import (
 const (
 	schemaSnapshotFormat = "levee.pg.schema/v1"
 	maxSchemaSnapshotLen = 4 << 20
+	// pgDumpRestrictLine is the psql meta-command pg_dump emits to
+	// bound the guarded SQL in its output; whole-database capture
+	// inserts trigger function definitions just after it so the
+	// added statements stay inside the same restrict pair.
+	pgDumpRestrictLine = `\restrict leveepgschema1`
 )
 
 type schemaSnapshot struct {
@@ -135,6 +140,39 @@ func (m *Module) captureSnapshotForKind(ctx context.Context, input executor.Modu
 // captureSchemaDDL runs pg_dump against an already resolved, schema-qualified
 // table. The output is base64 on the wire and validated before it can be stored.
 func captureSchemaDDL(ctx context.Context, ch channel.Channel, conn pgConn, table string) (*executor.ModuleOutput, string, error) {
+	out, ddl, err := dumpSchemaDDL(ctx, ch, conn, table)
+	if err != nil {
+		return out, "", err
+	}
+	if err := validateSchemaRestoreScriptCapture(ddl, table); err != nil {
+		return out, "", fmt.Errorf("pg_dump output for %q is not a supported restore script: %w (stderr: %s)", table, err, strings.TrimSpace(out.Stderr))
+	}
+	return out, ddl, nil
+}
+
+// captureWholeDbSchemaDDL is the whole-database variant: it accepts the
+// CREATE FUNCTION and CREATE TRIGGER statements a trigger-bearing table's
+// pg_dump output contains, bounded to that table (§14). pg_dump's per-table
+// dump names the trigger but omits the function it executes, so the function
+// definition is read from the catalog and prepended; a script that defined
+// the trigger without its function could not be replayed into a database
+// that no longer has it.
+func captureWholeDbSchemaDDL(ctx context.Context, ch channel.Channel, conn pgConn, table string) (string, error) {
+	out, ddl, err := dumpSchemaDDL(ctx, ch, conn, table)
+	if err != nil {
+		return "", err
+	}
+	ddl, err = prependTriggerFunctions(ctx, ch, conn, table, ddl)
+	if err != nil {
+		return "", fmt.Errorf("capture trigger functions for %q: %w", table, err)
+	}
+	if err := validateWholeDbSchemaRestoreScriptCapture(ddl, table); err != nil {
+		return "", fmt.Errorf("pg_dump output for %q is not a supported restore script: %w (stderr: %s)", table, err, strings.TrimSpace(out.Stderr))
+	}
+	return ddl, nil
+}
+
+func dumpSchemaDDL(ctx context.Context, ch channel.Channel, conn pgConn, table string) (*executor.ModuleOutput, string, error) {
 	if err := validateConnection(conn); err != nil {
 		return nil, "", err
 	}
@@ -161,11 +199,60 @@ func captureSchemaDDL(ctx context.Context, ch channel.Channel, conn pgConn, tabl
 	if strings.TrimSpace(string(raw)) == "" {
 		return out, "", fmt.Errorf("pg_dump returned no schema output for %q: %s", table, strings.TrimSpace(res.Stderr))
 	}
-	ddl := strings.TrimSpace(string(raw)) + "\n"
-	if err := validateSchemaRestoreScriptCapture(ddl, table); err != nil {
-		return out, "", fmt.Errorf("pg_dump output for %q is not a supported restore script: %w (stderr: %s)", table, err, strings.TrimSpace(res.Stderr))
+	return out, strings.TrimSpace(string(raw)) + "\n", nil
+}
+
+// prependTriggerFunctions reads the definitions of the user-trigger
+// functions on the table and inserts them into the script. pg_dump's
+// per-table dump carries the CREATE TRIGGER but not the CREATE FUNCTION
+// it runs, so the function must come from the catalog to keep the script
+// self-contained. Definitions are base64-encoded on the wire because a
+// function body can contain arbitrary newlines, and are deduplicated so a
+// function shared by several triggers is recorded once.
+func prependTriggerFunctions(ctx context.Context, ch channel.Channel, conn pgConn, table, ddl string) (string, error) {
+	query := fmt.Sprintf(
+		"SELECT replace(encode(convert_to(pg_get_functiondef(t.tgfoid), 'UTF8'), 'base64'), E'\\n', '') "+
+			"FROM pg_trigger t WHERE t.tgrelid = to_regclass(%s) AND NOT t.tgisinternal ORDER BY t.tgname",
+		quoteLiteral(regclassLiteral(table, "")))
+	out, err := runPsqlRead(ctx, ch, conn, query)
+	if err != nil {
+		return "", fmt.Errorf("list trigger functions: %w", err)
 	}
-	return out, ddl, nil
+	if out.ExitCode != 0 {
+		return "", fmt.Errorf("list trigger functions failed: %s", strings.TrimSpace(out.Stderr))
+	}
+	seen := map[string]bool{}
+	var functions []string
+	for _, line := range strings.Split(strings.TrimSpace(out.Stdout), "\n") {
+		if line == "" {
+			continue
+		}
+		raw, err := base64.StdEncoding.DecodeString(line)
+		if err != nil {
+			return "", fmt.Errorf("trigger function definition is not base64: %w", err)
+		}
+		text := strings.TrimSpace(string(raw))
+		if text == "" {
+			return "", fmt.Errorf("trigger function definition is empty; the function could not be reconstructed from the catalog")
+		}
+		if seen[text] {
+			continue
+		}
+		seen[text] = true
+		functions = append(functions, text)
+	}
+	if len(functions) == 0 {
+		return ddl, nil
+	}
+	block := strings.Join(functions, ";\n") + ";\n"
+	// The added CREATE FUNCTION statements must land inside
+	// pg_dump's restrict pair, before the guarded SQL, so the
+	// script stays one self-contained, restrict-bounded batch.
+	if at := strings.Index(ddl, pgDumpRestrictLine); at >= 0 {
+		at += len(pgDumpRestrictLine)
+		return ddl[:at] + "\n" + block + ddl[at:], nil
+	}
+	return block + ddl, nil
 }
 
 func encodeSchemaSnapshot(table, ddl string) (string, error) {
@@ -318,7 +405,15 @@ func normalizePgDumpMeta(batch string) (string, error) {
 // validateSchemaRestoreScript is the security boundary for both freshly dumped
 // and persisted scripts. Only a self-contained table, its owned SERIAL
 // sequences, constraints and indexes are accepted. Everything else is refused.
-func validateSelfContainedSchemaRestoreScript(batch, table string) error {
+//
+// The whole-database variant additionally accepts the CREATE FUNCTION and
+// CREATE TRIGGER statements pg_dump emits for a trigger-bearing table, still
+// bounded to that table: every function must be executed by a trigger in the
+// same script and every trigger must target the table. A trigger function can
+// contain arbitrary SQL, but re-creating the definition is DDL, not DML — the
+// faithful restore of a trigger-bearing table cannot avoid it, and the DML
+// replay runs with user triggers suppressed (§14).
+func validateSelfContainedSchemaRestoreScript(batch, table string, wholeDb bool) error {
 	if strings.TrimSpace(batch) == "" {
 		return fmt.Errorf("snapshot DDL is empty")
 	}
@@ -350,47 +445,143 @@ func validateSelfContainedSchemaRestoreScript(batch, table string) error {
 		}
 	}
 
-	createTables := 0
+	v := restoreScriptValidator{
+		table:            table,
+		wholeDb:          wholeDb,
+		normalized:       normalized,
+		ownedSequences:   ownedSequences,
+		functions:        map[string]bool{},
+		triggerFunctions: map[string]bool{},
+	}
 	for _, raw := range statements {
-		node := raw.GetStmt().GetNode()
-		switch stmt := node.(type) {
-		case *pg_query.Node_VariableSetStmt:
-			if !allowedDumpSet(stmt.VariableSetStmt.GetName()) {
-				return fmt.Errorf("snapshot contains unsupported SET %q", stmt.VariableSetStmt.GetName())
-			}
-		case *pg_query.Node_SelectStmt:
-			if normalizedStatement(normalized, raw) != "select pg_catalog.set_config('search_path', '', false)" {
-				return fmt.Errorf("snapshot contains a SELECT other than pg_dump's search_path guard")
-			}
-		case *pg_query.Node_CreateStmt:
-			createTables++
-			if err := validateCreateTable(stmt.CreateStmt, table); err != nil {
-				return err
-			}
-		case *pg_query.Node_AlterTableStmt:
-			if err := validateAlterTable(stmt.AlterTableStmt, table); err != nil {
-				return err
-			}
-		case *pg_query.Node_IndexStmt:
-			if relationName(stmt.IndexStmt.GetRelation()) != table || stmt.IndexStmt.GetConcurrent() || stmt.IndexStmt.GetIfNotExists() {
-				return fmt.Errorf("snapshot contains an index that is not a plain index on %q", table)
-			}
-		case *pg_query.Node_CreateSeqStmt:
-			if !ownedSequences[relationName(stmt.CreateSeqStmt.GetSequence())] || stmt.CreateSeqStmt.GetIfNotExists() {
-				return fmt.Errorf("snapshot sequence %q is not proven to be owned by %q", relationName(stmt.CreateSeqStmt.GetSequence()), table)
-			}
-		case *pg_query.Node_AlterSeqStmt:
-			if !sequenceOwnedBy(stmt.AlterSeqStmt, table) || stmt.AlterSeqStmt.GetMissingOk() {
-				return fmt.Errorf("snapshot contains an ALTER SEQUENCE outside %q", table)
-			}
-		default:
-			return fmt.Errorf("snapshot contains unsupported statement type %T; only self-contained table DDL is restorable", node)
+		if err := v.statement(raw); err != nil {
+			return err
 		}
 	}
-	if createTables != 1 {
-		return fmt.Errorf("snapshot must contain exactly one CREATE TABLE for %q, got %d", table, createTables)
+	if v.createTables != 1 {
+		return fmt.Errorf("snapshot must contain exactly one CREATE TABLE for %q, got %d", table, v.createTables)
+	}
+	if wholeDb {
+		// A trigger-bearing table's script must be self-contained
+		// for its own triggers: every function it defines is run
+		// by one of its triggers, and every trigger runs a function
+		// defined in the same script.
+		for name := range v.functions {
+			if !v.triggerFunctions[name] {
+				return fmt.Errorf("snapshot function %q is not executed by any trigger on %q", name, table)
+			}
+		}
+		for exec := range v.triggerFunctions {
+			if !v.functions[exec] {
+				return fmt.Errorf("snapshot trigger executes function %q that the same script does not define", exec)
+			}
+		}
 	}
 	return nil
+}
+
+// restoreScriptValidator accumulates the facts a whole script
+// must satisfy — one CREATE TABLE, and for the whole-database
+// format a closed function/trigger set — while validating one
+// statement at a time, so the per-statement rules stay out of
+// the enclosing function's complexity budget.
+type restoreScriptValidator struct {
+	table            string
+	wholeDb          bool
+	normalized       string
+	ownedSequences   map[string]bool
+	createTables     int
+	functions        map[string]bool
+	triggerFunctions map[string]bool
+}
+
+func (v *restoreScriptValidator) statement(raw *pg_query.RawStmt) error {
+	node := raw.GetStmt().GetNode()
+	switch stmt := node.(type) {
+	case *pg_query.Node_VariableSetStmt:
+		if !allowedDumpSet(stmt.VariableSetStmt.GetName()) {
+			return fmt.Errorf("snapshot contains unsupported SET %q", stmt.VariableSetStmt.GetName())
+		}
+	case *pg_query.Node_SelectStmt:
+		if normalizedStatement(v.normalized, raw) != "select pg_catalog.set_config('search_path', '', false)" {
+			return fmt.Errorf("snapshot contains a SELECT other than pg_dump's search_path guard")
+		}
+	case *pg_query.Node_CreateStmt:
+		v.createTables++
+		return validateCreateTable(stmt.CreateStmt, v.table)
+	case *pg_query.Node_AlterTableStmt:
+		return validateAlterTable(stmt.AlterTableStmt, v.table)
+	case *pg_query.Node_IndexStmt:
+		return validateSnapshotIndex(stmt.IndexStmt, v.table)
+	case *pg_query.Node_CreateSeqStmt:
+		return validateSnapshotCreateSequence(stmt.CreateSeqStmt, v.table, v.ownedSequences)
+	case *pg_query.Node_AlterSeqStmt:
+		return validateSnapshotAlterSequence(stmt.AlterSeqStmt, v.table)
+	case *pg_query.Node_CreateFunctionStmt:
+		name, err := validateSnapshotCreateFunction(stmt.CreateFunctionStmt, v.wholeDb)
+		if err != nil {
+			return err
+		}
+		v.functions[name] = true
+	case *pg_query.Node_CreateTrigStmt:
+		exec, err := validateSnapshotCreateTrigger(stmt.CreateTrigStmt, v.table, v.wholeDb)
+		if err != nil {
+			return err
+		}
+		v.triggerFunctions[exec] = true
+	default:
+		return fmt.Errorf("snapshot contains unsupported statement type %T; only self-contained table DDL is restorable", node)
+	}
+	return nil
+}
+
+func validateSnapshotIndex(stmt *pg_query.IndexStmt, table string) error {
+	if relationName(stmt.GetRelation()) != table || stmt.GetConcurrent() || stmt.GetIfNotExists() {
+		return fmt.Errorf("snapshot contains an index that is not a plain index on %q", table)
+	}
+	return nil
+}
+
+func validateSnapshotCreateSequence(stmt *pg_query.CreateSeqStmt, table string, ownedSequences map[string]bool) error {
+	if !ownedSequences[relationName(stmt.GetSequence())] || stmt.GetIfNotExists() {
+		return fmt.Errorf("snapshot sequence %q is not proven to be owned by %q", relationName(stmt.GetSequence()), table)
+	}
+	return nil
+}
+
+func validateSnapshotAlterSequence(stmt *pg_query.AlterSeqStmt, table string) error {
+	if !sequenceOwnedBy(stmt, table) || stmt.GetMissingOk() {
+		return fmt.Errorf("snapshot contains an ALTER SEQUENCE outside %q", table)
+	}
+	return nil
+}
+
+func validateSnapshotCreateFunction(stmt *pg_query.CreateFunctionStmt, wholeDb bool) (string, error) {
+	if !wholeDb {
+		return "", fmt.Errorf("snapshot contains a CREATE FUNCTION outside the whole-database recovery format")
+	}
+	name := qualifiedFuncName(stmt.GetFuncname())
+	if name == "" {
+		return "", fmt.Errorf("snapshot contains an unnamed function")
+	}
+	return name, nil
+}
+
+func validateSnapshotCreateTrigger(stmt *pg_query.CreateTrigStmt, table string, wholeDb bool) (string, error) {
+	if !wholeDb {
+		return "", fmt.Errorf("snapshot contains a CREATE TRIGGER outside the whole-database recovery format")
+	}
+	if stmt.GetIsconstraint() {
+		return "", fmt.Errorf("snapshot contains a constraint trigger; constraint triggers are internal and outside this recovery format")
+	}
+	if relationName(stmt.GetRelation()) != table {
+		return "", fmt.Errorf("snapshot trigger %q does not target %q", stmt.GetTrigname(), table)
+	}
+	exec := qualifiedFuncName(stmt.GetFuncname())
+	if exec == "" {
+		return "", fmt.Errorf("snapshot trigger %q has no execution function", stmt.GetTrigname())
+	}
+	return exec, nil
 }
 
 func validateCreateTable(stmt *pg_query.CreateStmt, table string) error {

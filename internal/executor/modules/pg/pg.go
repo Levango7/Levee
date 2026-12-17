@@ -57,6 +57,17 @@
 //     byte comparison. It never overwrites an existing database, and
 //     DROP DATABASE is not invertible here (SR-06 stays fail-closed).
 //
+//   - schema_snapshot_full_db: the whole-database full-DML baseline,
+//     for the one case the per-table full snapshot cannot cover — a
+//     table with a user trigger, whose function can write to an
+//     arbitrary relation. It captures every ordinary table's
+//     before-image in one wrapped set; the matching restore (through
+//     schema_restore, which detects the wrapped format) returns every
+//     table to baseline in one transaction with user triggers
+//     suppressed, after verifying the set still covers every live
+//     ordinary table. It is the faithful escalation: nothing a
+//     trigger wrote is left stale.
+//
 // Credentials: the module NEVER accepts a password argument. The design's
 // security note is that credentials do not travel on a command line, and the
 // only way to honour that over a shell channel is to let the target's own
@@ -94,7 +105,7 @@ func (Module) Name() string { return "pg" }
 
 // Actions lists the verbs this module supports.
 func (Module) Actions() []string {
-	return []string{"query", "schema_snapshot", "schema_snapshot_ddl", "schema_snapshot_full", "schema_restore", "schema_undo", "schema_undo_apply", "schema_snapshot_db", "schema_restore_db", "preflight"}
+	return []string{"query", "schema_snapshot", "schema_snapshot_ddl", "schema_snapshot_full", "schema_restore", "schema_undo", "schema_undo_apply", "schema_snapshot_db", "schema_restore_db", "schema_snapshot_full_db", "preflight"}
 }
 
 // Idempotent reports whether the module declares itself idempotent. It answers
@@ -125,6 +136,8 @@ func (m *Module) Execute(ctx context.Context, action string, input executor.Modu
 		return m.schemaSnapshotDB(ctx, input)
 	case "schema_restore_db":
 		return m.schemaRestoreDB(ctx, input)
+	case "schema_snapshot_full_db":
+		return m.schemaSnapshotFullDB(ctx, input)
 	case "preflight":
 		return m.preflight(ctx, input)
 	default:

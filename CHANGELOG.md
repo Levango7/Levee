@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 恢复（D-5 PG 第十五刀：整库 full-DML 基线，覆盖带用户触发器的表）
+
+- 新增 `pg.schema_snapshot_full_db`：把连接库的**全部普通表**捕获为一份整库 full-DML 基线（包装格式 `levee.pg.fulldb/v1`，`{format, database, tables[], sha256}`，`tables[]` 元素为逐表 `levee.pg.full/v1` manifest 原文）。这是按表路径无法覆盖的场景——带用户触发器的表，其函数可写任意关系且写集不可静态判定，按表捕获/恢复维持拒绝；整库路径通过捕获每张表 before-image 并在恢复时把全部关系一次性回到基线来忠实回滚。
+- `pg.schema_restore` 接收整库包装清单（`snapshot` 参数）：解码、SHA-256 与成员校验离线完成；覆盖率守卫要求清单覆盖当前库每一张普通表（捕获后新建的表拒绝，防止触发器写入未捕获关系）；恢复在单次 psql 运行内以 `SET session_replication_role = replica` 抑制用户触发器、结尾复位为 `origin`（pg_dump 恢复惯例，会话级、不留持久改动），仅整库路径启用，按表与级联闭包路径行为不变。
+- 守卫：拒绝 `password` 参数；分区表存在、库为空、普通表数超 `maxDbFullSetSize`（256）、包装负载超 64 MiB 一律 fail-closed。
+- 动作计数 34 → 35；`internal/dsl` 类型签名、`docs/compatibility-matrix.json`、`internal/targetcap/probe.go`、CLI/兼容矩阵文档计数同步；docgen 计数再生成。
+- 测试：`internal/executor/modules/pg` 脚本化单测（捕获含触发器表、分区/空库/超限拒绝、恢复触发器抑制包装、捕获后新表拒绝、库名不匹配与篡改清单离线拒绝、按表路径不抑制触发器）；真实回放 `scripts/replay_pg_schema.py --suite pg-fulldb`（`TestRealPostgresFullDbReplay`，`REAL_PG_FULLDB_REPLAY PASS`）。
+- 文档：`docs/pg-schema-restore-2026-11.md` 新增 §14。
+
 ### 测试（活进程 mTLS 轮换演练）
 
 - 新增 `scripts/drill/mtls_rotation_lab.py` 与手动/PR workflow `mtls-rotation-lab`：用 OpenSSL 生成服务端 root CA 与两个独立客户端 CA，启动真实 `levee serve`（HTTPS + `VerifyClientCertIfGiven`），验证旧 CA→旧+新→新 CA 的活进程轮换，以及原子替换服务端证书后同一监听器的 serial 变化与 `/healthz` 200。

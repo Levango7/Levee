@@ -607,6 +607,16 @@ var actionSignatures = map[string]map[string]Type{
 		"port":     TypeString{},
 		"user":     TypeString{},
 	},
+	// D-5 whole-database full-DML baseline: captures every
+	// ordinary table's before-image for the user-trigger case the
+	// per-table full snapshot refuses. Restored through
+	// pg.schema_restore, which detects the wrapped format.
+	"pg.schema_snapshot_full_db": {
+		"database": TypeString{},
+		"host":     TypeString{},
+		"port":     TypeString{},
+		"user":     TypeString{},
+	},
 	"pg.preflight": {
 		"tables":   TypeList{ElementType: TypeString{}},
 		"schema":   TypeString{},

@@ -2,10 +2,10 @@
 
 | 元信息项 | 内容 |
 | --- | --- |
-| 范围 | `pg.schema_snapshot_ddl`、`pg.schema_snapshot_full`、`pg.schema_restore`、`pg.schema_undo`、`pg.schema_undo_apply`、rollback snapshotter 接线 |
+| 范围 | `pg.schema_snapshot_ddl`、`pg.schema_snapshot_full`、`pg.schema_snapshot_full_db`、`pg.schema_restore`、`pg.schema_undo`、`pg.schema_undo_apply`、rollback snapshotter 接线 |
 | 目标 | 用独立、严格校验的版本化格式恢复整表 DDL/行基线，并证明真实 PostgreSQL 可回放 |
 | 实测环境 | PostgreSQL 16.15、真实 SSH channel、一次性隔离容器 |
-| 边界 | 整表基线恢复，不是通用 undo 或库级一致性快照；现存表仅允许显式纯 DML 恢复，不含生产 HA 证明 |
+| 边界 | 整表与整库基线恢复，不是通用 undo 或库级一致性快照；现存表仅允许显式纯 DML 恢复，不含生产 HA 证明 |
 
 ## 1. 快照格式
 
@@ -42,7 +42,7 @@
 
 - 继承、视图、库级 DDL，以及自定义 IDENTITY 序列选项。表组只覆盖组内 FK，不声称库级一致性；分区树按 §9 整体处理，不拆分到表组。
 - schema-only 路径本身不覆盖或修补仍存在的表：`pg.schema_restore` 仅在关系缺失时重建。现存表的列/索引/约束/拥有序列增删、列非空与默认值修改、序列所有权附着/分离、序列选项修改（INCREMENT/MINVALUE/MAXVALUE/CACHE/CYCLE，START WITH 除外）、触发器定义增删由 `pg.schema_undo_apply` 用前后快照生成的逆变换就地回滚（见 §10、§13）；列类型/约束/序列/所有权/触发器**重定义**、触发器函数增删/重定义、序列 START WITH 改动、复合 ALTER、分区改动仍拒绝，必须人工或用显式 rollback steps 处理。**列重命名同样拒绝**：前后快照只存最终列名，无法把「重命名」与「删一列加一同定义列」区分开，逆变换若猜成 DROP+ADD 会销毁被重命名列的数据，故生成器对定义签名相同而列名不同的前后列判为 probable rename 并 fail-closed 拒绝。
-- 带用户触发器的 full DML 恢复：触发器函数可写任意关系，其写集不可静态判定，捕获和恢复执行前均拒绝。入向 CASCADE/SET NULL/SET DEFAULT 副作用不再整表拒绝，而是按传递闭包捕获（见 §7.1）。
+- 带用户触发器的 full DML 恢复：触发器函数可写任意关系，其写集不可静态判定，**按表路径**的捕获和恢复执行前均拒绝。入向 CASCADE/SET NULL/SET DEFAULT 副作用不再整表拒绝，而是按传递闭包捕获（见 §7.1）。**整库路径**（§14）通过捕获每一张普通表的 before-image 并在恢复时抑制用户触发器，使带触发器的表也可忠实回滚——这是唯一覆盖触发器写任意关系的安全方式。
 - 不支持的形态不是“尽力恢复”，而是捕获/恢复失败并保留人工处理入口。
 
 ## 5. 真实回放证据
@@ -178,3 +178,16 @@ snapshotter 对纯 INSERT/UPDATE/DELETE 自动捕获 full payload 并开启该�
 - **动作面不变**：复用 `pg.schema_undo`/`pg.schema_undo_apply`，无新动作，计数不变；`schema_undo_apply` 仍只执行生成器输出，不接受作者自带 SQL。full DML 恢复的用户触发器/入向级联拒绝（§4、§7）与本切片独立，不受影响。
 
 定向单测覆盖：触发器新增→DROP、触发器删除→重建（函数同定义存在）、触发器重定义→拒绝、函数被删除→拒绝重建、函数被改动→拒绝重建、约束触发器→拒绝、未命名触发器→拒绝、DROP TRIGGER 先于 DROP CONSTRAINT、CREATE TRIGGER 后于表重建、函数名解析（`FUNCTION`/`PROCEDURE`、带/不带 schema、缺参数形态）、触发器无变化→空输出、`schema_undo` 动作纯计算。
+
+## 14. 2026-12-18 整库 full-DML 基线：带用户触发器的表
+
+按表路径对带用户触发器的表 fail-closed（§4），因为触发器函数可写任意关系且该写集不可静态判定。但整库场景下唯一忠实的方式不是拒绝，而是**捕获每一张普通表的 before-image 并在恢复时把全部关系一次性回到基线**——这样任何触发器写入的关系本身也在恢复集内。本切片补上这条整库路径。
+
+- **新动作**：`pg.schema_snapshot_full_db`（捕获连接库的**全部普通表**为一份整库 full-DML 基线）。`pg.schema_restore` 通过 `snapshot` 参数接收整库包装清单（`levee.pg.fulldb/v1`），无需新恢复动作。
+- **包装格式**：`levee.pg.fulldb/v1`，`{format, database, tables[], sha256}`，`tables[]` 的每个元素是一张表的 `levee.pg.full/v1` manifest 原文（逐表独立校验），`sha256` 覆盖 newline 连接的表清单。64 MiB 上限，`DisallowUnknownFields` 严格解码。
+- **捕获守卫**：拒绝 `password` 参数；解析当前库名并校验标识符；库内存在**分区表**则整库拒绝（分区树归 §9 专用清单路径）；普通表数为 0 或超过 `maxDbFullSetSize`（256）拒绝；逐表 `pg_dump --schema-only` + `--data-only` 捕获并复用 full manifest 编码。**不**做用户触发器检查——这正是本路径存在的目的。
+- **恢复守卫**：解析当前库名、包装清单严格解码（离线，SHA-256 + 成员均为 full manifest）；覆盖率校验要求包装清单覆盖**当前库每一张普通表**——捕获后新建的表不在基线内，触发器可能已写入它，故拒绝而非静默跳过。恢复走共享的多表 set 恢复（`maxDbFullSetSize` 上限、deferredConstraintNames 丢出向 FK、`BEGIN → DELETE → INSERT → COMMIT` 重加约束、字母序）。
+- **触发器抑制**：恢复脚本在单次 psql 运行内以 `SET session_replication_role = replica;` 开头、`SET session_replication_role = origin;` 结尾（pg_dump 恢复惯例），使 AFTER 触发器在基线重放期间不触发；会话级设置只作用于本事务，失败即回滚且会话关闭，不留下持久改动。**仅整库路径**启用；按表路径与级联闭包路径维持原拒绝行为。
+- **动作计数**：34 → 35（`probe.go` 把 `pg.schema_snapshot_full_db` 归入 pg_dump 支持组）。
+
+真实回放（`scripts/replay_pg_schema.py --suite pg-fulldb`，`TestRealPostgresFullDbReplay`）覆盖：分区表存在时整库捕获拒绝；建 3 张表（含 `fulldb_main` 的 AFTER INSERT 触发器写入 `fulldb_audit`），按表 `schema_snapshot_full` 仍拒绝触发器表而 `schema_snapshot_full_db` 成功捕获 3 张表；DML（INSERT+UPDATE）真实触发触发器（audit 计数 3）；`schema_restore`（`snapshot` + `allow_existing`）把全部表回到基线 `2|2|other`（`fulldb_audit` 回到捕获时的 2 行基线，变异阶段触发写入的第 3 行被移除）；捕获后新建 `fulldb_late` → 覆盖率拒绝；重算校验和的篡改包装清单在离线校验阶段拒绝（仅数据库名解析一次只读查询触达服务端，零变更）。最终日志 `REAL_PG_FULLDB_REPLAY PASS`；容器与临时密钥自动清理。
