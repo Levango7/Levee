@@ -22,6 +22,10 @@ type schemaPartitionOptions struct {
 	deferCrossTable   bool
 	deferSelfForeign  bool
 	crossTableTargets map[string]bool
+	// wholeDb admits CREATE FUNCTION and CREATE TRIGGER
+	// statements bounded to the snapshotted table, for the
+	// whole-database full-DML baseline (§14).
+	wholeDb bool
 }
 
 // validateSchemaRestoreScript keeps the original single-table contract. A
@@ -39,38 +43,58 @@ func validateSchemaRestoreScriptCapture(batch, table string) error {
 	return err
 }
 
-func splitSchemaRestoreSetScript(batch, table string, targets map[string]bool) (string, []string, error) {
-	return partitionSchemaRestoreScript(batch, table, schemaPartitionOptions{
-		allowCrossTable: true, deferCrossTable: true, crossTableTargets: targets,
-	})
+// validateWholeDbSchemaRestoreScriptCapture is the whole-database
+// variant of the capture validator: it additionally accepts the
+// CREATE FUNCTION and CREATE TRIGGER statements a trigger-bearing
+// table's pg_dump output contains, bounded to that table.
+func validateWholeDbSchemaRestoreScriptCapture(batch, table string) error {
+	_, _, err := partitionSchemaRestoreScript(batch, table, schemaPartitionOptions{allowCrossTable: true, wholeDb: true})
+	return err
 }
 
-func partitionSchemaRestoreScript(batch, table string, options schemaPartitionOptions) (string, []string, error) {
-	normalized, err := normalizePgDumpMeta(batch)
+func splitSchemaRestoreSetScript(batch, table string, targets map[string]bool) (string, []string, error) {
+	base, deferred, err := partitionSchemaRestoreScript(batch, table, schemaPartitionOptions{
+		allowCrossTable: true, deferCrossTable: true, crossTableTargets: targets,
+	})
 	if err != nil {
 		return "", nil, err
 	}
+	return joinBaseStatements(base), deferred, nil
+}
+
+func joinBaseStatements(base []string) string {
+	if len(base) == 0 {
+		return ""
+	}
+	return strings.Join(base, ";\n") + ";"
+}
+
+func partitionSchemaRestoreScript(batch, table string, options schemaPartitionOptions) ([]string, []string, error) {
+	normalized, err := normalizePgDumpMeta(batch)
+	if err != nil {
+		return nil, nil, err
+	}
 	tree, err := pg_query.Parse(normalized)
 	if err != nil {
-		return "", nil, fmt.Errorf("snapshot DDL is not fully readable PostgreSQL: %w", err)
+		return nil, nil, fmt.Errorf("snapshot DDL is not fully readable PostgreSQL: %w", err)
 	}
 	base := make([]string, 0)
 	deferred := make([]string, 0)
 	for _, raw := range tree.GetStmts() {
 		reference, err := crossTableReference(raw, table, options)
 		if err != nil {
-			return "", nil, err
+			return nil, nil, err
 		}
 		text, err := rawStatementText(normalized, raw)
 		if err != nil {
-			return "", nil, err
+			return nil, nil, err
 		}
 		if reference != "" {
 			if !options.allowCrossTable {
-				return "", nil, fmt.Errorf("cross-table foreign key on %q requires a snapshot set, not single-table restore", table)
+				return nil, nil, fmt.Errorf("cross-table foreign key on %q requires a snapshot set, not single-table restore", table)
 			}
 			if options.crossTableTargets != nil && !options.crossTableTargets[reference] {
-				return "", nil, fmt.Errorf("foreign key target %q is outside the snapshot set", reference)
+				return nil, nil, fmt.Errorf("foreign key target %q is outside the snapshot set", reference)
 			}
 			if options.deferCrossTable {
 				deferred = append(deferred, text)
@@ -79,14 +103,10 @@ func partitionSchemaRestoreScript(batch, table string, options schemaPartitionOp
 		}
 		base = append(base, text)
 	}
-	baseBatch := strings.Join(base, ";\n")
-	if len(base) > 0 {
-		baseBatch += ";"
+	if err := validateSelfContainedSchemaRestoreScript(joinBaseStatements(base), table, options.wholeDb); err != nil {
+		return nil, nil, err
 	}
-	if err := validateSelfContainedSchemaRestoreScript(baseBatch, table); err != nil {
-		return "", nil, err
-	}
-	return baseBatch, deferred, nil
+	return base, deferred, nil
 }
 
 func shouldDeferForeign(reference, table string, options schemaPartitionOptions) bool {

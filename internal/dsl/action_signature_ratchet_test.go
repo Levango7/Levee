@@ -122,7 +122,7 @@ func TestDatabaseModuleActionsAreTyped(t *testing.T) {
 	signatures := dsl.ActionSignatures()
 	for _, key := range []string{
 		"mysql.query", "mysql.pt_osc", "mysql.replica_switch", "mysql.schema_snapshot", "mysql.preflight",
-		"pg.query", "pg.schema_snapshot", "pg.schema_snapshot_ddl", "pg.schema_snapshot_full", "pg.schema_restore", "pg.schema_snapshot_db", "pg.schema_restore_db", "pg.preflight",
+		"pg.query", "pg.schema_snapshot", "pg.schema_snapshot_ddl", "pg.schema_snapshot_full", "pg.schema_restore", "pg.schema_snapshot_db", "pg.schema_restore_db", "pg.schema_snapshot_full_db", "pg.preflight",
 	} {
 		_, typed := signatures[key]
 		assert.True(t, typed,

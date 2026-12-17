@@ -63,7 +63,7 @@ func (m *Module) schemaSnapshotFull(ctx context.Context, input executor.ModuleIn
 	if err != nil {
 		return nil, fmt.Errorf("pg.schema_snapshot_full: %w", err)
 	}
-	manifest, err := encodeFullSnapshot(header.Table, header.DDL, rows, cascade)
+	manifest, err := encodeFullSnapshot(header.Table, header.DDL, rows, cascade, false)
 	if err != nil {
 		return nil, fmt.Errorf("pg.schema_snapshot_full: %w", err)
 	}
@@ -201,10 +201,14 @@ func checkFullSnapshotSideEffectsInSet(ctx context.Context, ch channel.Channel, 
 	return nil
 }
 
-func encodeFullSnapshot(table, ddl, rows string, cascadeChildren []string) (string, error) {
+func encodeFullSnapshot(table, ddl, rows string, cascadeChildren []string, wholeDb bool) (string, error) {
 	ddl = strings.TrimSpace(ddl) + "\n"
 	rows = strings.TrimSpace(rows) + "\n"
-	if err := validateSchemaRestoreScriptCapture(ddl, table); err != nil {
+	if wholeDb {
+		if err := validateWholeDbSchemaRestoreScriptCapture(ddl, table); err != nil {
+			return "", err
+		}
+	} else if err := validateSchemaRestoreScriptCapture(ddl, table); err != nil {
 		return "", err
 	}
 	if err := validateFullRows(rows, table, ddl); err != nil {
@@ -222,7 +226,7 @@ func encodeFullSnapshot(table, ddl, rows string, cascadeChildren []string) (stri
 	return string(data), nil
 }
 
-func decodeFullSnapshot(raw, requestedTable string) (*fullSnapshot, error) {
+func decodeFullSnapshot(raw, requestedTable string, wholeDb bool) (*fullSnapshot, error) {
 	if len(raw) == 0 || len(raw) > maxSchemaSnapshotLen {
 		return nil, fmt.Errorf("full snapshot must be non-empty and no larger than %d bytes", maxSchemaSnapshotLen)
 	}
@@ -252,7 +256,11 @@ func decodeFullSnapshot(raw, requestedTable string) (*fullSnapshot, error) {
 	if subtle.ConstantTimeCompare(got, want[:]) != 1 {
 		return nil, fmt.Errorf("full snapshot SHA-256 mismatch: payload changed after capture")
 	}
-	if err := validateSchemaRestoreScriptCapture(manifest.DDL, manifest.Table); err != nil {
+	if wholeDb {
+		if err := validateWholeDbSchemaRestoreScriptCapture(manifest.DDL, manifest.Table); err != nil {
+			return nil, err
+		}
+	} else if err := validateSchemaRestoreScriptCapture(manifest.DDL, manifest.Table); err != nil {
 		return nil, err
 	}
 	if err := validateFullRows(manifest.Rows, manifest.Table, manifest.DDL); err != nil {
@@ -419,25 +427,60 @@ type fullSnapshotEntry struct {
 	existing bool
 }
 
+// fullSetSideEffectGuard is the restore-side safety check applied
+// to every table that already exists. The per-table path refuses
+// user triggers and requires the live cascade closure inside the
+// set; the whole-database path instead requires the set to cover
+// every live ordinary table, which makes user triggers safe
+// because any relation a trigger could write is itself restored.
+type fullSetSideEffectGuard func(ctx context.Context, ch channel.Channel, conn pgConn, table string, targets map[string]bool) error
+
+// fullSetRestoreOptions parameterizes the shared full-snapshot-set
+// restore so the per-table and whole-database paths differ only in
+// their bound, their side-effect guard and whether user triggers
+// are suppressed while the baseline is replayed.
+type fullSetRestoreOptions struct {
+	maxTables        int
+	guard            fullSetSideEffectGuard
+	suppressTriggers bool
+	wholeDb          bool
+}
+
 func (m *Module) schemaRestoreFullSet(ctx context.Context, input executor.ModuleInput, raws []string) (*executor.ModuleOutput, error) {
-	if len(raws) == 0 || len(raws) > maxSchemaSnapshotSetSize {
-		return nil, fmt.Errorf("pg.schema_restore: full snapshot set must contain 1..%d tables", maxSchemaSnapshotSetSize)
+	return m.schemaRestoreFullSetGuarded(ctx, input, raws, fullSetRestoreOptions{
+		maxTables: maxSchemaSnapshotSetSize,
+		guard:     checkFullSnapshotSideEffectsInSet,
+	})
+}
+
+func (m *Module) schemaRestoreFullSetGuarded(ctx context.Context, input executor.ModuleInput, raws []string, opts fullSetRestoreOptions) (*executor.ModuleOutput, error) {
+	if len(raws) == 0 || len(raws) > opts.maxTables {
+		return nil, fmt.Errorf("pg.schema_restore: full snapshot set must contain 1..%d tables", opts.maxTables)
 	}
 	if err := refuseSnapshotPassword(input.Args, "pg.schema_restore"); err != nil {
 		return nil, err
 	}
-	entries, targets, err := decodeFullSnapshotEntries(raws)
+	entries, targets, err := decodeFullSnapshotEntries(raws, opts.wholeDb)
 	if err != nil {
 		return nil, err
 	}
 	allowExisting, _ := input.Args["allow_existing"].(bool)
 	conn := connFromArgs(input)
-	if err := checkFullSnapshotRelations(ctx, input.Channel, conn, entries, targets, allowExisting); err != nil {
+	if err := checkFullSnapshotRelations(ctx, input.Channel, conn, entries, targets, allowExisting, opts.guard, opts.wholeDb); err != nil {
 		return nil, err
 	}
 	script, err := buildFullRestoreScript(entries, targets)
 	if err != nil {
 		return nil, err
+	}
+	if opts.suppressTriggers {
+		// Replay the baseline with user triggers suppressed so an
+		// AFTER trigger cannot write into a relation that has
+		// already been restored. The setting is scoped to this
+		// single psql run and reset afterwards; a failed run exits
+		// before the reset and the session closes, so nothing
+		// persists.
+		script = "SET session_replication_role = replica;\n" + script + "SET session_replication_role = origin;\n"
 	}
 	out, err := runPsql(ctx, input.Channel, conn, script)
 	if err != nil {
@@ -446,7 +489,7 @@ func (m *Module) schemaRestoreFullSet(ctx context.Context, input executor.Module
 	if out.ExitCode != 0 {
 		return out, fmt.Errorf("pg.schema_restore: apply full snapshot set failed: %s", strings.TrimSpace(out.Stderr))
 	}
-	if err := verifyFullSnapshotEntries(ctx, input.Channel, conn, entries); err != nil {
+	if err := verifyFullSnapshotEntries(ctx, input.Channel, conn, entries, opts.wholeDb); err != nil {
 		return nil, err
 	}
 	out.Stdout = rawSetForOutput(raws)
@@ -454,10 +497,14 @@ func (m *Module) schemaRestoreFullSet(ctx context.Context, input executor.Module
 	return out, nil
 }
 
-func decodeFullSnapshotEntries(raws []string) ([]fullSnapshotEntry, map[string]bool, error) {
+func decodeFullSnapshotEntries(raws []string, wholeDb bool) ([]fullSnapshotEntry, map[string]bool, error) {
 	entries := make([]fullSnapshotEntry, 0, len(raws))
 	targets := make(map[string]bool, len(raws))
 	seen := make(map[string]bool, len(raws))
+	// wholeDb dedupes statements already emitted by an earlier
+	// entry, so a trigger function shared by several tables is
+	// created once instead of failing on a duplicate CREATE.
+	seenStmts := map[string]bool{}
 	for _, raw := range raws {
 		var header struct {
 			Table string `json:"table"`
@@ -473,7 +520,7 @@ func decodeFullSnapshotEntries(raws []string) ([]fullSnapshotEntry, map[string]b
 			return nil, nil, fmt.Errorf("pg.schema_restore: duplicate table %q in full snapshot set", header.Table)
 		}
 		seen[header.Table] = true
-		manifest, err := decodeFullSnapshot(raw, header.Table)
+		manifest, err := decodeFullSnapshot(raw, header.Table, wholeDb)
 		if err != nil {
 			return nil, nil, fmt.Errorf("pg.schema_restore: %w", err)
 		}
@@ -483,12 +530,23 @@ func decodeFullSnapshotEntries(raws []string) ([]fullSnapshotEntry, map[string]b
 	sort.Slice(entries, func(i, j int) bool { return entries[i].manifest.Table < entries[j].manifest.Table })
 	for i := range entries {
 		base, deferred, err := partitionSchemaRestoreScript(entries[i].manifest.DDL, entries[i].manifest.Table, schemaPartitionOptions{
-			allowCrossTable: true, deferCrossTable: true, deferSelfForeign: true, crossTableTargets: targets,
+			allowCrossTable: true, deferCrossTable: true, deferSelfForeign: true, crossTableTargets: targets, wholeDb: wholeDb,
 		})
 		if err != nil {
 			return nil, nil, fmt.Errorf("pg.schema_restore: %w", err)
 		}
-		entries[i].base = base
+		if wholeDb {
+			deduped := make([]string, 0, len(base))
+			for _, text := range base {
+				if seenStmts[text] {
+					continue
+				}
+				seenStmts[text] = true
+				deduped = append(deduped, text)
+			}
+			base = deduped
+		}
+		entries[i].base = joinBaseStatements(base)
 		entries[i].deferred = deferred
 	}
 	for i := range entries {
@@ -501,7 +559,7 @@ func decodeFullSnapshotEntries(raws []string) ([]fullSnapshotEntry, map[string]b
 	return entries, targets, nil
 }
 
-func checkFullSnapshotRelations(ctx context.Context, ch channel.Channel, conn pgConn, entries []fullSnapshotEntry, targets map[string]bool, allowExisting bool) error {
+func checkFullSnapshotRelations(ctx context.Context, ch channel.Channel, conn pgConn, entries []fullSnapshotEntry, targets map[string]bool, allowExisting bool, guard fullSetSideEffectGuard, wholeDb bool) error {
 	for i := range entries {
 		probe, err := runPsqlRead(ctx, ch, conn,
 			"SELECT COALESCE(to_regclass("+quoteLiteral(regclassLiteral(entries[i].manifest.Table, ""))+")::text, '')")
@@ -516,14 +574,19 @@ func checkFullSnapshotRelations(ctx context.Context, ch channel.Channel, conn pg
 			return fmt.Errorf("pg.schema_restore: relation %q already exists; refusing to overwrite it", entries[i].manifest.Table)
 		}
 		if entries[i].existing {
-			_, currentDDL, err := captureSchemaDDL(ctx, ch, conn, entries[i].manifest.Table)
+			var currentDDL string
+			if wholeDb {
+				currentDDL, err = captureWholeDbSchemaDDL(ctx, ch, conn, entries[i].manifest.Table)
+			} else {
+				_, currentDDL, err = captureSchemaDDL(ctx, ch, conn, entries[i].manifest.Table)
+			}
 			if err != nil {
 				return fmt.Errorf("pg.schema_restore: current schema check failed for %q: %w", entries[i].manifest.Table, err)
 			}
 			if currentDDL != entries[i].manifest.DDL {
 				return fmt.Errorf("pg.schema_restore: current schema of %q differs from the baseline; refusing to replace rows", entries[i].manifest.Table)
 			}
-			if err := checkFullSnapshotSideEffectsInSet(ctx, ch, conn, entries[i].manifest.Table, targets); err != nil {
+			if err := guard(ctx, ch, conn, entries[i].manifest.Table, targets); err != nil {
 				return fmt.Errorf("pg.schema_restore: %w", err)
 			}
 		}
@@ -571,9 +634,15 @@ func buildFullRestoreScript(entries []fullSnapshotEntry, targets map[string]bool
 	return script.String(), nil
 }
 
-func verifyFullSnapshotEntries(ctx context.Context, ch channel.Channel, conn pgConn, entries []fullSnapshotEntry) error {
+func verifyFullSnapshotEntries(ctx context.Context, ch channel.Channel, conn pgConn, entries []fullSnapshotEntry, wholeDb bool) error {
 	for _, entry := range entries {
-		_, restoredDDL, err := captureSchemaDDL(ctx, ch, conn, entry.manifest.Table)
+		var restoredDDL string
+		var err error
+		if wholeDb {
+			restoredDDL, err = captureWholeDbSchemaDDL(ctx, ch, conn, entry.manifest.Table)
+		} else {
+			_, restoredDDL, err = captureSchemaDDL(ctx, ch, conn, entry.manifest.Table)
+		}
 		if err != nil {
 			return fmt.Errorf("pg.schema_restore: schema verification failed for %q: %w", entry.manifest.Table, err)
 		}

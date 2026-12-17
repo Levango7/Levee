@@ -17,6 +17,13 @@ func (m *Module) schemaRestore(ctx context.Context, input executor.ModuleInput) 
 	if rawSet, ok := stringOk(input.Args, "snapshots"); ok && strings.TrimSpace(rawSet) != "" {
 		return m.schemaRestoreSet(ctx, input, rawSet)
 	}
+	raw, err := stringArg(input.Args, "snapshot")
+	if err != nil {
+		return nil, fmt.Errorf("pg.schema_restore: %w", err)
+	}
+	if isFullDbSnapshotManifest(raw) {
+		return m.schemaRestoreFullDB(ctx, input, raw)
+	}
 	tableArg, err := stringArg(input.Args, "table")
 	if err != nil {
 		return nil, fmt.Errorf("pg.schema_restore: %w", err)
@@ -24,10 +31,6 @@ func (m *Module) schemaRestore(ctx context.Context, input executor.ModuleInput) 
 	tables, err := sqlguard.TableList(map[string]any{"tables": []any{tableArg}}, "tables")
 	if err != nil || len(tables) != 1 {
 		return nil, fmt.Errorf("pg.schema_restore: exactly one valid table is required")
-	}
-	raw, err := stringArg(input.Args, "snapshot")
-	if err != nil {
-		return nil, fmt.Errorf("pg.schema_restore: %w", err)
 	}
 	if isFullSnapshotManifest(raw) {
 		return m.schemaRestoreFullSet(ctx, input, []string{raw})

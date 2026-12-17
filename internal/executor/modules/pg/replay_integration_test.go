@@ -507,7 +507,7 @@ func TestRealPostgresCascadeClosureReplay(t *testing.T) {
 	transport, err := sshchannel.NewChannel(target, &sshchannel.Config{
 		StrictHostCheck: true,
 		KnownHostsPath:  knownHosts,
-		ConnectTimeout: 10 * time.Second,
+		ConnectTimeout:  10 * time.Second,
 	})
 	require.NoError(t, err)
 	require.NoError(t, transport.Connect(ctx))
@@ -840,4 +840,167 @@ func TestRealPostgresHAReplay(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "already exists")
 	t.Log("REAL_PG_HA_REPLAY PASS: primary+standby capture, read-only standby refusal, DROP DATABASE streamed, failover promote, restore on promoted node, catalog checks, existing-database refusal")
+}
+
+// TestRealPostgresFullDbReplay proves the whole-database full-DML
+// baseline on a live server: a table with a user trigger — which
+// the per-table full snapshot refuses — is captured together with
+// every other ordinary table, a DML change fires the trigger into
+// an audit table, and the whole-database restore returns every
+// table, including the trigger-written audit table, to baseline
+// with user triggers suppressed for the restore transaction.
+func TestRealPostgresFullDbReplay(t *testing.T) {
+	if os.Getenv("LEVEE_PG_REPLAY") != "1" {
+		t.Skip("run scripts/replay_pg_schema.py --suite pg-fulldb for the isolated real-server proof")
+	}
+	port, err := strconv.Atoi(os.Getenv("LEVEE_PG_REPLAY_PORT"))
+	require.NoError(t, err)
+	key := os.Getenv("LEVEE_PG_REPLAY_KEY")
+	knownHosts := os.Getenv("LEVEE_PG_REPLAY_KNOWN_HOSTS")
+	require.NotEmpty(t, key)
+	require.NotEmpty(t, knownHosts)
+
+	ctx := context.Background()
+	target := replayTarget{port: port, key: key}
+	transport, err := sshchannel.NewChannel(target, &sshchannel.Config{
+		StrictHostCheck: true,
+		KnownHostsPath:  knownHosts,
+		ConnectTimeout:  10 * time.Second,
+	})
+	require.NoError(t, err)
+	require.NoError(t, transport.Connect(ctx))
+	t.Cleanup(func() { _ = transport.Close() })
+	ch := &countingReplayChannel{Channel: transport}
+	conn := pgConn{Host: "127.0.0.1", Port: "5432", User: "postgres", Database: "postgres"}
+	input := func(args map[string]any) executor.ModuleInput {
+		args["database"] = "postgres"
+		return executor.ModuleInput{Args: args, Target: target, Channel: ch}
+	}
+
+	// A partitioned table must refuse the whole-database capture:
+	// partition trees are owned by the per-table partition manifest.
+	seedPart, err := runPsql(ctx, ch, conn, `CREATE TABLE public.fulldb_part (id integer, at timestamp without time zone) PARTITION BY RANGE (at);
+	CREATE TABLE public.fulldb_part_2026 PARTITION OF public.fulldb_part FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');`)
+	require.NoError(t, err)
+	require.Zero(t, seedPart.ExitCode, seedPart.Stderr)
+	_, err = New().Execute(ctx, "schema_snapshot_full_db", input(map[string]any{}))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "partitioned table")
+	dropPart, err := runPsql(ctx, ch, conn, "DROP TABLE public.fulldb_part")
+	require.NoError(t, err)
+	require.Zero(t, dropPart.ExitCode, dropPart.Stderr)
+
+	seed, err := runPsql(ctx, ch, conn, `CREATE TABLE public.fulldb_main (id integer PRIMARY KEY, note text);
+	CREATE TABLE public.fulldb_audit (id integer, action text);
+	CREATE TABLE public.fulldb_other (id integer PRIMARY KEY, note text);
+	CREATE FUNCTION public.fulldb_main_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+	BEGIN INSERT INTO public.fulldb_audit VALUES (NEW.id, 'insert'); RETURN NEW; END;
+	$$;
+	CREATE TRIGGER fulldb_main_write AFTER INSERT ON public.fulldb_main
+	FOR EACH ROW EXECUTE FUNCTION public.fulldb_main_audit();
+	INSERT INTO public.fulldb_main VALUES (1, 'one'), (2, 'two');
+	INSERT INTO public.fulldb_other VALUES (1, 'other');`)
+	require.NoError(t, err)
+	require.Zero(t, seed.ExitCode, seed.Stderr)
+
+	// The per-table full snapshot still refuses the trigger table.
+	_, err = New().Execute(ctx, "schema_snapshot_full", input(map[string]any{"tables": []any{"public.fulldb_main"}}))
+	require.Error(t, err)
+	assert.Contains(t, strings.ToLower(err.Error()), "trig")
+
+	// The whole-database capture succeeds despite the trigger, and
+	// carries every ordinary table in one wrapped manifest.
+	capture, err := New().Execute(ctx, "schema_snapshot_full_db", input(map[string]any{}))
+	require.NoError(t, err)
+	assert.False(t, capture.Changed, "capture is read-only")
+	manifest := capture.Stdout
+	assert.Contains(t, manifest, fullDbSnapshotFormat)
+	var header struct {
+		Format   string   `json:"format"`
+		Database string   `json:"database"`
+		Tables   []string `json:"tables"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(manifest), &header))
+	assert.Equal(t, "postgres", header.Database)
+	assert.Len(t, header.Tables, 3, "main + audit + other")
+	for _, tableManifest := range header.Tables {
+		assert.Contains(t, tableManifest, fullSnapshotFormat)
+	}
+	t.Logf("captured %d bytes of whole-database full evidence", len(manifest))
+
+	// A DML change that fires the trigger into the audit table.
+	mutate, err := runPsql(ctx, ch, conn, `INSERT INTO public.fulldb_main VALUES (3, 'three');
+	UPDATE public.fulldb_other SET note = 'changed' WHERE id = 1;`)
+	require.NoError(t, err)
+	require.Zero(t, mutate.ExitCode, mutate.Stderr)
+	fired, err := runPsqlRead(ctx, ch, conn, "SELECT count(*) FROM public.fulldb_audit")
+	require.NoError(t, err)
+	require.Zero(t, fired.ExitCode, fired.Stderr)
+	assert.Equal(t, "3", strings.TrimSpace(fired.Stdout), "the AFTER INSERT trigger fired for rows 1, 2 and 3")
+
+	// Restore returns every table, including the trigger-written
+	// audit table, to baseline with user triggers suppressed.
+	restored, err := New().Execute(ctx, "schema_restore", input(map[string]any{
+		"snapshot": manifest, "allow_existing": true,
+	}))
+	require.NoError(t, err)
+	assert.True(t, restored.Changed)
+	check, err := runPsqlRead(ctx, ch, conn, `SELECT
+		(SELECT count(*) FROM public.fulldb_main),
+		(SELECT count(*) FROM public.fulldb_audit),
+		(SELECT note FROM public.fulldb_other WHERE id = 1)`)
+	require.NoError(t, err)
+	require.Zero(t, check.ExitCode, check.Stderr)
+	assert.Equal(t, "2|2|other", strings.TrimSpace(check.Stdout), "rows rolled back, the trigger-written audit row from the mutation removed, other table restored")
+
+	// A table created after capture is outside the baseline, so the
+	// coverage guard must refuse rather than silently skip it.
+	late, err := runPsql(ctx, ch, conn, "CREATE TABLE public.fulldb_late (id integer PRIMARY KEY)")
+	require.NoError(t, err)
+	require.Zero(t, late.ExitCode, late.Stderr)
+	_, err = New().Execute(ctx, "schema_restore", input(map[string]any{
+		"snapshot": manifest, "allow_existing": true,
+	}))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "outside the snapshot set")
+	dropLate, err := runPsql(ctx, ch, conn, "DROP TABLE public.fulldb_late")
+	require.NoError(t, err)
+	require.Zero(t, dropLate.ExitCode, dropLate.Stderr)
+
+	// A re-checksummed malicious payload must fail offline before
+	// any command reaches PostgreSQL.
+	var tampered map[string]any
+	require.NoError(t, json.Unmarshal([]byte(manifest), &tampered))
+	tables := tampered["tables"].([]any)
+	first := tables[0].(string)
+	var firstManifest map[string]any
+	require.NoError(t, json.Unmarshal([]byte(first), &firstManifest))
+	firstManifest["ddl"] = firstManifest["ddl"].(string) + "\nDROP TABLE public.fulldb_main;\n"
+	sum := sha256.Sum256([]byte(firstManifest["ddl"].(string) + "\n" + firstManifest["rows"].(string)))
+	firstManifest["sha256"] = hex.EncodeToString(sum[:])
+	firstJSON, err := json.Marshal(firstManifest)
+	require.NoError(t, err)
+	tables[0] = string(firstJSON)
+	tampered["tables"] = tables
+	tamperedSum := sha256.Sum256([]byte(strings.Join(toStrings(tables), "\n")))
+	tampered["sha256"] = hex.EncodeToString(tamperedSum[:])
+	rawTampered, err := json.Marshal(tampered)
+	require.NoError(t, err)
+	before := ch.execs
+	_, err = New().Execute(ctx, "schema_restore", input(map[string]any{
+		"snapshot": string(rawTampered), "allow_existing": true,
+	}))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "outside the pg_dump restrict pair")
+	after := ch.execs
+	assert.Equal(t, before+1, after, "only the read-only database resolution may run")
+	t.Log("REAL_PG_FULLDB_REPLAY PASS: trigger-bearing table captured, whole-DB restore rolls back rows and trigger-written audit rows, coverage refusal for a post-capture table, tamper refusal")
+}
+
+func toStrings(any []any) []string {
+	out := make([]string, 0, len(any))
+	for _, v := range any {
+		out = append(out, v.(string))
+	}
+	return out
 }

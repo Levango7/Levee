@@ -154,7 +154,7 @@ def write_known_hosts(destination: Path, port: int) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--suite", choices=("pg-schema", "pg-db", "pg-ha", "pkg-alpine", "capabilities-alpine"), default="pg-schema")
+    parser.add_argument("--suite", choices=("pg-schema", "pg-db", "pg-ha", "pg-fulldb", "pkg-alpine", "capabilities-alpine"), default="pg-schema")
     args = parser.parse_args()
     require_tools()
     existing = subprocess.run(["docker", "inspect", CONTAINER], shell=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -212,6 +212,11 @@ def main() -> int:
                 command = [
                     "go", "test", "-tags=pgreplay", "./internal/executor/modules/pg",
                     "-run", "^TestRealPostgresHAReplay$", "-count=1", "-v",
+                ]
+            elif args.suite == "pg-fulldb":
+                command = [
+                    "go", "test", "-tags=pgreplay", "./internal/executor/modules/pg",
+                    "-run", "^TestRealPostgresFullDbReplay$", "-count=1", "-v",
                 ]
             else:
                 command = [
