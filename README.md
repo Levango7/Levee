@@ -294,11 +294,30 @@ levee/
 
 ## 开发
 
+前置条件：
+
+- **Go 1.26+**（`go.mod` 钉住 `go 1.26.12`）；`make lint` 另需 `golangci-lint` v2.13（与 CI 同一版本，版本漂移会静默改变门禁口径）。
+- **`-race` 需要 cgo**：`make test` 跑 `go test -race`，本机若报 `-race requires cgo` 先 `export CGO_ENABLED=1`。
+- **前端检查只在改 `web/` 时需要**：`make build` 编译的是已提交的 `internal/web/dist`，**不需要 node/npm**；只有改了前端源码才需先 `make web`（= `cd web && npm ci && npm run build`，会把产物刷进 `internal/web/dist`）。注意 `web/src` 必须是 LF 行尾（CRLF 会让 vite chunk hash 与 CI 不一致，`make web` 会前置拒绝）。
+- **PG-gated 测试**：`cluster` / `dispatch` / `takeover` / `backup` 等数据库腿在本地无 `LEVEE_PG_TEST_DSN` 时跳过（本地覆盖率为 0 属正常，CI integration 腿提供 DSN）。
+
 ```bash
 make lint      # 静态检查
-make test      # 单元测试
-make build     # 构建
+make test      # 单元测试（含 race + 覆盖率）
+make build     # 构建（无需 node/npm）
 make cross-build  # 跨平台编译
+
+make web       # 前端构建（仅改 web/ 时需要；npm ci + vite build）
+make test-integration  # PG 集成测试（需 LEVEE_PG_TEST_DSN 指向可达 PostgreSQL）
+make test-e2e  # e2e（tags=e2e）
+
+# 单包 / 单测 / 覆盖率
+go test ./internal/channel/local/            # 单包
+go test -run TestProbe ./internal/targetcap/ # 单测
+go test -cover ./internal/dispatch/          # 单包覆盖率
+
+# 真实 PostgreSQL 回放（需本地 PG 实例；脚本自带起栈/清理）
+python3 scripts/replay_pg_schema.py --suite pg-fulldb
 ```
 
 ## 版本
