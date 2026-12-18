@@ -119,7 +119,7 @@ npm audit --json --registry=https://registry.npmjs.org
 
 ### 8.2 SBOM
 
-`go list -m -json all` → CycloneDX 1.5，**159 个组件（不含主模块）**，落档 `G:\levee-vm\evidence\sbom-2026-11-20.json`。这是模块级 SBOM，**不是容器镜像层 SBOM**（后者仍由 CI 发布腿 trivy 承担）。
+`go list -m -json all` → CycloneDX 1.5，**159 个组件（不含主模块）**，落档 `E:\levee-vm\evidence\sbom-2026-11-20.json`。这是模块级 SBOM，**不是容器镜像层 SBOM**（后者仍由 CI 发布腿 trivy 承担）。
 
 ### 8.3 第三方渗透测试：渠道与预算摸底（公开资料，非正式报价）
 
