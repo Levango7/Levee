@@ -110,6 +110,7 @@ CREATE TABLE IF NOT EXISTS steps (
     started_at    DATETIME,
     completed_at  DATETIME,
     tenant_id     TEXT    NOT NULL DEFAULT '',      -- v6: mirrors runs.tenant_id
+    not_executed  INTEGER NOT NULL DEFAULT 0,       -- v16: refusal before target dispatch
     FOREIGN KEY (run_id)   REFERENCES runs    (id) ON DELETE CASCADE,
     FOREIGN KEY (batch_id) REFERENCES batches (id) ON DELETE CASCADE
 );

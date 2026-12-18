@@ -85,6 +85,11 @@ type Batch struct {
 
 // Step is a per-host step execution record. One Step corresponds to one
 // action executed on one host within one batch.
+//
+// NotExecuted is explicit pre-dispatch evidence: the module refused before it
+// could send any command to the target. Such a step is never compensation
+// evidence. ExitCode is nil for these rows because no process was started;
+// every dispatched failure carries an exit code.
 type Step struct {
 	ID          string     `json:"id"`
 	RunID       string     `json:"run_id"`
@@ -94,6 +99,7 @@ type Step struct {
 	Action      string     `json:"action"`
 	Status      string     `json:"status"`
 	ExitCode    *int       `json:"exit_code,omitempty"`
+	NotExecuted bool       `json:"not_executed,omitempty"`
 	Stdout      string     `json:"stdout"`
 	Stderr      string     `json:"stderr"`
 	DurationMs  int        `json:"duration_ms"`

@@ -657,10 +657,10 @@ func (s *SQLiteStore) CreateStep(ctx context.Context, step *Step) error {
 		return fmt.Errorf("state: create step: nil step")
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO steps
-		(id, run_id, batch_id, host, step_name, action, status, exit_code,
+		(id, run_id, batch_id, host, step_name, action, status, exit_code, not_executed,
 		 stdout, stderr, duration_ms, started_at, completed_at, tenant_id)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		step.ID, step.RunID, step.BatchID, step.Host, step.StepName, step.Action, step.Status, step.ExitCode,
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		step.ID, step.RunID, step.BatchID, step.Host, step.StepName, step.Action, step.Status, step.ExitCode, step.NotExecuted,
 		step.Stdout, step.Stderr, step.DurationMs, step.StartedAt, step.CompletedAt,
 		step.TenantID,
 	)
@@ -673,12 +673,12 @@ func (s *SQLiteStore) CreateStep(ctx context.Context, step *Step) error {
 // GetStep returns the step with the given id, or (nil, nil) if not found.
 func (s *SQLiteStore) GetStep(ctx context.Context, id string) (*Step, error) {
 	row := s.db.QueryRowContext(ctx, `SELECT
-		id, run_id, batch_id, host, step_name, action, status, exit_code,
+		id, run_id, batch_id, host, step_name, action, status, exit_code, not_executed,
 		stdout, stderr, duration_ms, started_at, completed_at, tenant_id
 		FROM steps WHERE id = ?`, id)
 	st := &Step{}
 	err := row.Scan(
-		&st.ID, &st.RunID, &st.BatchID, &st.Host, &st.StepName, &st.Action, &st.Status, &st.ExitCode,
+		&st.ID, &st.RunID, &st.BatchID, &st.Host, &st.StepName, &st.Action, &st.Status, &st.ExitCode, &st.NotExecuted,
 		&st.Stdout, &st.Stderr, &st.DurationMs, &st.StartedAt, &st.CompletedAt,
 		&st.TenantID,
 	)
@@ -697,10 +697,10 @@ func (s *SQLiteStore) UpdateStep(ctx context.Context, step *Step) error {
 		return fmt.Errorf("state: update step: nil step")
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE steps SET
-		run_id=?, batch_id=?, host=?, step_name=?, action=?, status=?, exit_code=?,
+		run_id=?, batch_id=?, host=?, step_name=?, action=?, status=?, exit_code=?, not_executed=?,
 		stdout=?, stderr=?, duration_ms=?, started_at=?, completed_at=?, tenant_id=?
 		WHERE id=?`,
-		step.RunID, step.BatchID, step.Host, step.StepName, step.Action, step.Status, step.ExitCode,
+		step.RunID, step.BatchID, step.Host, step.StepName, step.Action, step.Status, step.ExitCode, step.NotExecuted,
 		step.Stdout, step.Stderr, step.DurationMs, step.StartedAt, step.CompletedAt,
 		step.TenantID,
 		step.ID,
@@ -743,7 +743,7 @@ func (s *SQLiteStore) ListSteps(ctx context.Context, filter StepFilter) ([]*Step
 		args = append(args, filter.TenantID)
 	}
 
-	q := `SELECT id, run_id, batch_id, host, step_name, action, status, exit_code,
+	q := `SELECT id, run_id, batch_id, host, step_name, action, status, exit_code, not_executed,
 		stdout, stderr, duration_ms, started_at, completed_at, tenant_id
 		FROM steps`
 	if len(clauses) > 0 {
@@ -765,7 +765,7 @@ func (s *SQLiteStore) ListSteps(ctx context.Context, filter StepFilter) ([]*Step
 	for rows.Next() {
 		st := &Step{}
 		if err := rows.Scan(
-			&st.ID, &st.RunID, &st.BatchID, &st.Host, &st.StepName, &st.Action, &st.Status, &st.ExitCode,
+			&st.ID, &st.RunID, &st.BatchID, &st.Host, &st.StepName, &st.Action, &st.Status, &st.ExitCode, &st.NotExecuted,
 			&st.Stdout, &st.Stderr, &st.DurationMs, &st.StartedAt, &st.CompletedAt,
 			&st.TenantID,
 		); err != nil {

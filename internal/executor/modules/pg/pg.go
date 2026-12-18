@@ -86,6 +86,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/nexus/levee/internal/channel"
@@ -189,23 +190,25 @@ func connFromArgs(input executor.ModuleInput) pgConn {
 // query runs args["sql"] through psql with ON_ERROR_STOP, so a failed statement
 // fails the step instead of being reported as a successful no-op.
 func (m *Module) query(ctx context.Context, input executor.ModuleInput) (*executor.ModuleOutput, error) {
+	// Every branch before runPsql refuses the step before any psql command is
+	// sent, so it must not be recorded as a dispatched failure.
 	sqlText, err := stringArg(input.Args, "sql")
 	if err != nil {
-		return nil, fmt.Errorf("pg.query: %w", err)
+		return nil, executor.NotExecuted(fmt.Errorf("pg.query: %w", err))
 	}
 	if strings.TrimSpace(sqlText) == "" {
-		return nil, fmt.Errorf("pg.query: empty sql")
+		return nil, executor.NotExecuted(fmt.Errorf("pg.query: empty sql"))
 	}
 	// Refuse a password argument instead of ignoring it. See the package doc:
 	// an accepted-but-unused credential input is a silent auth failure.
 	if v, ok := stringOk(input.Args, "password"); ok && v != "" {
-		return nil, fmt.Errorf("pg.query: args.password is not supported — LEVEE never puts credentials on a command line; " +
-			"configure ~/.pgpass (mode 0600) or peer authentication on the target and drop the argument")
+		return nil, executor.NotExecuted(fmt.Errorf("pg.query: args.password is not supported — LEVEE never puts credentials on a command line; " +
+			"configure ~/.pgpass (mode 0600) or peer authentication on the target and drop the argument"))
 	}
 	// Same R2 boundary as mysql.query, from the same classifier: the rule is
 	// about the SQL, not about the client binary.
 	if err := sqlguard.RejectDestructive(sqlText, "pg.query"); err != nil {
-		return nil, fmt.Errorf("pg.query: %w", err)
+		return nil, executor.NotExecuted(fmt.Errorf("pg.query: %w", err))
 	}
 
 	conn := connFromArgs(input)
@@ -273,15 +276,18 @@ func validateConnection(conn pgConn) error {
 			return err
 		}
 	}
-	if p := strings.TrimSpace(conn.Port); p != "" && !identRe.MatchString(p) {
-		return fmt.Errorf("invalid port %q: only digits are allowed", conn.Port)
+	if p := strings.TrimSpace(conn.Port); p != "" {
+		port, err := strconv.Atoi(p)
+		if err != nil || port < 1 || port > 65535 {
+			return fmt.Errorf("invalid port %q: must be a decimal number from 1 to 65535", conn.Port)
+		}
 	}
 	return nil
 }
 
 func runPsqlChanged(ctx context.Context, ch channel.Channel, conn pgConn, sql string, changed bool) (*executor.ModuleOutput, error) {
 	if err := validateConnection(conn); err != nil {
-		return nil, err
+		return nil, executor.NotExecuted(err)
 	}
 
 	// base64(UTF-8 SQL) contains only [A-Za-z0-9+/=] — it cannot break out of

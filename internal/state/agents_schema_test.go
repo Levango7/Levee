@@ -227,6 +227,10 @@ func TestMigrate_V7ToV8_AgentsTable(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, tableExists(t, upgraded, "agents"), "fixture must start without the table")
 
+	// A database frozen at v7 predates the explicit pre-dispatch column added
+	// by v16; replaying that ALTER onto the fresh schema is a fixture lie.
+	_, err = upgraded.DB().ExecContext(ctx, `ALTER TABLE steps DROP COLUMN not_executed`)
+	require.NoError(t, err)
 	// A database that stopped at v7 cannot already carry the v9 column, and
 	// SQLite's ALTER TABLE ... ADD COLUMN has no IF NOT EXISTS form — replaying
 	// the step onto a schema.sql-built table fails with "duplicate column name",

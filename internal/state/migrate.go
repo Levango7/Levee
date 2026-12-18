@@ -27,7 +27,7 @@ const baseSchemaVersion = 1
 // to migrations. It must always equal the version of the highest step (or
 // baseSchemaVersion when the list is empty), and schema.sql must be kept in
 // sync so that a fresh database built from it lands on this version.
-const currentSchemaVersion = 15
+const currentSchemaVersion = 16
 
 // ErrSchemaTooNew is returned when the database was migrated by a newer
 // binary. Opening it read-write would let this binary write through a schema
@@ -526,6 +526,17 @@ END`,
 				`delivered_at DATETIME, ` +
 				`PRIMARY KEY (tenant_id, idempotency_key))`,
 			`CREATE INDEX IF NOT EXISTS idx_ai_outbox_due ON ai_change_outbox (status, next_attempt_at)`,
+		},
+	},
+	{
+		// Explicit pre-dispatch evidence. Before this column, a failed step
+		// with a NULL exit_code was inferred to mean "never dispatched"; that
+		// is unsafe for historical or externally written rows where NULL is
+		// only a missing value. Dispatched failures keep not_executed=0 and
+		// remain compensation candidates.
+		version: 16,
+		stmts: []string{
+			`ALTER TABLE steps ADD COLUMN not_executed INTEGER NOT NULL DEFAULT 0`,
 		},
 	},
 }

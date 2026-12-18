@@ -748,18 +748,9 @@ func (cr *ClosureRunner) Run(ctx context.Context, p *plan.Plan, execFn rollback.
 		return result, result.Error
 	}
 	if triggerRollback {
-		// Run-level policy (plan.Rollback.OnFailure, spec §7.1). "manual"
-		// suppresses the automatic compensation: the failed run keeps its
-		// applied batches and waits for an operator-triggered rollback
-		// (RollbackChange / `levee rollback`). on_failure is one of only
-		// two fields a workflow-level rollback block may carry — LE097
-		// rejects compensation content there, because the ledger attributes
-		// compensations per (host, forward step).
-		if rollbackPolicyOf(p) == dsl.RollbackOnFailureManual {
-			result.Phase = PhaseFailed
-			result.ManualRollbackRequired = true
-			result.Error = fmt.Errorf("closure: %s; on_failure=manual: automatic rollback suppressed, operator-triggered rollback required (applied batches kept)", rollbackReason)
-			return result, result.Error
+		ledger := rollback.LedgerFromBatchResults(result.BatchResults)
+		if stop, stopErr := stopBeforeRollback(p, result, rollbackReason, ledger); stop {
+			return result, stopErr
 		}
 		// Build a sub-plan containing only the batches that were actually
 		// executed, so rollback does not try to undo work that never
@@ -796,7 +787,6 @@ func (cr *ClosureRunner) Run(ctx context.Context, p *plan.Plan, execFn rollback.
 		// failed are compensated and counted in UnknownSideEffects —
 		// surfaced below for operator inspection, informational per
 		// design item 3.
-		ledger := rollback.LedgerFromBatchResults(result.BatchResults)
 		rbResult := cr.rollback.RollbackWithLedger(context.Background(), executedPlan, execFn, ledger)
 		result.RollbackResult = rbResult
 
@@ -900,6 +890,30 @@ func (cr *ClosureRunner) Run(ctx context.Context, p *plan.Plan, execFn rollback.
 }
 
 // --- helpers ----------------------------------------------------------------
+
+// stopBeforeRollback reports whether a triggered rollback must be skipped,
+// returning the error the closure should surface. It lives outside Run to keep
+// that function within the repository's gocyclo budget.
+//
+// The empty-ledger check precedes the manual policy: a failure that never
+// dispatched a step has nothing to compensate, and an operator must not be
+// told to perform a rollback that has no work. Under on_failure=manual with
+// dispatched work, automatic compensation stays suppressed and the failed run
+// keeps its applied batches for an operator-triggered rollback (spec §7.1).
+func stopBeforeRollback(p *plan.Plan, result *ClosureResult, rollbackReason string, ledger *rollback.ExecutionLedger) (bool, error) {
+	if ledger.RanCount() == 0 {
+		result.Phase = PhaseFailed
+		result.Error = fmt.Errorf("closure: %s; no forward step was dispatched, rollback skipped", rollbackReason)
+		return true, nil
+	}
+	if rollbackPolicyOf(p) == dsl.RollbackOnFailureManual {
+		result.Phase = PhaseFailed
+		result.ManualRollbackRequired = true
+		result.Error = fmt.Errorf("closure: %s; on_failure=manual: automatic rollback suppressed, operator-triggered rollback required (applied batches kept)", rollbackReason)
+		return true, result.Error
+	}
+	return false, nil
+}
 
 // adaptExecFunc converts a rollback.ExecuteFunc (which takes a dsl.Step)
 // to a batch.ExecuteFunc (which takes a plan.Batch and plan.PlanStep).

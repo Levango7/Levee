@@ -75,9 +75,10 @@ func newPGSchemaStore(t *testing.T, schema string) *sql.DB {
 // credentials.tags is v2; runs.plan_json is v3; approvals.plan_hash and
 // approvals.revision are v4; the tenant_id columns are v5; audit.prev_hash
 // and audit.curr_hash are v6; runs.label, runs.team and runs.priority are
-// v11 and v9.
+// v11 and v9; steps.not_executed is v15.
 var pgPreInventoryColumns = []struct{ table, column string }{
 	{"credentials", "tags"},
+	{"steps", "not_executed"},
 	{"runs", "plan_json"},
 	{"runs", "label"},
 	{"runs", "team"},

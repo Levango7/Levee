@@ -251,6 +251,8 @@ func TestPGMigrate_V1ToV2_CredentialsTags(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.DB().ExecContext(ctx, `ALTER TABLE audit DROP COLUMN IF EXISTS curr_hash`)
 	require.NoError(t, err)
+	_, err = store.DB().ExecContext(ctx, `ALTER TABLE steps DROP COLUMN IF EXISTS not_executed`)
+	require.NoError(t, err)
 	_, err = store.DB().ExecContext(ctx, `DELETE FROM schema_version`)
 	require.NoError(t, err)
 	_, err = store.DB().ExecContext(ctx, `INSERT INTO schema_version (version) VALUES (1)`)

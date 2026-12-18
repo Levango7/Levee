@@ -60,7 +60,7 @@ const pgBaseSchemaVersion = 1
 // dialect-specific. What must hold is that each ladder is internally gapless
 // and ends at its own current value — both are asserted by
 // TestMigrationsTable_Shape.
-const pgCurrentSchemaVersion = 14
+const pgCurrentSchemaVersion = 15
 
 // PGPoolConfig tunes the PostgreSQL connection pool. Zero values fall back to
 // sensible defaults derived from database/sql.
@@ -622,10 +622,10 @@ func (s *PGStore) CreateStep(ctx context.Context, step *Step) error {
 		return fmt.Errorf("state: create step: nil step")
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO steps
-		(id, run_id, batch_id, host, step_name, action, status, exit_code,
+		(id, run_id, batch_id, host, step_name, action, status, exit_code, not_executed,
 		 stdout, stderr, duration_ms, started_at, completed_at, tenant_id)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-		step.ID, step.RunID, step.BatchID, step.Host, step.StepName, step.Action, step.Status, step.ExitCode,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+		step.ID, step.RunID, step.BatchID, step.Host, step.StepName, step.Action, step.Status, step.ExitCode, step.NotExecuted,
 		step.Stdout, step.Stderr, step.DurationMs, step.StartedAt, step.CompletedAt,
 		step.TenantID,
 	)
@@ -638,12 +638,12 @@ func (s *PGStore) CreateStep(ctx context.Context, step *Step) error {
 // GetStep returns the step with the given id, or (nil, nil) if not found.
 func (s *PGStore) GetStep(ctx context.Context, id string) (*Step, error) {
 	row := s.db.QueryRowContext(ctx, `SELECT
-		id, run_id, batch_id, host, step_name, action, status, exit_code,
+		id, run_id, batch_id, host, step_name, action, status, exit_code, not_executed,
 		stdout, stderr, duration_ms, started_at, completed_at, tenant_id
 		FROM steps WHERE id = $1`, id)
 	st := &Step{}
 	err := row.Scan(
-		&st.ID, &st.RunID, &st.BatchID, &st.Host, &st.StepName, &st.Action, &st.Status, &st.ExitCode,
+		&st.ID, &st.RunID, &st.BatchID, &st.Host, &st.StepName, &st.Action, &st.Status, &st.ExitCode, &st.NotExecuted,
 		&st.Stdout, &st.Stderr, &st.DurationMs, &st.StartedAt, &st.CompletedAt, &st.TenantID,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -661,10 +661,10 @@ func (s *PGStore) UpdateStep(ctx context.Context, step *Step) error {
 		return fmt.Errorf("state: update step: nil step")
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE steps SET
-		run_id=$1, batch_id=$2, host=$3, step_name=$4, action=$5, status=$6, exit_code=$7,
-		stdout=$8, stderr=$9, duration_ms=$10, started_at=$11, completed_at=$12, tenant_id=$13
-		WHERE id=$14`,
-		step.RunID, step.BatchID, step.Host, step.StepName, step.Action, step.Status, step.ExitCode,
+		run_id=$1, batch_id=$2, host=$3, step_name=$4, action=$5, status=$6, exit_code=$7, not_executed=$8,
+		stdout=$9, stderr=$10, duration_ms=$11, started_at=$12, completed_at=$13, tenant_id=$14
+		WHERE id=$15`,
+		step.RunID, step.BatchID, step.Host, step.StepName, step.Action, step.Status, step.ExitCode, step.NotExecuted,
 		step.Stdout, step.Stderr, step.DurationMs, step.StartedAt, step.CompletedAt, step.TenantID, step.ID,
 	)
 	if err != nil {
@@ -705,7 +705,7 @@ func (s *PGStore) ListSteps(ctx context.Context, filter StepFilter) ([]*Step, er
 		args = append(args, filter.TenantID)
 	}
 
-	q := `SELECT id, run_id, batch_id, host, step_name, action, status, exit_code,
+	q := `SELECT id, run_id, batch_id, host, step_name, action, status, exit_code, not_executed,
 		stdout, stderr, duration_ms, started_at, completed_at, tenant_id
 		FROM steps`
 	if len(clauses) > 0 {
@@ -727,7 +727,7 @@ func (s *PGStore) ListSteps(ctx context.Context, filter StepFilter) ([]*Step, er
 	for rows.Next() {
 		st := &Step{}
 		if err := rows.Scan(
-			&st.ID, &st.RunID, &st.BatchID, &st.Host, &st.StepName, &st.Action, &st.Status, &st.ExitCode,
+			&st.ID, &st.RunID, &st.BatchID, &st.Host, &st.StepName, &st.Action, &st.Status, &st.ExitCode, &st.NotExecuted,
 			&st.Stdout, &st.Stderr, &st.DurationMs, &st.StartedAt, &st.CompletedAt, &st.TenantID,
 		); err != nil {
 			return nil, fmt.Errorf("state: list steps scan: %w", err)

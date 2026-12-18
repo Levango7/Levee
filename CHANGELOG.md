@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 修复（执行前拒绝不再触发空回滚）
+
+- 新增 `executor.ErrNotExecuted` 分类：只有发生在任何目标命令发出之前的拒绝才可标记，超时、断连、非零退出和派发后错误明确不纳入。
+- `mysql.query` / `pg.query` 的参数校验与 destructive SQL 拒绝改为 `NotExecuted`；自动 rollback 的 ledger 视为“从未运行”，不再把 untouched snapshot 当作需要恢复的 after-state。
+- 若整个 run 没有任何 step 真正派发，closure 直接落 `failed` 而不是启动空补偿；`wiring.exec` 不为这类拒绝伪造 `-1` 退出码。
+- steps 证据新增显式 `not_executed` 列（SQLite v16 / PostgreSQL v15），手工 rollback 仅在该标志为真时跳过补偿；历史 NULL exit_code 仍按保守的“已派发、可能未知”处理。已派发失败保留 exit code、`MarkUnknown` 和补偿语义。测试覆盖 MySQL/PG、自动/手工 ledger、空回滚跳过、manual 策略与 dispatched-failure 对照组；真实 MySQL DROP 演练为 `failed` 且表与 2 行数据未变。
+
 ### 恢复（D-5 PG 第十五刀：整库 full-DML 基线，覆盖带用户触发器的表）
 
 - 新增 `pg.schema_snapshot_full_db`：把连接库的**全部普通表**捕获为一份整库 full-DML 基线（包装格式 `levee.pg.fulldb/v1`，`{format, database, tables[], sha256}`，`tables[]` 元素为逐表 `levee.pg.full/v1` manifest 原文）。这是按表路径无法覆盖的场景——带用户触发器的表，其函数可写任意关系且写集不可静态判定，按表捕获/恢复维持拒绝；整库路径通过捕获每张表 before-image 并在恢复时把全部关系一次性回到基线来忠实回滚。

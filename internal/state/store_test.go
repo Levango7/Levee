@@ -290,6 +290,14 @@ func TestStep_CRUD(t *testing.T) {
 	require.NotNil(t, got.ExitCode)
 	assert.Equal(t, 1, *got.ExitCode)
 
+	// Explicit pre-dispatch evidence round-trips.
+	step.NotExecuted = true
+	require.NoError(t, store.UpdateStep(ctx, step))
+	got, err = store.GetStep(ctx, step.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.True(t, got.NotExecuted)
+
 	// List by run.
 	list, err := store.ListSteps(ctx, StepFilter{RunID: "r1"})
 	require.NoError(t, err)

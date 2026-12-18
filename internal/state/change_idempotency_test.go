@@ -65,6 +65,9 @@ func TestChangeIdempotencyMigrationFromV11(t *testing.T) {
 	ctx := context.Background()
 	_, err := store.DB().ExecContext(ctx, "DROP TABLE change_idempotency")
 	require.NoError(t, err)
+	// The fresh fixture carries the v16 column; a v11 database cannot.
+	_, err = store.DB().ExecContext(ctx, "ALTER TABLE steps DROP COLUMN not_executed")
+	require.NoError(t, err)
 	_, err = store.DB().ExecContext(ctx, "DELETE FROM schema_version")
 	require.NoError(t, err)
 	_, err = store.DB().ExecContext(ctx, "INSERT INTO schema_version(version) VALUES (11)")
