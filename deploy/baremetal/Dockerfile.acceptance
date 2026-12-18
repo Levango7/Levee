@@ -15,4 +15,6 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 STOPSIGNAL SIGRTMIN+3
-CMD ["/sbin/init"]
+# console logging keeps the boot failure visible in `docker logs`; the default
+# journal-or-kmsg target loses everything when PID 1 dies before journald.
+CMD ["/sbin/init", "--log-target=console", "--log-level=info"]
