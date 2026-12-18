@@ -71,12 +71,31 @@ jobs:
             --checksums "$RUNNER_TEMP/drill/new/checksums.txt" \
             --outdir "$RUNNER_TEMP/offline-drill-evidence"
 
+      - name: Print the decisive evidence into the run log
+        if: always()
+        shell: bash
+        run: |
+          d="$RUNNER_TEMP/offline-drill-evidence"
+          for f in container-state.txt systemd-state.txt summary.txt drill.log; do
+            if [ -f "$d/$f" ]; then
+              echo "=== $f ==="
+              tail -60 "$d/$f"
+            fi
+          done
+          if [ -f "$d/container-inspect.json" ]; then
+            echo "=== container inspect (state) ==="
+            python3 -c 'import json,sys; j=json.load(open(sys.argv[1]))[0]; print(json.dumps({"State": j["State"], "Cmd": j["Config"]["Cmd"], "StopSignal": j["Config"].get("StopSignal")}, indent=1))' \
+              "$d/container-inspect.json"
+          fi
+
       - name: Upload drill evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # was: @v4
         with:
           name: offline-baremetal-drill-evidence
-          path: ${{ runner.temp }}/offline-drill-evidence
+          path: |
+            ${{ runner.temp }}/offline-drill-evidence
+            !${{ runner.temp }}/offline-drill-evidence/stage
           if-no-files-found: warn
           retention-days: 14
 
