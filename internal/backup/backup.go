@@ -860,11 +860,12 @@ type RestoreOptions struct {
 }
 
 // RestorePostgreSQL replays the SQL script at backupPath into the PostgreSQL
-// database referenced by the manager's DSN — the safe main path: pending
-// migrations are applied first (a fresh database is built from pgschema.sql),
-// a target that still holds data is refused, and the replay runs in a single
-// transaction. Use RestorePostgreSQLOpt with AllowDestructive for disaster
-// recovery into a live database.
+// database referenced by the manager's DSN — the safe main path: a target
+// that still holds data is refused read-only, before anything is written;
+// pending migrations are then applied (a fresh database is built from
+// pgschema.sql), and the replay runs in a single transaction. Use
+// RestorePostgreSQLOpt with AllowDestructive for disaster recovery into a
+// live database.
 func (m *Manager) RestorePostgreSQL(ctx context.Context, backupPath string) error {
 	return m.RestorePostgreSQLOpt(ctx, backupPath, RestoreOptions{})
 }
@@ -899,6 +900,27 @@ func (m *Manager) RestorePostgreSQLOpt(ctx context.Context, backupPath string, o
 		return err
 	}
 	defer func() { _ = db.Close() }()
+
+	// A target that already holds data must be refused BEFORE any migration
+	// runs. Migrating first would write the whole LEVEE schema into a database
+	// that may belong to an older LEVEE deployment or to another application
+	// entirely, and only then report "not empty" — a refusal that has already
+	// modified the target is not a safe refusal.
+	if !opts.AllowDestructive {
+		existing, err := (&pgLiveSource{q: db}).listTables(ctx)
+		if err != nil {
+			return err
+		}
+		nonEmpty, err := pgNonEmptyTables(ctx, db, existing)
+		if err != nil {
+			return err
+		}
+		if len(nonEmpty) > 0 {
+			return fmt.Errorf("backup: restore target is not empty (tables holding data: %s); "+
+				"restore into a fresh database or retry with --allow-destructive-restore",
+				strings.Join(nonEmpty, ", "))
+		}
+	}
 
 	// Guarantee the real LEVEE schema before replaying: on a fresh database
 	// this replays pgschema.sql + pending migrations; on an existing one it
