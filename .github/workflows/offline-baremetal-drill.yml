@@ -76,7 +76,7 @@ jobs:
         shell: bash
         run: |
           d="$RUNNER_TEMP/offline-drill-evidence"
-          for f in container-state.txt systemd-state.txt summary.txt drill.log; do
+          for f in container-state.txt systemd-state.txt summary.txt drill.log container.log; do
             if [ -f "$d/$f" ]; then
               echo "=== $f ==="
               tail -60 "$d/$f"

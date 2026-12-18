@@ -144,7 +144,7 @@ docker build -f "$ROOT/deploy/baremetal/Dockerfile.acceptance" \
   -t "$IMAGE" "$ROOT/deploy/baremetal"
 
 docker run -d --name "$CONTAINER" --hostname levee-offline \
-  --network none --cgroupns=private --privileged \
+  --network none --cgroupns=host --privileged \
   --tmpfs /run --tmpfs /run/lock \
   -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
   "$IMAGE" >/dev/null
