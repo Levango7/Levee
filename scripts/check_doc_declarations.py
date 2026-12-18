@@ -107,6 +107,30 @@ LITERAL_CLAIMS: tuple[LiteralClaim, ...] = (
                  "`levee --help` must not carry the pre-v1.5 pipeline-engine identity"),
     LiteralClaim("cmd/levee/root.go", "面向生产高危变更的执行与回滚控制面", "present",
                  "`levee --help` must carry the v1.5 positioning (execution & rollback control plane)"),
+    # --- offline baremetal drill + installer fixes (PR #618, 2026-12-18) ---
+    # Both installer defects were found by the CI drill after real releases were
+    # installed offline; the wording in deploy/README.md and the code must move
+    # together or a future "cleanup" reintroduces a service that cannot boot.
+    LiteralClaim("deploy/baremetal/install.sh", 'install -m 0640 -o root -g "$RUN_USER"', "present",
+                 "config.yaml must be readable by the service user (User=levee), not 0640 root:root"),
+    LiteralClaim("deploy/baremetal/install.sh", '"$DATA_DIR_FULL/data"', "present",
+                 "the installer must create the data dir it later writes into data_dir"),
+    LiteralClaim("deploy/baremetal/install.sh", "data_dir:\\).*#\\1 ${DATA_DIR}/data#", "present",
+                 "the installed config must pin the absolute data_dir; the sample's ~ expands against the service account's home"),
+    LiteralClaim("scripts/offline-baremetal-drill.sh", "--network none", "present",
+                 "the drill only proves offline delivery if the container has no network"),
+    LiteralClaim("scripts/offline-baremetal-drill.sh", "--cgroupns=host", "present",
+                 "the systemd fixture only boots with the host cgroup namespace + rw cgroup mount"),
+    LiteralClaim("scripts/offline-baremetal-drill.sh", "levee-kit-old", "present",
+                 "the old release must be installed with its own config template, not today's sample"),
+    LiteralClaim("deploy/baremetal/Dockerfile.acceptance", "--log-target=console", "present",
+                 "PID 1 boot failures are only visible in docker logs with the console log target"),
+    LiteralClaim("deploy/baremetal/Dockerfile.acceptance", "STOPSIGNAL SIGRTMIN+3", "present",
+                 "systemd containers must stop on SIGRTMIN+3 or every run ends in a 90s kill timeout"),
+    LiteralClaim("deploy/README.md", "--network none", "present",
+                 "the documented drill entry must keep its offline promise visible to operators"),
+    LiteralClaim("deploy/README.md", "offline-baremetal-drill.yml", "present",
+                 "the acceptance entry point must stay discoverable from the deploy README"),
 )
 
 COUNT_SOURCES: tuple[CountSource, ...] = (
