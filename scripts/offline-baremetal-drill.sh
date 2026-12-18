@@ -173,6 +173,14 @@ docker cp "$ROOT/deploy/baremetal/install.sh" "$CONTAINER:/opt/levee-kit/install
 docker cp "$ROOT/config.example.yaml" "$CONTAINER:/opt/levee-kit/config.example.yaml"
 docker cp "$ROOT/deploy/systemd/levee.service" "$CONTAINER:/opt/levee-kit/deploy/systemd/levee.service"
 docker cp "$ROOT/deploy/systemd/levee-web.service" "$CONTAINER:/opt/levee-kit/deploy/systemd/levee-web.service"
+# 旧版本必须用它自己那个年代的配置模板：新版模板里的零值/空值在旧二进制的
+# 校验规则下可能直接 invalid。升级阶段再让新二进制读这份旧配置，才是真实的
+# 向后兼容检验。模板由 workflow 用 `git show <old_tag>:config.example.yaml` 提供。
+if [[ -f "$(dirname "$OLD_ARCHIVE")/config.example.yaml" ]]; then
+  docker exec "$CONTAINER" cp -a /opt/levee-kit /opt/levee-kit-old
+  docker cp "$(dirname "$OLD_ARCHIVE")/config.example.yaml" \
+    "$CONTAINER:/opt/levee-kit-old/config.example.yaml"
+fi
 docker cp "$STAGE/old/levee" "$CONTAINER:/opt/levee-input/old/levee"
 docker cp "$STAGE/new/levee" "$CONTAINER:/opt/levee-input/new/levee"
 
@@ -253,11 +261,16 @@ printf '%s\n' "$OLD_VERSION_OUTPUT" > /opt/evidence/input-old-version.txt
 printf '%s\n' "$NEW_VERSION_OUTPUT" > /opt/evidence/input-new-version.txt
 
 echo "== old install and idempotent rerun =="
-sh /opt/levee-kit/install.sh --binary /opt/levee-input/old/levee --src /opt/levee-kit \
+OLD_SRC=/opt/levee-kit
+if [[ -f /opt/levee-kit-old/config.example.yaml ]]; then
+  OLD_SRC=/opt/levee-kit-old
+  echo "old install uses the template from the old release tag"
+fi
+sh "$OLD_SRC/install.sh" --binary /opt/levee-input/old/levee --src "$OLD_SRC" \
   2>&1 | tee /opt/evidence/old-install-1.log
 OLD_CONFIG_HASH="$(sha256sum /etc/levee/config.yaml | awk '{print $1}')"
 OLD_ENV_TEMPLATE_HASH="$(sha256sum /etc/levee/levee.env | awk '{print $1}')"
-sh /opt/levee-kit/install.sh --binary /opt/levee-input/old/levee --src /opt/levee-kit \
+sh "$OLD_SRC/install.sh" --binary /opt/levee-input/old/levee --src "$OLD_SRC" \
   2>&1 | tee /opt/evidence/old-install-2-idempotent.log
 assert_file_hash old-rerun-config /etc/levee/config.yaml "$OLD_CONFIG_HASH"
 assert_file_hash old-rerun-env /etc/levee/levee.env "$OLD_ENV_TEMPLATE_HASH"
