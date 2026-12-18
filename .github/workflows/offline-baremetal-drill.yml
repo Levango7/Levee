@@ -64,7 +64,7 @@ jobs:
           set -Eeuo pipefail
           old="${OLD_TAG:-v1.26.1}"
           new="${NEW_TAG:-v1.27.0-rc.1}"
-          scripts/offline-baremetal-drill.sh \
+          bash scripts/offline-baremetal-drill.sh \
             --old-archive "$RUNNER_TEMP/drill/old/levee_${old#v}_linux_amd64.tar.gz" \
             --new-archive "$RUNNER_TEMP/drill/new/levee_${new#v}_linux_amd64.tar.gz" \
             --checksums "$RUNNER_TEMP/drill/old/checksums.txt" \
