@@ -38,8 +38,8 @@
 | 第三方评估复核完善版结论 | `F:\Agent\opencode\workspace\Levee-第三方评估报告-复核完善版.md` | 已交付；§8 是唯一许可的对外话术清单 |
 | 性能基线报告 | `docs/benchmark-report.md` | 已交付（2026-11-20 复测）；**只作研发相对比较** |
 | 供应链扫描报告 | `docs/security-scan-2026-11.md` | 已交付（§8 为 11-20 复扫）；**自证基线，非认证** |
-| 模块级 SBOM（CycloneDX 1.5） | `G:\levee-vm\evidence\sbom-2026-11-20.json` | 已生成，159 组件；镜像层 SBOM 仍由 CI trivy 承担 |
-| UOS 桌面 V25 取证原始证据 | `G:\levee-vm\evidence\`（bundle/audit/setup/life/serve log） | 已留档，`run-2946297cc8777610` |
+| 模块级 SBOM（CycloneDX 1.5） | `E:\levee-vm\evidence\sbom-2026-11-20.json` | 已生成，159 组件；镜像层 SBOM 仍由 CI trivy 承担 |
+| UOS 桌面 V25 取证原始证据 | `E:\levee-vm\evidence\`（bundle/audit/setup/life/serve log） | 已留档，`run-2946297cc8777610` |
 | Demo 脚本与容器靶场 | 仓内 demo 脚本 + `deploy/lab/container-lab` | 已交付；录像/品牌素材缺（D-2） |
 | 部署交付检查单 | `docs/deployment.md` §15 | 已交付 |
 | 审计导出样例 | `levee audit export` + 各 OS 取证的 `audit/verify` 输出 | 可现场导出；留存期策略待商务/运维确认 |

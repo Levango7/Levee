@@ -19,7 +19,7 @@
 
 ## 2. 验收口径与证据分级
 
-**环境基线**：宿主 = Windows 11 家庭版（build 26300，`HypervisorPresent=True`，无 Hyper-V 角色，AMD Ryzen 9 7945HX，31.2 GB RAM）；虚机 = QEMU 11.1.3 ＋ WHPX 硬件加速；每台 4 vCPU / 4G；ISO 原始文件默认在 `G:\levee-vm\`，**例外**：`uos-server-25-2510-amd64.iso` 于 2026-11-13 移交至 `H:\Downloads\doubaobrowser\`（与已取证副本 sha256/md5 一致，该校验脚本会两个目录都找）。
+**环境基线**：宿主 = Windows 11 家庭版（build 26300，`HypervisorPresent=True`，无 Hyper-V 角色，AMD Ryzen 9 7945HX，31.2 GB RAM）；虚机 = QEMU 11.1.3 ＋ WHPX 硬件加速；每台 4 vCPU / 4G；ISO 原始文件默认在 `E:\levee-vm\`，**例外**：`uos-server-25-2510-amd64.iso` 于 2026-11-13 移交至 `H:\Downloads\doubaobrowser\`（与已取证副本 sha256/md5 一致，该校验脚本会两个目录都找）。
 
 **分级定义**（本报告只引用 A 级）：
 
@@ -41,7 +41,7 @@
 | 麒麟 V11（Swan25）| `Kylin-Server-V11-2503-Release-General-20250715-X86_64.iso`（4.26GB，`05569c9a…`）| `6.6.0-32.7.v2505.ky11` | 255 | 2.38 | healthy | `run-635fbe17401cddd1`，快照 `snap-ddb080e437…` | `valid=true`、entriesVerified=3、unsealed=0 | **必须 `-cpu host`**（glibc 2.38 要 x86-64-v2）；`running`（0 failed units）；`apparmor=0` |
 | 统信 UOS Server 20（1050e）| `uniontechos-server-20-1050e-amd64.iso`（5.77GB，`614ae5a7…`）| `4.19.90-2201.4.0.0135.up1.uel20` | 243 | 2.28 | healthy | `run-11484ccfa0fc3574`，快照 `snap-8a70e85e60d…` | `valid=true`、entriesVerified=3、unsealed=0 | **必须用默认 qemu64**（`-cpu host` 会让 UEL20 内核 dracut 全 segfault）；sshd 预登录横幅，`scp` 必须 `-O`；degraded（仅 rngd）；内核命令行无 `audit=0` |
 | 统信 UOS Server V25（2510）| `uos-server-25-2510-amd64.iso`（5.53GB，`825ec55f…`）| `6.6.0-25.02.2510.029.uos25` | 255 | 2.38 | healthy | `run-6c202ebeb2362b42`，快照 `snap-1663a524667…` | `valid=true`、entriesVerified=3、unsealed=0 | **必须 `-cpu host`**（与 UOS 20 相反）；anaconda 36（PowerShell `Out-File -Encoding utf8` 带 BOM 会被当未知命令退出）；`running`（0 failed units）；`apparmor=0`；sshd 无横幅 |
-| 统信 UOS 桌面专业版 V25（2500）| `uos-desktop-25-professional-2500-amd64-202608.iso`（7.53GB，`04d217c0…`）| `6.6.0-amd64-desktop`（`#25.00.2501.031`）| n/a（桌面版）| 2.38 系 | healthy | `run-2946297cc8777610`：approved→completed(v1→v2)→rolled_back(v2→v1) | `valid=true`、entriesVerified=3、unsealed=0、failures=[] | **签名白名单**：默认「仅允许签名应用」会把未签名 levee 拦成段错误/139，已切「允许任意应用」并过密码认证（须对外披露）；无 root/sudo，drill 走用户态 sshd 127.0.0.1:2222 密钥认证；证据 `G:\levee-vm\evidence\`；复现见 `docs/xinchuang-vm-drill.md` §10 |
+| 统信 UOS 桌面专业版 V25（2500）| `uos-desktop-25-professional-2500-amd64-202608.iso`（7.53GB，`04d217c0…`）| `6.6.0-amd64-desktop`（`#25.00.2501.031`）| n/a（桌面版）| 2.38 系 | healthy | `run-2946297cc8777610`：approved→completed(v1→v2)→rolled_back(v2→v1) | `valid=true`、entriesVerified=3、unsealed=0、failures=[] | **签名白名单**：默认「仅允许签名应用」会把未签名 levee 拦成段错误/139，已切「允许任意应用」并过密码认证（须对外披露）；无 root/sudo，drill 走用户态 sshd 127.0.0.1:2222 密钥认证；证据 `E:\levee-vm\evidence\`；复现见 `docs/xinchuang-vm-drill.md` §10 |
 
 补充两格（同为已验证、口径较弱）：**麒麟 V10（Sword）× WSL2 用户态**（B 级边缘：doctor healthy、完整变更 + `audit/verify` valid、entriesVerified=7，但非独立 OS）；**arm64 容器**（C 级：buildx 构建 + 容器内 `version`/`doctor`/`/healthz` 通过，Docker Desktop QEMU 模拟，**非 ARM 真机**）。
 
@@ -77,7 +77,7 @@
 
 ```powershell
 # 四个 ISO 的 sha256 + 四台虚机的 SSH 可达性（hash 需要数分钟）
-python scripts/verify_xinchuang_evidence.py --iso-dir G:\levee-vm
+python scripts/verify_xinchuang_evidence.py --iso-dir E:\levee-vm
 # 只洗 hash：python scripts/verify_xinchuang_evidence.py --skip-vm
 # 只看虚拟机：python scripts/verify_xinchuang_evidence.py --skip-hash
 ```

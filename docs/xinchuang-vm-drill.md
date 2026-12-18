@@ -177,18 +177,18 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
 
 ## 10. 2026-11-20 追加：统信 UOS 桌面专业版 V25（2500）取证
 
-结论先行：**桌面版也跑通了**——变更 `run-2946297cc8777610`，`approved → completed`（目标文件 `v1→v2`）→ `rolled_back`（`v2→v1`），`audit/verify` `valid=true`、`entriesVerified=3`、`unsealed=0`、`failures=[]`。guest = **UOS Desktop 25 Professional**（`VERSION_ID="25"`、VERSION_CODENAME `snipe`），内核 `6.6.0-amd64-desktop #25.00.2501.031 SMP PREEMPT_DYNAMIC`；`levee`（linux/amd64 静态，`dev+19ab577`，go1.26.11）。证据留档 `G:\levee-vm\evidence\`（`drill-bundle.txt` 含 OS/版本/全流程日志、`audit.json`、`setup.log`、`life.log`、`serve.log`、`new.out`）。
+结论先行：**桌面版也跑通了**——变更 `run-2946297cc8777610`，`approved → completed`（目标文件 `v1→v2`）→ `rolled_back`（`v2→v1`），`audit/verify` `valid=true`、`entriesVerified=3`、`unsealed=0`、`failures=[]`。guest = **UOS Desktop 25 Professional**（`VERSION_ID="25"`、VERSION_CODENAME `snipe`），内核 `6.6.0-amd64-desktop #25.00.2501.031 SMP PREEMPT_DYNAMIC`；`levee`（linux/amd64 静态，`dev+19ab577`，go1.26.11）。证据留档 `E:\levee-vm\evidence\`（`drill-bundle.txt` 含 OS/版本/全流程日志、`audit.json`、`setup.log`、`life.log`、`serve.log`、`new.out`）。
 
 **镜像与安装**
 
 - ISO `uos-desktop-25-professional-2500-amd64-202608.iso`（7.53 GB），sha256 `04d217c0d01ffdf256d30fb412e41e5a54787331a7a517ae2bf5ecfd22edbe38`，与官方页一致；需登录联合统信账号从官网下载。
-- QEMU 11.1.3 ＋ WHPX，硬盘启动用 `-cpu host`、4 vCPU/4G、VNC :1、串口 44500、monitor 44555、hostfwd 22226。安装走 GUI 安装器（VNC 点选）；救援/改文件系统用 ISO 内核 + `rdinit=/bin/sh` 进 BusyBox root shell（见 `G:\levee-vm\after_reboot_checklist.md` 的固定初始化顺序）。
+- QEMU 11.1.3 ＋ WHPX，硬盘启动用 `-cpu host`、4 vCPU/4G、VNC :1、串口 44500、monitor 44555、hostfwd 22226。安装走 GUI 安装器（VNC 点选）；救援/改文件系统用 ISO 内核 + `rdinit=/bin/sh` 进 BusyBox root shell（见 `E:\levee-vm\after_reboot_checklist.md` 的固定初始化顺序）。
 
 **桌面版特有的三个坑（都实测过）**
 
 1. **主动防御拦截未签名 ELF → 伪装成段错误**：桌面 ISO 默认「仅允许签名应用」（控制中心→安全工具→应用安全）。未签名二进制（含静态 Go/levee）运行即 `段错误/139`，且通知写「没有通过系统安全验证」。排查时容易误判为 Go 运行时/内核/WHPX 缺陷——实际是 UOS 安全模块在拦截：**必须切到「允许任意应用」并过用户密码认证**后才能运行 levee。UPX 压缩、GOMAXPROCS、GODEBUG、tmpfs、内存/文件系统排查均无效，别再走弯路。取证 VM 已切换该策略，**对外须披露**。
 2. **无 root/sudo，系统 sshd 不可用**：sudo 被开发者模式锁死，`dde-control-center` 命令行启动超时。drill 改用**用户态 sshd**：`ssh-keygen` 生成 host/client key，`/usr/sbin/sshd -f ~/vm/ssh/sshd_config -D` 监听 `127.0.0.1:2222`（密钥认证、`UsePAM no`）；levee 侧 credential 用 `--type ssh_key` + `{"username":"deepin","key_path":".../client_key"}`；inventory 端口从 22 改 2222、workflow 的 `cp` 源路径从 `/root/vm` 改 `/home/deepin/vm`。
-3. **文件通道**：guest 网络 ens3=10.0.2.15 通；宿主起 `python -m http.server 18080 --directory G:\levee-vm`，guest `curl http://10.0.2.2:18080/...` 下发文件；证据回传用宿主 18081 上传服务 `curl -X POST --data-binary @file`。RFB 直发 keysym 时 `:` 等 Shift 符号需用 Shift_L+基础键输入（见 `gtype2.py`）。
+3. **文件通道**：guest 网络 ens3=10.0.2.15 通；宿主起 `python -m http.server 18080 --directory E:\levee-vm`，guest `curl http://10.0.2.2:18080/...` 下发文件；证据回传用宿主 18081 上传服务 `curl -X POST --data-binary @file`。RFB 直发 keysym 时 `:` 等 Shift 符号需用 Shift_L+基础键输入（见 `gtype2.py`）。
 
 口径不变：**这仍是虚拟机，不是裸机**；对外引用必须写「统信 UOS 桌面专业版 V25（2500）× amd64（虚拟机，非物理裸机）」，并附加两条限定：该 VM 为跑未签名二进制已切「允许任意应用」；drill 走用户态 sshd。`LEVEE_AUDIT_HMAC_KEY` 未设，审计摘要为无口令 SHA-256（实验室口径）。License/激活形态未验证。
 
