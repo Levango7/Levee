@@ -1,0 +1,18 @@
+# syntax=docker/dockerfile:1
+# Test-only systemd host for scripts/offline-baremetal-drill.sh.
+# Build/pull this image while online; the drill runs it with --network none.
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    container=docker
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        systemd \
+        systemd-sysv \
+    && rm -rf /var/lib/apt/lists/*
+
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]
