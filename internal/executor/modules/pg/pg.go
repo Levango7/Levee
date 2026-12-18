@@ -86,6 +86,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/nexus/levee/internal/channel"
@@ -275,8 +276,11 @@ func validateConnection(conn pgConn) error {
 			return err
 		}
 	}
-	if p := strings.TrimSpace(conn.Port); p != "" && !identRe.MatchString(p) {
-		return fmt.Errorf("invalid port %q: only digits are allowed", conn.Port)
+	if p := strings.TrimSpace(conn.Port); p != "" {
+		port, err := strconv.Atoi(p)
+		if err != nil || port < 1 || port > 65535 {
+			return fmt.Errorf("invalid port %q: must be a decimal number from 1 to 65535", conn.Port)
+		}
 	}
 	return nil
 }

@@ -239,10 +239,10 @@ func (e *Executor) Modules() []string {
 func (e *Executor) Execute(ctx context.Context, moduleName, action string, input ModuleInput) (*ModuleOutput, error) {
 	m, ok := e.Module(moduleName)
 	if !ok {
-		return nil, fmt.Errorf("executor: unknown module %q", moduleName)
+		return nil, NotExecuted(fmt.Errorf("executor: unknown module %q", moduleName))
 	}
 	if !actionSupported(m, action) {
-		return nil, fmt.Errorf("executor: module %q does not support action %q (supported: %v)", moduleName, action, m.Actions())
+		return nil, NotExecuted(fmt.Errorf("executor: module %q does not support action %q (supported: %v)", moduleName, action, m.Actions()))
 	}
 
 	// Ensure the input carries the action verb consistently. Modules that

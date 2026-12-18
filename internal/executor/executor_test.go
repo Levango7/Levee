@@ -99,6 +99,7 @@ func TestExecuteUnknownModule(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown module")
 	assert.Contains(t, err.Error(), "nope")
+	assert.True(t, WasNotExecuted(err), "an unknown module cannot have touched the target")
 }
 
 func TestExecuteUnknownAction(t *testing.T) {
@@ -108,6 +109,7 @@ func TestExecuteUnknownAction(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "does not support action")
 	assert.Contains(t, err.Error(), "script")
+	assert.True(t, WasNotExecuted(err), "an unsupported action cannot have touched the target")
 }
 
 func TestExecuteSuccess(t *testing.T) {

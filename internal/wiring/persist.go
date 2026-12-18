@@ -272,6 +272,7 @@ func (e *Engine) persistRollbackResults(
 					StepName:    name,
 					Action:      action,
 					Status:      stepStatus,
+					NotExecuted: sr.Error != nil && executor.WasNotExecuted(sr.Error),
 					DurationMs:  int(sr.Duration.Milliseconds()),
 					StartedAt:   ptrTo(now.Add(-sr.Duration)),
 					CompletedAt: ptrTo(now),

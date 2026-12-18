@@ -26,6 +26,8 @@ func TestInvalidConnectionArgsAreMarkedNotExecuted(t *testing.T) {
 	for name, args := range map[string]map[string]any{
 		"invalid host":     {"sql": "SELECT 1", "host": "bad host"},
 		"invalid database": {"sql": "SELECT 1", "database": "bad db"},
+		"invalid port":     {"sql": "SELECT 1", "port": "70000"},
+		"non-numeric port": {"sql": "SELECT 1", "port": "not-a-port"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ch := &mockChannel{}
