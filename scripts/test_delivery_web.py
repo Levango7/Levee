@@ -52,6 +52,11 @@ class DeliveryWebTests(unittest.TestCase):
         )
         self.assertIn('chgrp "$RUN_USER" "$ETC_DIR/config.yaml"', install)
 
+    def test_installed_config_points_at_the_created_data_dir(self):
+        install = self.read("deploy/baremetal/install.sh")
+        self.assertIn('"$DATA_DIR_FULL/data"', install)
+        self.assertIn('data_dir:\\).*#\\1 ${DATA_DIR}/data#', install)
+
     def test_systemd_installs_and_starts_the_web_unit(self):
         unit = self.read("deploy/systemd/levee-web.service")
         install = self.read("deploy/baremetal/install.sh")

@@ -79,6 +79,7 @@ fi
 install -d -m 0755 "$BIN_DIR"
 install -d -m 0750 -o root -g "$RUN_USER" "$ETC_DIR" 2>/dev/null || install -d -m 0750 "$ETC_DIR"
 install -d -m 0750 -o "$RUN_USER" -g "$RUN_USER" "$DATA_DIR_FULL" 2>/dev/null || install -d -m 0750 "$DATA_DIR_FULL"
+install -d -m 0750 -o "$RUN_USER" -g "$RUN_USER" "$DATA_DIR_FULL/data" 2>/dev/null || install -d -m 0750 "$DATA_DIR_FULL/data"
 
 # 3) 二进制
 install -m 0755 "$BINARY" "$BIN_DIR/levee"
@@ -91,7 +92,12 @@ if [ ! -f "$ETC_DIR/config.yaml" ]; then
         # 在启动时反复报 "read config: permission denied"（目录属组对了还不够）。
         install -m 0640 -o root -g "$RUN_USER" "$SRC_DIR/config.example.yaml" "$ETC_DIR/config.yaml" 2>/dev/null \
             || { install -m 0640 "$SRC_DIR/config.example.yaml" "$ETC_DIR/config.yaml" && chgrp "$RUN_USER" "$ETC_DIR/config.yaml"; }
-        say "已写入配置模板：$ETC_DIR/config.yaml（按现场修改）"
+        # 模板的 data_dir 是 ~/.levee/data，会按服务用户 HOME 展开成
+        # $DATA_DIR/.levee/data——一个安装器从未创建的目录，sqlite 会因
+        # "unable to open database file" 启动失败。安装器知道真实数据目录，
+        # 就把绝对路径写进去，serve 与 web 看到的才是同一个库。
+        sed -i "s#^\([[:space:]]*data_dir:\).*#\1 ${DATA_DIR}/data#" "$ETC_DIR/config.yaml"
+        say "已写入配置模板：$ETC_DIR/config.yaml（data_dir=${DATA_DIR}/data，其余按现场修改）"
     else
         say "提示：未找到 config.example.yaml，serve 将以内置默认值 + 环境变量启动"
     fi
