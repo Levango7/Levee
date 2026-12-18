@@ -88,3 +88,26 @@ bash scripts/validate_delivery.sh
 3. `LEVEE_MASTER_PASSWORD` 走 secret 注入，不落盘、不进镜像；
 4. `levee -c /etc/levee/config.yaml system doctor` 通过后再接入生产目标机；先在测试机群跑通一次完整
    计划 → 审批 → 执行 → 回滚演练。
+
+## 离线安装 / 升级验收（CI drill）
+
+入口：`.github/workflows/offline-baremetal-drill.yml` + `scripts/offline-baremetal-drill.sh`。
+改动 `deploy/baremetal/install.sh`、`deploy/systemd/*`、`deploy/baremetal/Dockerfile.acceptance`
+或 drill 本身时 PR 自动触发；也可在 Actions 里 `workflow_dispatch` 指定 `old_tag` / `new_tag`
+手动验收任意一对已发布版本。无生产主机、无云资源、不发布端口。
+
+它在 `docker run --network none` 的 systemd 容器里完成整条链路，任何一步失败都会上传证据
+（安装日志、systemd 状态、journal、版本输出、配置/凭据哈希）：
+
+1. 先断言容器内**外网不可达**，安装与升级因此不可能偷偷联网补依赖；
+2. 用旧 release 的二进制 + **该 release 自己的配置模板**安装，重跑一次验证幂等且不覆盖既有配置；
+3. 起 `levee.service` / `levee-web.service`，断言 `healthz`、Web UI、`system doctor`、凭据写入；
+4. 用新 release 二进制升级，再次验证幂等、配置与 `levee.env` 哈希不变、版本输出确实从旧到新。
+
+最近一次结果：**2026-12-18，`v1.26.1` → `v1.27.0-rc.1`，`acceptance=PASS`**
+（run [50275002934](https://github.com/Levango7/Levee/actions/runs/50275002934)）。
+这条 drill 在落地过程中抓到并已修复两个真实安装器缺陷：`config.yaml` 以 `0640 root:root`
+落盘导致服务用户读不到配置；样例 `data_dir: ~/.levee/data` 按服务账号 HOME 展开到安装器从未创建的
+目录，sqlite 打不开库。两者都会让"照文档装完"的服务反复重启。
+
+边界：这是**容器化的发行版验收**，不是物理裸机或信创硬件证据；真机、ARM、国产 OS 仍需单独演练。
