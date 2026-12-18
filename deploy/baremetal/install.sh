@@ -87,7 +87,10 @@ say "已安装二进制：$BIN_DIR/levee"
 # 4) 配置模板（不覆盖既有文件）
 if [ ! -f "$ETC_DIR/config.yaml" ]; then
     if [ -f "$SRC_DIR/config.example.yaml" ]; then
-        install -m 0640 "$SRC_DIR/config.example.yaml" "$ETC_DIR/config.yaml"
+        # 0640 必须配 root:$RUN_USER，否则服务用户连配置都读不到，serve 会
+        # 在启动时反复报 "read config: permission denied"（目录属组对了还不够）。
+        install -m 0640 -o root -g "$RUN_USER" "$SRC_DIR/config.example.yaml" "$ETC_DIR/config.yaml" 2>/dev/null \
+            || { install -m 0640 "$SRC_DIR/config.example.yaml" "$ETC_DIR/config.yaml" && chgrp "$RUN_USER" "$ETC_DIR/config.yaml"; }
         say "已写入配置模板：$ETC_DIR/config.yaml（按现场修改）"
     else
         say "提示：未找到 config.example.yaml，serve 将以内置默认值 + 环境变量启动"
