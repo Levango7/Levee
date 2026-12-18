@@ -136,8 +136,9 @@ func TestDetectConflicts_DedupesPairs(t *testing.T) {
 }
 
 func TestDetectConflicts_NilCandidate(t *testing.T) {
-	// The pure function panics on nil; the service method returns an error.
-	assert.Panics(t, func() { _ = detectConflicts(nil, nil) })
+	// The pure function is nil-safe and returns no conflicts; the service
+	// method rejects nil with an error (see TestService_DetectConflicts_NilCandidate).
+	assert.Nil(t, detectConflicts(nil, nil))
 }
 
 // =========================================================================

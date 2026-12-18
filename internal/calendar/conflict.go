@@ -52,8 +52,12 @@ func (s *CalendarService) DetectConflicts(ctx context.Context, candidate *Window
 }
 
 // detectConflicts is the pure-function core of DetectConflicts. It is split
-// out so tests can drive it without a store.
+// out so tests can drive it without a store. A nil candidate yields no
+// conflicts; the exported entry point still rejects nil with an error.
 func detectConflicts(candidate *Window, existing []*Window) []Conflict {
+	if candidate == nil {
+		return nil
+	}
 	// Build inverted index: label -> window IDs that contain it.
 	index := make(map[string][]*Window)
 	for _, w := range existing {
