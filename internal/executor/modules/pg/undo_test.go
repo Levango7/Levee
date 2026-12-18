@@ -179,6 +179,29 @@ func TestGeneratePGUndoDefaultChanged(t *testing.T) {
 	assert.Equal(t, "ALTER TABLE public.users ALTER COLUMN name SET DEFAULT 'anon'::text;", ddl[0])
 }
 
+func TestGeneratePGUndoDefaultRedefined(t *testing.T) {
+	// pg_dump emits a serial column's default as a separate
+	// SET DEFAULT statement. Redefining that default is
+	// reverted by re-applying the before statement, which
+	// overwrites the after value.
+	before := "SET default_table_access_method = heap;\n" +
+		"\nCREATE TABLE public.users (\n" +
+		"    id integer NOT NULL,\n" +
+		"    name text\n" +
+		");\n" +
+		"\nALTER TABLE public.users ALTER COLUMN name SET DEFAULT nextval('users_name_seq'::regclass);\n"
+	after := "SET default_table_access_method = heap;\n" +
+		"\nCREATE TABLE public.users (\n" +
+		"    id integer NOT NULL,\n" +
+		"    name text\n" +
+		");\n" +
+		"\nALTER TABLE public.users ALTER COLUMN name SET DEFAULT nextval('other_name_seq'::regclass);\n"
+	ddl, err := GeneratePGUndo(before, after)
+	require.NoError(t, err)
+	require.Len(t, ddl, 1)
+	assert.Equal(t, "ALTER TABLE public.users ALTER COLUMN name SET DEFAULT nextval('users_name_seq'::regclass);", ddl[0])
+}
+
 func TestGeneratePGUndoDefaultAdded(t *testing.T) {
 	// after gained a default; the undo removes it.
 	ddl, err := GeneratePGUndo(
