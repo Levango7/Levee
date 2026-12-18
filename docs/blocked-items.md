@@ -25,7 +25,7 @@
 | 项 | 现状 | 解锁条件 |
 | --- | --- | --- |
 | C-1 Raft/真故障转移 | 已有分析：共识已外包给 PG，Raft 会造成双真值来源；等租约锁浸泡数据再议 PG lease-claim 工作队列 | A-5 |
-| C-2 windows calendar `0xc0000005` 偶发崩溃 | 未复现；CI 已自动留档崩溃事件（Event ID 1000/1001）与包重跑证据 | 复发时按自动留档定性 |
+| C-2 windows calendar `0xc0000005` 偶发崩溃 | **已复发并定位到具体测试（2026-12-16、2026-12-18 两次，均 windows-latest）**：runtime 输出 `fatal error: exception dispatched below goroutine stack bottom` → `unsafe.Slice: len out of range` → `panic during panic`；CI 的 failure-only 重跑 `go test -count=5 -v ./internal/calendar/` 两次都停在 `TestDetectConflicts_NilCandidate`（`internal/calendar/conflict_test.go:138-141`，`assert.Panics` 包住 `detectConflicts(nil, nil)` 的故意 nil 解引用）。异常上下文 SP 落在 goroutine 栈底之下，sigtramp 返回 PC 为 DLL 地址 `0x7ff99e673436`（两次同址）；Event ID 1000/1001 无该测试二进制记录（仅 LoadPerf 噪声）；本机 Windows + Go 1.26.12 `-count=10` 不复现。导出入口 `CalendarService.DetectConflicts` 对 nil 候选返回错误（`internal/calendar/conflict.go:43-45`），仅该纯函数测试触发 | 复发时按自动留档定性：**已定性**——【判断】是 Windows CI 上 Go runtime 分发该故意访问违例的路径问题，生产路径不触发；是否改测试（去掉故意 nil 解引用）待决策 |
 | C-3 browser-check windows 模式 A（settle 超时） | 未复现；超时自诊断已上线（指出 mounted/inflight/quiet 哪条没满足并截图） | 复发时读 settleDiagnosis 输出 |
 
 ## D. 卡在工作量/立项（代码侧可做，建议独立排期）
