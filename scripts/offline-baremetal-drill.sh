@@ -127,7 +127,10 @@ cleanup() {
   rc=$?
   trap - EXIT
   if docker container inspect "$CONTAINER" >/dev/null 2>&1; then
-    docker logs "$CONTAINER" > "$OUTDIR/container.log" 2>&1 || true
+    # Keep the exit reason, not just "is not running": a systemd fixture that
+    # dies before the first exec is a fixture problem, not a LEVEE failure.
+    docker inspect "$CONTAINER" > "$OUTDIR/container-inspect.json" 2>&1 || true
+    docker logs --timestamps "$CONTAINER" > "$OUTDIR/container.log" 2>&1 || true
     docker cp "$CONTAINER:/opt/evidence/." "$OUTDIR/" >/dev/null 2>&1 || true
     docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
   fi
@@ -158,6 +161,10 @@ for _ in $(seq 1 60); do
   fi
   sleep 1
 done
+
+docker inspect -f '{{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}}' \
+  "$CONTAINER" > "$OUTDIR/container-state.txt" 2>&1 || true
+docker exec "$CONTAINER" systemctl is-system-running > "$OUTDIR/systemd-state.txt" 2>&1 || true
 
 docker exec "$CONTAINER" mkdir -p \
   /opt/levee-kit/deploy/systemd /opt/levee-input/old /opt/levee-input/new \
