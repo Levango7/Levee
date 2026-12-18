@@ -35,6 +35,8 @@ jobs:
     steps:
       - name: Checkout LEVEE
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # was: @v5
+        with:
+          fetch-depth: 0  # the old release's own config template is read via git show
 
       - name: Download the two released linux/amd64 archives and checksums
         shell: bash
@@ -53,6 +55,9 @@ jobs:
           gh release download "$new" --repo "$GITHUB_REPOSITORY" \
             --pattern "levee_${new#v}_linux_amd64.tar.gz" --pattern checksums.txt \
             --dir "$RUNNER_TEMP/drill/new" --clobber
+          # Install the old release with its own template, not today's sample:
+          # newer samples may carry values the old validator rejects.
+          git show "$old:config.example.yaml" > "$RUNNER_TEMP/drill/old/config.example.yaml"
           ls -l "$RUNNER_TEMP/drill/old" "$RUNNER_TEMP/drill/new"
 
       - name: Run the offline install and upgrade drill
