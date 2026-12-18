@@ -1,0 +1,85 @@
+name: offline-baremetal-drill
+
+# Real release -> install -> upgrade acceptance on a disposable systemd
+# container. The fixture image is built online; the install/upgrade itself runs
+# with Docker networking disabled. Evidence is uploaded even when the drill
+# fails, so a red run still explains itself. No production host, cloud resource
+# or published port is involved, and every credential below is a fixture value.
+on:
+  workflow_dispatch:
+    inputs:
+      old_tag:
+        description: Release tag installed first (for example v1.26.1)
+        required: true
+        default: v1.26.1
+      new_tag:
+        description: Release tag upgraded to (for example v1.27.0-rc.1)
+        required: true
+        default: v1.27.0-rc.1
+  pull_request:
+    paths:
+      - scripts/offline-baremetal-drill.sh
+      - deploy/baremetal/Dockerfile.acceptance
+      - deploy/baremetal/install.sh
+      - deploy/systemd/levee.service
+      - deploy/systemd/levee-web.service
+      - .github/workflows/offline-baremetal-drill.yml
+
+permissions:
+  contents: read
+
+jobs:
+  offline-drill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout LEVEE
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # was: @v5
+
+      - name: Download the two released linux/amd64 archives and checksums
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OLD_TAG: ${{ inputs.old_tag }}
+          NEW_TAG: ${{ inputs.new_tag }}
+        run: |
+          set -Eeuo pipefail
+          old="${OLD_TAG:-v1.26.1}"
+          new="${NEW_TAG:-v1.27.0-rc.1}"
+          mkdir -p "$RUNNER_TEMP/drill/old" "$RUNNER_TEMP/drill/new"
+          gh release download "$old" --repo "$GITHUB_REPOSITORY" \
+            --pattern "levee_${old#v}_linux_amd64.tar.gz" --pattern checksums.txt \
+            --dir "$RUNNER_TEMP/drill/old" --clobber
+          gh release download "$new" --repo "$GITHUB_REPOSITORY" \
+            --pattern "levee_${new#v}_linux_amd64.tar.gz" --pattern checksums.txt \
+            --dir "$RUNNER_TEMP/drill/new" --clobber
+          ls -l "$RUNNER_TEMP/drill/old" "$RUNNER_TEMP/drill/new"
+
+      - name: Run the offline install and upgrade drill
+        shell: bash
+        env:
+          OLD_TAG: ${{ inputs.old_tag }}
+          NEW_TAG: ${{ inputs.new_tag }}
+        run: |
+          set -Eeuo pipefail
+          old="${OLD_TAG:-v1.26.1}"
+          new="${NEW_TAG:-v1.27.0-rc.1}"
+          scripts/offline-baremetal-drill.sh \
+            --old-archive "$RUNNER_TEMP/drill/old/levee_${old#v}_linux_amd64.tar.gz" \
+            --new-archive "$RUNNER_TEMP/drill/new/levee_${new#v}_linux_amd64.tar.gz" \
+            --checksums "$RUNNER_TEMP/drill/old/checksums.txt" \
+            --checksums "$RUNNER_TEMP/drill/new/checksums.txt" \
+            --outdir "$RUNNER_TEMP/offline-drill-evidence"
+
+      - name: Upload drill evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # was: @v4
+        with:
+          name: offline-baremetal-drill-evidence
+          path: ${{ runner.temp }}/offline-drill-evidence
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Remove the disposable acceptance container
+        if: always()
+        run: docker ps -aq --filter name=levee-offline-acceptance | xargs -r docker rm -f
