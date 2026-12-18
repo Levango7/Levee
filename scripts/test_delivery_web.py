@@ -44,6 +44,14 @@ class DeliveryWebTests(unittest.TestCase):
         self.assertIn("http://127.0.0.1:{{ .Values.service.webPort }}", notes)
         self.assertIn("system doctor", notes)
 
+    def test_installed_config_is_readable_by_the_service_user(self):
+        install = self.read("deploy/baremetal/install.sh")
+        self.assertIn(
+            'install -m 0640 -o root -g "$RUN_USER" "$SRC_DIR/config.example.yaml"',
+            install,
+        )
+        self.assertIn('chgrp "$RUN_USER" "$ETC_DIR/config.yaml"', install)
+
     def test_systemd_installs_and_starts_the_web_unit(self):
         unit = self.read("deploy/systemd/levee-web.service")
         install = self.read("deploy/baremetal/install.sh")
