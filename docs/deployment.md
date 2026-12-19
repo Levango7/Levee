@@ -269,12 +269,29 @@ levee backup --output /backup/levee-2026-08-28.db --verify-only
 > `levee backup` 只覆盖数据库本身，**不是**整个部署的备份；结果文档会带 `scope: database-only` 明示这一点。以下文件型状态都不在数据库备份内，需与数据库备份一起单独归档并异地留存：
 >
 > - 模板库：默认 `~/.levee/templates/*.json`（`<dataDir>` 的父目录下）。恢复到新目录后若模板库缺失，`template list` 为空、`levee new <name>` 会报 template not found；
-> - serve 的审计归档 `<dataDir>/audit-archive/audit-archive.jsonl`（归档语义见 §5.6 与 `config.example.yaml` 的 `audit.retention_*`）；
+> - serve 的审计归档 `<dataDir>/audit-archive/audit-archive.jsonl`（归档语义与容量/异地策略见 §10.1 与 [ADR-013](adr/ADR-013-audit-archive-lifecycle-policy.md)，配置见 `config.example.yaml` 的 `audit.retention_*`）；
 > - `<dataDir>` 下的策略/角色/权限 YAML、`drift/` 基线与快照、`plugins/` 与插件注册库、`push.json` / `push_devices.json`、`feedback.json` 等。
 >
 > `push.json` 等文件可能含凭据，归档需按密钥同等保护。
 
 建议用 cron 周期备份并把产物异地留存。恢复见第 11 节升级流程与 cli-reference。
+
+### 10.1 审计归档的容量、生命周期与异地留存（策略见 [ADR-013](adr/ADR-013-audit-archive-lifecycle-policy.md)）
+
+机制一句话：`retention_days`（默认 180）超龄的审计行由 serve 侧清扫追加导出到 `<dataDir>/audit-archive/audit-archive.jsonl`；**活表行永不删除**（WORM + 哈希链），归档文件本身同时是幂等去重账本（重启时按文件内容续种）。
+
+- **不轮转/不切割**：对活跃 JSONL 做 rename/truncate/按月切割，会在下次 serve 重启后把仍在库内的超龄行重复导出。文件保持追加式永续；如需回收空间属产品级改动（需先给清扫器加持久化水位），不要在线上手切。
+- **容量估算**：每行 0.5–2 KiB；`日均审计条数 × 1.5 KiB × 天数`。参考：1 万条/天 ≈ 5.5 GB/年。给数据卷配 80% 使用率告警（§9）。
+- **每日异地快照（运维执行，LEVEE 不内置上传）**：
+
+  ```bash
+  # 每日快照 + 校验和，推到对象存储并启用 WORM/合规保留（≥180 天，建议 1 年）
+  sha256sum /var/lib/levee/data/audit-archive/audit-archive.jsonl > /backup/audit-archive.jsonl.sha256
+  rclone copy /var/lib/levee/data/audit-archive/ remote:levee-audit/$(date +%F)/ --checksum
+  ```
+
+  WORM 落点：S3 Object Lock（compliance mode）、OSS 合规保留策略、MinIO object retention 均可；保留期 ≥180 天（M-02 底线），建议 1 年。
+- **恢复演练**：每年至少一次——从对象存储取回副本、`sha256sum -c` 校验、抽行与 `levee audit list` 比对；纳入 §15 交付检查单年检项。
 
 > PostgreSQL 恢复语义（v1.13+）：恢复到**空库**是主路径——恢复前自动重放迁移建齐 schema，再按外键依赖拓扑序回放，旧版本备份同样可用；目标库**仍有数据**时恢复会被拒绝并列出持数表，仅灾难恢复场景可加 `--allow-destructive-restore`（单事务内临时挂起 WORM 触发器、提交前校验恢复）。CI 对 PG 备份/恢复做全链路演练门禁（建库→造数→dump→恢复→逐表指纹对比）。
 
