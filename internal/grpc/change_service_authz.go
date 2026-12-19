@@ -46,6 +46,22 @@ import (
 // The parameter is named entry rather than audit so it does not shadow the
 // internal/audit package this function now calls into.
 func (s *ChangeService) recordAudit(ctx context.Context, entry *state.Audit) {
+	// Audit rows are tenant-owned (the migration backfills legacy empty
+	// tenant_id to DefaultTenantID). Stamp the owning tenant at write time:
+	// tenant-scoped readers such as opsMeshAuditEvidence's ListAudits filter
+	// otherwise find no rows and report an intact chain as unverified with an
+	// all-zero record hash. A non-empty run tenant wins; TenantStore overrides
+	// this with the caller's tenant when multi-tenancy is enabled.
+	if entry != nil && entry.TenantID == "" {
+		if entry.RunID != "" {
+			if run, err := s.store.GetRun(ctx, entry.RunID); err == nil && run != nil && run.TenantID != "" {
+				entry.TenantID = run.TenantID
+			}
+		}
+		if entry.TenantID == "" {
+			entry.TenantID = state.DefaultTenantID
+		}
+	}
 	if err := audit.Record(ctx, s.store, entry); err != nil {
 		log.Warn("audit write failed",
 			"run_id", entry.RunID,
