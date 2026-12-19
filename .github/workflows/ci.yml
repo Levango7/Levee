@@ -1061,6 +1061,18 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
+      - name: scope freeze guard (ADR-011)
+        # Pull requests only. The checkout above has full history, so the
+        # three-dot diff against the PR's base SHA is the PR's own delta.
+        # A frozen-area touch fails unless the product owner has labelled the
+        # PR `scope-freeze-approved`; the label comes from the event payload,
+        # so if it was added after the first run, re-trigger via
+        # `gh workflow run ci.yml --ref <branch>` (or an empty commit).
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: python3 scripts/check_scope_freeze.py --base "$BASE_SHA" --labels "$PR_LABELS"
       - name: install helm
         env:
           HELM_VERSION: v3.18.4
