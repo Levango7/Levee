@@ -264,7 +264,9 @@ func TestSnapshotterCaptureFailureFailsClosed(t *testing.T) {
 
 func TestSnapshotterAuditOnlyCapture(t *testing.T) {
 	// strategy: snapshot with NO declared paths: an audit-only record is
-	// still written (empty payloads), restore is a documented no-op.
+	// still written (empty payloads); restore must refuse it. A nil return
+	// here would be counted by the rollback manager as a completed
+	// compensation even though nothing was restored.
 	vfs := newSnapVFS(nil)
 	dir := t.TempDir()
 	rx, _ := newSnapEngine(t, vfs, "web1", "chg-6", dir)
@@ -281,7 +283,9 @@ func TestSnapshotterAuditOnlyCapture(t *testing.T) {
 	// No transport command was issued (nothing to fetch).
 	assert.Empty(t, vfs.commands())
 
-	require.NoError(t, s.RestoreForStep(context.Background(), "run-2", "web1", step))
+	err = s.RestoreForStep(context.Background(), "run-2", "web1", step)
+	require.Error(t, err, "audit-only snapshot must not read as a successful restore")
+	assert.Contains(t, err.Error(), "no payload")
 	assert.Empty(t, vfs.uploads)
 }
 

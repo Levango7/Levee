@@ -1882,6 +1882,75 @@ func (s *SQLiteStore) ListAuditChainPage(ctx context.Context, after *AuditCursor
 	return out, nil
 }
 
+// FirstUnsealedAudit returns the earliest row (in chain order) whose curr_hash
+// is still empty. The partial index idx_audit_unsealed makes this a single
+// index probe when nothing is pending, which is the steady state.
+func (s *SQLiteStore) FirstUnsealedAudit(ctx context.Context, tenantID string) (*Audit, error) {
+	q, args := firstUnsealedAuditSQL(tenantID)
+
+	a := &Audit{}
+	err := s.db.QueryRowContext(ctx, q, args...).Scan(
+		&a.ID, &a.RunID, &a.Action, &a.Actor, &a.Target, &a.Result, &a.Timestamp, &a.TenantID, &a.PrevHash, &a.CurrHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("state: first unsealed audit: %w", err)
+	}
+	return a, nil
+}
+
+// AuditChainPredecessor returns the row immediately before the cursor in chain
+// order, or (nil, nil) when the cursor is the first visible row. The row-value
+// comparison keeps this an index seek on idx_audit_chain (the same spelling
+// auditChainPageSQL uses; see the comment there for why OR is not equivalent
+// in the SQLite planner).
+func (s *SQLiteStore) AuditChainPredecessor(ctx context.Context, before AuditCursor, tenantID string) (*Audit, error) {
+	q, args := auditChainPredecessorSQL(before, tenantID)
+
+	a := &Audit{}
+	err := s.db.QueryRowContext(ctx, q, args...).Scan(
+		&a.ID, &a.RunID, &a.Action, &a.Actor, &a.Target, &a.Result, &a.Timestamp, &a.TenantID, &a.PrevHash, &a.CurrHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("state: audit chain predecessor: %w", err)
+	}
+	return a, nil
+}
+
+// firstUnsealedAuditSQL is the lookup SealTail starts from. It is a partial-
+// index probe: idx_audit_unsealed contains exactly the rows with curr_hash =
+// ” and is ordered (timestamp, id), which is the chain order.
+func firstUnsealedAuditSQL(tenantID string) (string, []any) {
+	q := `SELECT id, run_id, action, actor, target, result, timestamp, tenant_id, prev_hash, curr_hash
+		FROM audit WHERE curr_hash = ''`
+	var args []any
+	if tenantID != "" {
+		q += " AND tenant_id = ?"
+		args = append(args, tenantID)
+	}
+	q += " ORDER BY timestamp ASC, id ASC LIMIT 1"
+	return q, args
+}
+
+// auditChainPredecessorSQL finds the row immediately before a cursor in chain
+// order. Row-value comparison on (timestamp, id) keeps this a range seek on
+// idx_audit_chain — the same spelling as auditChainPageSQL, and for the same
+// reason (see the comment there).
+func auditChainPredecessorSQL(before AuditCursor, tenantID string) (string, []any) {
+	q := `SELECT id, run_id, action, actor, target, result, timestamp, tenant_id, prev_hash, curr_hash
+		FROM audit WHERE (timestamp, id) < (?, ?)`
+	args := []any{before.Timestamp, before.ID}
+	if tenantID != "" {
+		q += " AND tenant_id = ?"
+		args = append(args, tenantID)
+	}
+	q += " ORDER BY timestamp DESC, id DESC LIMIT 1"
+	return q, args
+}
+
 // auditChainPageSQL builds the paged chain read for SQLite.
 //
 // The keyset predicate is a ROW-VALUE comparison — (timestamp, id) > (?, ?) —

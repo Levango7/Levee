@@ -1191,6 +1191,28 @@ func (s *TenantStore) ListAuditChainPage(ctx context.Context, after *state.Audit
 	return s.base.ListAuditChainPage(ctx, after, limit, tid)
 }
 
+// FirstUnsealedAudit scopes the incremental-seal lookup to the caller's
+// tenant, the same way ListAuditChainPage scopes the walk. The tenantID
+// argument is ignored on purpose: a caller must not be able to name another
+// tenant's chain.
+func (s *TenantStore) FirstUnsealedAudit(ctx context.Context, _ string) (*state.Audit, error) {
+	_, tid, err := s.scope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.base.FirstUnsealedAudit(ctx, tid)
+}
+
+// AuditChainPredecessor scopes the predecessor lookup to the caller's tenant,
+// mirroring ListAuditChainPage. The cursor passes through untouched.
+func (s *TenantStore) AuditChainPredecessor(ctx context.Context, before state.AuditCursor, _ string) (*state.Audit, error) {
+	_, tid, err := s.scope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.base.AuditChainPredecessor(ctx, before, tid)
+}
+
 // --- Assignment (cross-node dispatch) ---------------------------------------
 
 func (s *TenantStore) CreateAssignment(ctx context.Context, a *state.Assignment) error {

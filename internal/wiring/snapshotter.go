@@ -75,10 +75,11 @@ func newRemoteSnapshotter(rx *runExec, mgr *rollback.SnapshotManager, changeID s
 
 // CaptureForStep pulls each declared SnapshotPaths entry from the target
 // and stores it in the snapshot store under the change key. Steps
-// declaring no paths produce an audit-only snapshot record (empty
-// contents, restore no-op), mirroring the local manager semantics. A
-// capture error aborts the run (the closure's abort policy: 快照创建
-// 失败则该目标机不进 apply).
+// declaring no paths (and not a built-in database capture) produce an
+// audit-only snapshot record with empty contents; RestoreForStep refuses
+// such a record instead of reporting a successful restore. A capture
+// error aborts the run (the closure's abort policy: 快照创建失败则该
+// 目标机不进 apply).
 func (s *remoteSnapshotter) CaptureForStep(ctx context.Context, runID, target string, step plan.PlanStep) error {
 	if step.Rollback == nil {
 		return nil // not a snapshot step; the engine filters these already
@@ -101,7 +102,7 @@ func (s *remoteSnapshotter) CaptureForStep(ctx context.Context, runID, target st
 		}
 	}()
 	payloads := map[string]string{}
-	if step.Module == "mysql" && step.Action == "query" {
+	if rollback.BuiltinSnapshotDomain(step.Module, step.Action) == rollback.SnapshotDomainMySQL {
 		ch, target, err := s.rx.channelFor(ctx, target)
 		if err != nil {
 			return fmt.Errorf("channel for schema snapshot of %q: %w", target, err)
@@ -114,7 +115,7 @@ func (s *remoteSnapshotter) CaptureForStep(ctx context.Context, runID, target st
 			payloads[key] = value
 		}
 	}
-	if step.Module == "pg" && step.Action == "query" {
+	if rollback.BuiltinSnapshotDomain(step.Module, step.Action) == rollback.SnapshotDomainPostgres {
 		ch, target, err := s.rx.channelFor(ctx, target)
 		if err != nil {
 			return fmt.Errorf("channel for PostgreSQL schema snapshot of %q: %w", target, err)
@@ -142,7 +143,8 @@ func (s *remoteSnapshotter) CaptureForStep(ctx context.Context, runID, target st
 	}
 	if len(payloads) == 0 {
 		captureOK = true
-		// Audit-only record: no payload, restore will be a no-op.
+		// Audit-only record: no payload. RestoreForStep refuses it explicitly
+		// (a restore that restores nothing must not be counted as completed).
 		log.Info("snapshot captured (audit-only, no paths)",
 			"run_id", runID,
 			"change_id", s.key,
@@ -179,8 +181,9 @@ func (s *remoteSnapshotter) CaptureAfterForStep(ctx context.Context, runID, targ
 	if step.Rollback == nil || step.Rollback.Strategy != "snapshot" {
 		return nil
 	}
-	isMySQL := step.Module == "mysql" && step.Action == "query"
-	isPG := isPGSchemaStep(step)
+	domain := rollback.BuiltinSnapshotDomain(step.Module, step.Action)
+	isMySQL := domain == rollback.SnapshotDomainMySQL
+	isPG := domain == rollback.SnapshotDomainPostgres
 	if !isMySQL && !isPG {
 		return nil
 	}
@@ -265,8 +268,11 @@ func (s *remoteSnapshotter) RestoreForStep(ctx context.Context, runID, target st
 		return fmt.Errorf("snapshot %q for pg.query step %q contains no restorable PostgreSQL DDL payload (legacy or audit-only record)", snap.ID, step.Name)
 	}
 	if len(payloads) == 0 {
-		// Audit-only snapshot (no declared paths): nothing to restore.
-		return nil
+		// Audit-only snapshot (no declared paths, no built-in database
+		// payload): there is nothing to restore. Return an error rather than
+		// nil: the rollback manager counts a nil error as a completed
+		// compensation, which would turn "captured nothing" into "restored".
+		return fmt.Errorf("snapshot %q for step %q has no payload to restore (audit-only capture: no snapshot_paths and no built-in database payload)", snap.ID, step.Name)
 	}
 
 	ch, targetDesc, err := s.rx.channelFor(ctx, target)
@@ -613,7 +619,7 @@ const (
 )
 
 func isPGSchemaStep(step plan.PlanStep) bool {
-	return step.Module == "pg" && step.Action == "query"
+	return rollback.BuiltinSnapshotDomain(step.Module, step.Action) == rollback.SnapshotDomainPostgres
 }
 
 func hasPGSchemaPayload(payloads map[string]string) bool {

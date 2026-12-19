@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
+	"github.com/nexus/levee/internal/metrics"
 	"github.com/nexus/levee/internal/state"
 )
 
@@ -136,24 +138,20 @@ func ComputeAuditHash(a *state.Audit, prevHash string) string {
 // sealed against a predecessor that is no longer its own. Comparing against the
 // last row read makes the walk move forward no matter what arrives at the head.
 //
-// The cost that paging does NOT remove is the read itself: sealing still walks
-// every visible row, and Record calls it per write. A deployment with a very
-// large audit log therefore still pays a full scan per audit write. Making that
-// incremental means sealing only the rows after the sealed tail, which needs a
-// way to tell a mid-chain hole from a merely new tail (an index over unsealed
-// rows, say) — a change to what a broken chain means, so it is not folded in
-// here.
+// This full walk is what Seal and Verify use. The production write path
+// (Record) uses SealTail instead: it finds the earliest unsealed row through
+// the partial index idx_audit_unsealed and walks forward from there, so the
+// steady-state cost no longer scales with the sealed prefix. The per-row
+// tamper check below is a SELF-CONTAINED judgement (it hashes against the
+// row's own stored PrevHash), and Seal/Verify still perform it for every row.
+// SealTail deliberately performs it only from the first unsealed row onward
+// (plus the immediate predecessor); rows before it are covered by the WORM
+// triggers and by the full Verify, not by every audit write. The trade-off,
+// measurements and rejected alternatives are in
+// docs/adr/ADR-012-incremental-audit-sealing.md and
+// docs/audit-chain-scale-design.md. Reproduce the shapes with:
 //
-// That cost is now measured rather than asserted: see
-// docs/audit-chain-scale-design.md (~3.5 µs per row per write, measured on
-// SQLite; 95% of Record's time at 5k rows is this walk). The same document
-// records why the tempting shortcuts are not taken — in particular that the
-// per-row tamper check below is a SELF-CONTAINED judgement (it hashes against
-// the row's own stored PrevHash, not a sequentially accumulated one), so
-// skipping a sealed prefix would skip the write-time check for every row in it.
-// Reproduce the number with:
-//
-//	go test -run XXX -bench 'BenchmarkAuditRecordSealsWholeChain' -benchtime 20x ./internal/audit/
+//	go test -run XXX -bench 'BenchmarkAuditRecordSealTail|BenchmarkAuditChainSealSteadyState' -benchtime 20x ./internal/audit/
 func (b *AuditChainBuilder) walkChain(ctx context.Context, fn func(a *state.Audit) error) error {
 	limit := b.pageSize
 	if limit <= 0 {
@@ -246,6 +244,139 @@ func (b *AuditChainBuilder) Seal(ctx context.Context) (int, error) {
 	return sealed, nil
 }
 
+// SealTail is the sealing entry point of the production write path (Record).
+// It extends the chain over the rows that still need a hash, starting at the
+// earliest unsealed row in chain order, instead of re-reading the sealed
+// prefix on every audit write.
+//
+// How it stays correct:
+//
+//   - The earliest unsealed row is found through the partial index
+//     idx_audit_unsealed (WHERE curr_hash = ”), so a steady-state write costs
+//     one index probe rather than a full-chain walk.
+//   - The row immediately before it supplies the predecessor hash. That row is
+//     also self-checked: if its content no longer yields its own stored
+//     hashes, SealTail refuses to extend the chain and returns ErrChainBroken.
+//     A tampered row later in the suffix is caught by the same three-case
+//     discriminator Seal uses (see Seal's comment).
+//   - A row that is sealed but got displaced by a later, earlier-sorting row
+//     is relinked on the way through, exactly as Seal does. So a backdated
+//     write or a same-millisecond tie heals on the next SealTail — not only
+//     on an explicit full Seal.
+//   - If a concurrent writer lands a row behind the walk's cursor, that row
+//     stays unsealed until the next call. SealTail makes a bounded number of
+//     passes to pick those up, so one write is not held hostage by a stream
+//     of concurrent writers.
+//
+// What it deliberately does NOT do is re-verify the content of every row in
+// the sealed prefix on every write. That was the cost this method exists to
+// remove; it is a change of security posture, agreed explicitly (ADR-012).
+// The sealed prefix keeps three defences: the database WORM triggers (the
+// primary one), the immediate predecessor self-check on every write, and the
+// full-chain Verify — which operators, periodic checks and any full Seal still
+// run. Verify is the authoritative judgement; SealTail makes the common write
+// path not pay for it.
+func (b *AuditChainBuilder) SealTail(ctx context.Context) (int, error) {
+	// A concurrent writer can land a row behind the cursor while a pass is in
+	// flight. Each pass closes everything visible at its start; the bound
+	// keeps a sustained stream of concurrent writers from holding this call in
+	// a loop forever. Whatever remains is closed by the next write or by Seal.
+	const maxPasses = 4
+	total := 0
+	for pass := 0; pass < maxPasses; pass++ {
+		n, more, err := b.sealUnsealedTailPass(ctx)
+		total += n
+		if err != nil {
+			return total, err
+		}
+		if !more {
+			return total, nil
+		}
+	}
+	return total, nil
+}
+
+// sealUnsealedTailPass performs one SealTail pass. more reports that a new
+// unsealed row was visible after the pass finished (another writer got in
+// behind the cursor), so the caller may take another pass.
+func (b *AuditChainBuilder) sealUnsealedTailPass(ctx context.Context) (sealed int, more bool, err error) {
+	first, err := b.store.FirstUnsealedAudit(ctx, "")
+	if err != nil {
+		return 0, false, fmt.Errorf("audit: find first unsealed audit: %w", err)
+	}
+	if first == nil {
+		return 0, false, nil
+	}
+
+	prev := ""
+	var cursor *state.AuditCursor
+	pred, err := b.store.AuditChainPredecessor(ctx,
+		state.AuditCursor{Timestamp: first.Timestamp, ID: first.ID}, "")
+	if err != nil {
+		return 0, false, fmt.Errorf("audit: audit chain predecessor: %w", err)
+	}
+	if pred != nil {
+		// The immediate predecessor is the one sealed-prefix row this path
+		// still re-checks on every write. A predecessor whose content was
+		// altered no longer matches its own stored hashes; extending the chain
+		// over it would launder that edit (the same reasoning as Seal's
+		// self-inconsistency branch).
+		if ComputeAuditHash(pred, pred.PrevHash) != pred.CurrHash {
+			return 0, false, fmt.Errorf("audit: seal audit %q: predecessor %q content no longer matches the hashes it was sealed with: %w",
+				first.ID, pred.ID, ErrChainBroken)
+		}
+		prev = pred.CurrHash
+		cursor = &state.AuditCursor{Timestamp: pred.Timestamp, ID: pred.ID}
+	}
+
+	limit := b.pageSize
+	if limit <= 0 {
+		limit = state.DefaultAuditChainPageSize
+	}
+	for {
+		page, err := b.store.ListAuditChainPage(ctx, cursor, limit, "")
+		if err != nil {
+			return sealed, false, fmt.Errorf("audit: list audits for tail seal: %w", err)
+		}
+		for _, a := range page {
+			want := ComputeAuditHash(a, prev)
+			switch {
+			case a.PrevHash == prev && a.CurrHash == want:
+				// Already what this walk would write.
+			case a.CurrHash == "":
+				if err := b.store.UpdateAuditChain(ctx, a.ID, prev, want); err != nil {
+					return sealed, false, fmt.Errorf("audit: seal audit %q: %w", a.ID, err)
+				}
+				sealed++
+			case ComputeAuditHash(a, a.PrevHash) == a.CurrHash:
+				// Self-consistent but displaced (an earlier-sorting row
+				// arrived after it was sealed): relink it here.
+				if err := b.store.UpdateAuditChain(ctx, a.ID, prev, want); err != nil {
+					return sealed, false, fmt.Errorf("audit: seal audit %q: %w", a.ID, err)
+				}
+				sealed++
+			default:
+				return sealed, false, fmt.Errorf("audit: seal audit %q: record content no longer matches the hashes it was sealed with: %w",
+					a.ID, ErrChainBroken)
+			}
+			prev = want
+		}
+		if len(page) < limit {
+			break
+		}
+		last := page[len(page)-1]
+		cursor = &state.AuditCursor{Timestamp: last.Timestamp, ID: last.ID}
+	}
+
+	// Rows visible now that were invisible to the walk (inserted behind its
+	// cursor) remain unsealed. Report that so SealTail takes another pass.
+	again, err := b.store.FirstUnsealedAudit(ctx, "")
+	if err != nil {
+		return sealed, false, fmt.Errorf("audit: recheck unsealed audits: %w", err)
+	}
+	return sealed, again != nil, nil
+}
+
 // Rebuild discards the stored hashes and recomputes the whole chain, returning
 // how many rows it wrote. It is the deliberate administrative override for a
 // chain Seal refuses to repair, and the audit-side counterpart of the trace
@@ -290,6 +421,8 @@ func (b *AuditChainBuilder) Rebuild(ctx context.Context) (int, error) {
 // only to re-establish the chain over rows that were legitimately left
 // unsealed.
 func (b *AuditChainBuilder) Verify(ctx context.Context) (*AuditChainResult, error) {
+	verifyStart := time.Now()
+	defer func() { metrics.Default.ObserveAuditVerify(time.Since(verifyStart)) }()
 	result := &AuditChainResult{Valid: true}
 
 	prev := ""

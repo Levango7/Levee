@@ -27,7 +27,7 @@ const baseSchemaVersion = 1
 // to migrations. It must always equal the version of the highest step (or
 // baseSchemaVersion when the list is empty), and schema.sql must be kept in
 // sync so that a fresh database built from it lands on this version.
-const currentSchemaVersion = 16
+const currentSchemaVersion = 17
 
 // ErrSchemaTooNew is returned when the database was migrated by a newer
 // binary. Opening it read-write would let this binary write through a schema
@@ -537,6 +537,18 @@ END`,
 		version: 16,
 		stmts: []string{
 			`ALTER TABLE steps ADD COLUMN not_executed INTEGER NOT NULL DEFAULT 0`,
+		},
+	},
+	{
+		// Incremental audit-chain sealing (audit.SealTail): the seal must find
+		// the earliest unsealed row without walking the sealed prefix.
+		// idx_audit_unsealed is a partial index over exactly the unsealed rows
+		// (curr_hash = ''), so that lookup is one index probe in the steady
+		// state instead of a full-chain read. See schema.sql for the twin
+		// definition and docs/adr/ADR-012-incremental-audit-sealing.md.
+		version: 17,
+		stmts: []string{
+			`CREATE INDEX IF NOT EXISTS idx_audit_unsealed ON audit (timestamp, id) WHERE curr_hash = ''`,
 		},
 	},
 }

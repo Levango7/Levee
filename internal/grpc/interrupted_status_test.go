@@ -58,3 +58,21 @@ func TestRetryChange_StillRefusesOtherStates(t *testing.T) {
 	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
 	assert.Contains(t, err.Error(), "interrupted", "the refusal message must name the full retryable set")
 }
+
+// TestRollbackChange_InterruptedRefused pins the other half of the Q1/Q3
+// decision: takeover's interrupted terminal is NOT in RollbackAdmitted. The
+// operator must go through RetryChange (an explicit re-drive) rather than a
+// rollback against a plan whose execution evidence and snapshots may be
+// incomplete. The refusal must be FailedPrecondition, not a silent partial
+// rollback.
+func TestRollbackChange_InterruptedRefused(t *testing.T) {
+	svc, store := newTestChangeServiceWithEngine(t, nil)
+	created, err := svc.CreateChange(context.Background(), &pb.CreateChangeRequest{Label: "rollback-interrupted"})
+	require.NoError(t, err)
+	setRunStatus(t, store, created.GetId(), "interrupted")
+
+	_, err = svc.RollbackChange(context.Background(), &pb.RollbackRequest{ChangeId: created.GetId()})
+	require.Error(t, err, "an interrupted run has no admitted manual rollback path")
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err))
+	assert.Contains(t, err.Error(), "can only rollback")
+}

@@ -478,6 +478,15 @@ END $$`,
 			`ALTER TABLE steps ADD COLUMN not_executed BOOLEAN NOT NULL DEFAULT FALSE`,
 		},
 	},
+	{
+		// PostgreSQL twin of SQLite v17: partial index for incremental
+		// audit-chain sealing. See internal/state/migrate.go v17 and
+		// docs/adr/ADR-012-incremental-audit-sealing.md.
+		version: 16,
+		stmts: []string{
+			`CREATE INDEX IF NOT EXISTS idx_audit_unsealed ON audit (timestamp, id) WHERE curr_hash = ''`,
+		},
+	},
 }
 
 // MigratePostgres applies the embedded PostgreSQL schema (pgschema.sql) and

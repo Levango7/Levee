@@ -3,12 +3,17 @@ package audit
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/nexus/levee/internal/log"
+	"github.com/nexus/levee/internal/metrics"
 	"github.com/nexus/levee/internal/state"
 )
 
-// Record persists an audit entry and then seals the hash chain over it.
+// Record persists an audit entry and then seals the hash chain over it with
+// SealTail: only the unsealed suffix is walked, not the whole chain (see
+// ADR-012). Seal and Verify still walk every visible row and remain the
+// full-chain integrity judgement.
 //
 // It exists because a hash chain that is never sealed is not evidence of
 // anything: every row would carry an empty CurrHash and verification would
@@ -46,12 +51,15 @@ func Record(ctx context.Context, store state.Store, a *state.Audit) error {
 	if err != nil {
 		return err
 	}
-	if _, err := b.Seal(ctx); err != nil {
+	sealStart := time.Now()
+	_, sealErr := b.SealTail(ctx)
+	metrics.Default.ObserveAuditSeal(time.Since(sealStart))
+	if sealErr != nil {
 		log.Warn("audit: hash chain seal failed",
 			"audit_id", a.ID,
 			"run_id", a.RunID,
 			"action", a.Action,
-			"error", err)
+			"error", sealErr)
 	}
 	return nil
 }

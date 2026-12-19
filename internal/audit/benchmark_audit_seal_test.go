@@ -1,8 +1,9 @@
-// benchmark_audit_seal_test.go quantifies the cost the auditchain.go comment
-// describes but never measured: Record creates a row and then Seals the whole
-// chain, and Sealing walks every visible row. This benchmark makes that number
-// reproducible instead of folklore, so the next person who considers changing
-// the seal's shape starts from this output rather than from a guess.
+// benchmark_audit_seal_test.go quantifies the cost of the two seal shapes:
+// Record (now the incremental SealTail: only the unsealed suffix) and the
+// full-chain Seal that Verify and operators still use. Before ADR-012, Record
+// called Seal and walked every visible row per write; the numbers in
+// docs/benchmark-report.md and docs/audit-chain-scale-design.md are that
+// shape's measurements.
 //
 // What it is FOR: the design doc docs/audit-chain-scale-design.md records a
 // "maintain as is, with a benchmark" decision. A decision made without a number
@@ -15,7 +16,7 @@
 // clock threshold on shared hardware would either be noise or a sleeping bug.
 // Run it locally:
 //
-//	go test -run XXX -bench BenchmarkAuditRecordSealsWholeChain -benchtime 20x ./internal/audit/
+//	go test -run XXX -bench 'BenchmarkAuditRecordSealTail|BenchmarkAuditChainSealSteadyState' -benchtime 20x ./internal/audit/
 package audit
 
 import (
@@ -91,20 +92,19 @@ func newWriteAudit(i int) *state.Audit {
 	}
 }
 
-// BenchmarkAuditRecordSealsWholeChain measures audit.Record at three chain
-// sizes. The three points exist to show the SHAPE of the cost: if this ever
-// stops being roughly linear in rows, the note that says "sealing still walks
-// every visible row" is stale and the design doc's decision needs revisiting.
-func BenchmarkAuditRecordSealsWholeChain(b *testing.B) {
+// BenchmarkAuditRecordSealTail measures audit.Record — insert plus SealTail —
+// at the chain sizes. After ADR-012 the shape to expect is FLAT in the sealed
+// prefix: a Record reads one unsealed row and the predecessor's hash. If these
+// numbers ever grow with sealed_rows again, something put the full walk back
+// on the write path.
+func BenchmarkAuditRecordSealTail(b *testing.B) {
 	for _, rows := range benchChainSizes() {
 		b.Run(fmt.Sprintf("sealed_rows=%d", rows), func(b *testing.B) {
 			store := seedAuditRows(b, rows)
 			ctx := context.Background()
 
 			// Put the chain in its steady state: every seeded row sealed. This
-			// is the precondition the second Seal inside Record actually runs
-			// under, and it is also the worst case for the walk — nothing to
-			// write, everything to read and hash.
+			// is the precondition every Record runs under.
 			bld, err := NewAuditChainBuilder(store)
 			if err != nil {
 				b.Fatal(err)
@@ -127,10 +127,9 @@ func BenchmarkAuditRecordSealsWholeChain(b *testing.B) {
 	}
 }
 
-// BenchmarkAuditChainSealSteadyState isolates the seal from the insert, so a
-// reader can tell "the walk is expensive" from "the insert is expensive". It
-// Seals a chain that is already sealed, which is exactly what every Record
-// after the first one on a quiet system pays.
+// BenchmarkAuditChainSealSteadyState isolates the FULL-chain Seal from the
+// insert. It is no longer what Record pays (ADR-012: Record uses SealTail);
+// it is the cost of the explicit full Seal and, in shape, of Verify's walk.
 func BenchmarkAuditChainSealSteadyState(b *testing.B) {
 	for _, rows := range benchChainSizes() {
 		b.Run(fmt.Sprintf("sealed_rows=%d", rows), func(b *testing.B) {

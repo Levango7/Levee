@@ -467,7 +467,7 @@ SLO 门禁分三段时序，覆盖变更前后全窗口：
 
 - 进入白名单（显式允许该不可逆动作在该 workflow 使用）。
 - 审批级别强制升高到高危。
-- 不参与自动回滚（回滚协议跳过该动作，仅回滚可逆部分）。
+- 不可逆判定**不决定**回滚是否执行：回滚 manager 不读该字段，wiring 使用 `WithWhitelistAll`。是否回滚只取决于该 step 的 `rollback` 声明；没有声明就是 compensation gap。见 [`docs/recovery-capability-matrix.md`](recovery-capability-matrix.md)。
 
 ##### 4.4.6.2 不受窗口约束
 

@@ -1,0 +1,25 @@
+{{- if and .Values.monitoring .Values.monitoring.serviceMonitor.enabled }}
+{{/*
+  抓取 /metrics（http 端口）。注意 gateway.metricsPublic 默认 false——本模板不会替你
+  把指标端点变成公开；请在 Prometheus 侧配置鉴权（authorization / oauth2 等）或显式
+  打开 gateway.metricsPublic 并接受其后果。
+*/}}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "levee.fullname" . }}
+  labels:
+    {{- include "levee.labels" . | nindent 4 }}
+    {{- with .Values.monitoring.serviceMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "levee.selectorLabels" . | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .Values.monitoring.serviceMonitor.interval }}
+      scrapeTimeout: {{ .Values.monitoring.serviceMonitor.scrapeTimeout }}
+{{- end }}

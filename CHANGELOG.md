@@ -4,6 +4,32 @@
 
 ## [Unreleased]
 
+### 可观测性（审计链耗时直方图；Helm 可选 ServiceMonitor / PrometheusRule）
+
+- `internal/metrics` 新增无锁累计直方图（`Histogram`，Prometheus text 0.0.4 的 `_bucket`/`_sum`/`_count`）；`audit.Record` 的 `SealTail` 与 `audit.Verify` 分别记入 `levee_audit_seal_duration_seconds`、`levee_audit_verify_duration_seconds`（`metrics.Default.ObserveAuditSeal` / `ObserveAuditVerify`）。ADR-012 的性能修复现在有可观测入口。
+- Helm chart 新增 `monitoring.serviceMonitor.enabled` 与 `monitoring.prometheusRule.enabled`（默认关闭，需 Prometheus Operator CRD）：可选 ServiceMonitor（http 端口 /metrics）与 4 条基础告警（审计封链 p99 > 50ms、接管 settled、派发 unplaceable、TLS 证书 14 天内到期）。不会改变 `/metrics` 的鉴权状态。
+- `docs/deployment.md` §9 更新指标清单与 Helm monitoring 用法；模板/值文件有 helm lint 与渲染验证。
+
+### 变更（高可用/容量边界；audit-only 快照不再被算作已恢复）
+
+- 新增 `docs/ha-capability-matrix.md`：单节点 / 单 PG / 多节点 PG 集群的能力与边界；接管只收敛 `interrupted`、不续跑；`interrupted` 拒绝 `RollbackChange`、只接受 `RetryChange`；`RetryChange` 只跳过「整批全部成功且 module 幂等」的 batch，其余整批重跑并记录 `EventRetryOverUnknownOutcome`；快照在执行节点本地盘、跨节点不可见；不做 PG 选主/复制/fencing、不做多机房；给出容量相关默认值（每进程并发 run 4、每 worker 派发容量 4、每进程 200 rps/400 burst、执行租约 30s、接管/派发 10s）与未验证项。
+- fail-closed 修复：`internal/wiring/snapshotter.go` 的 `RestoreForStep` 对**无 payload 的 audit-only 快照**返回错误（此前返回 nil，回滚 manager 会把它计为 `CompletedCompensations` → `Success=true`，实际什么都没恢复）。`TestSnapshotterAuditOnlyCapture` 改为断言报错；`TestRollbackChange_InterruptedRefused` 钉住 interrupted 不在 `RollbackAdmitted`。
+- README 的集群模式条目下新增「高可用边界（必读）」并链接矩阵。
+
+### 变更（恢复能力矩阵；回滚口径回到代码事实）
+
+- 新增 `docs/recovery-capability-matrix.md`：自动回滚的真实分支（无声明 = compensation gap；`snapshot` 与 `rollback.steps` 互斥；`on_failure: manual` 不自动派发；`Irreversible` 不决定回滚是否执行）、动作级内置前像（仅 `mysql.query` DDL-only 与 `pg.query` 按表）与各数据域的恢复边界。动作表由 `internal/docgen`（新 target `action-recovery`）从执行器注册表、`dsl.IsInherentIrreversible` 与 `rollback.BuiltinSnapshotDomain` 生成，CI 的 docgen 检查钉住。
+- `internal/rollback` 新增 `StepRecoveryFor` / `SummarizeRecovery`；`internal/wiring/snapshotter.go` 改用 `rollback.BuiltinSnapshotDomain` 选择 MySQL / PostgreSQL 自动前像，矩阵与运行时同源。
+- 数据库变更发布单（dbchange ticket）的回滚段新增 `steps` / `undo_steps` / `snapshot_steps` / `without_compensation` / `irreversible_without_compensation` 计数，Markdown 明示「未声明补偿的步骤失败后不会被恢复」。
+- 订正 `docs/leveelang-spec.md` §7.2 与 `docs/levee-design.md` §4.4.6.1 中与代码不符的两条：「不可逆 → 回滚跳过该动作」「强制 snapshot」均未实现（`internal/rollback` 不读 `Irreversible`，wiring 用 `WithWhitelistAll`）；README 的「自动回滚」改为「补偿回滚」并链接恢复能力矩阵。
+
+### 性能（审计链增量封链，写路径不再随已封行数增长）
+
+- `audit.Record` 从全链 `Seal` 改为 `SealTail`（ADR-012）：靠部分索引 `idx_audit_unsealed (timestamp, id) WHERE curr_hash = ''` 找到最早未封行，只走它之后的后缀；紧邻前驱仍逐次自检，自洽但错位的行照旧重链，自不自洽的行仍返回 `ErrChainBroken`。
+- `Seal` / `Verify` 不变，仍是全链走读与完整性判定。新增 `state.Store.FirstUnsealedAudit` 与 `AuditChainPredecessor`（SQLite / PostgreSQL / TenantStore 实现），SQLite schema v17、PostgreSQL schema v16 各加一个部分索引。
+- 语义变更（已在 ADR-012 写明）：已封前缀内、非紧邻前驱的行不再在每次审计写时重验，由 WORM 触发器、`audit verify` 与全链 `Seal` 覆盖。
+- 实测（SQLite，`BenchmarkAuditRecordSealTail`）：100 / 1k / 5k / 25k / 100k 已封行下 `Record` 约 0.21 / 0.24 / 0.23 / 0.35 / 0.29 ms（此前文档记录为 0.53 / 3.41 / 18.34 / — / 275 ms）；基准 `BenchmarkAuditRecordSealsWholeChain` 更名为 `BenchmarkAuditRecordSealTail`。
+
 ## [v1.27.0-rc.2] - 2026-12-20
 
 > **发布状态：未切版。** tag `v1.27.0-rc.2` 尚未推送；Helm chart 的 `appVersion` / `values.image.tag` 仍指向已存在的 `v1.27.0-rc.1`，等 tag 与 GHCR 镜像存在后再随收尾提交升档。本节共 **60** 个小节，覆盖 `v1.27.0-rc.1..de095e50`（175 个提交）；范围与验证见 [`docs/release-notes/v1.27.0-rc.2.md`](docs/release-notes/v1.27.0-rc.2.md)。

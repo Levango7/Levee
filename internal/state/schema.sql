@@ -278,6 +278,12 @@ CREATE INDEX IF NOT EXISTS idx_audit_tenant    ON audit (tenant_id);
 -- The chain is verified by walking (timestamp, id) in order; this index makes
 -- that walk an index scan instead of a sort.
 CREATE INDEX IF NOT EXISTS idx_audit_chain     ON audit (timestamp, id);
+-- Incremental sealing (audit.SealTail) starts at the earliest unsealed row and
+-- walks forward from there. This partial index makes that lookup a single
+-- index probe in the steady state, instead of a scan of the sealed prefix.
+-- Rows drop out of the index once curr_hash is stamped (and never re-enter:
+-- the WORM trigger makes a sealed row's hashes effectively final).
+CREATE INDEX IF NOT EXISTS idx_audit_unsealed  ON audit (timestamp, id) WHERE curr_hash = '';
 
 -- WORM protection for audit. This closes the gap the hash chain alone leaves:
 -- without a database-level guard, a DBA can delete the tampered row outright

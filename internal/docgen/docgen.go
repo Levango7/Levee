@@ -151,6 +151,15 @@ func targets() []target {
 				{"code-scale", renderCodeScale},
 			},
 		},
+		{
+			name:     "docs/recovery-capability-matrix.md",
+			locate:   locateRecoveryMatrix,
+			beginFmt: beginFmt,
+			endFmt:   endFmt,
+			blocks: []block{
+				{"action-recovery", renderRecoveryMatrix},
+			},
+		},
 	}
 }
 
@@ -258,6 +267,11 @@ func locateReadme(root string) (genPath, error) {
 // a same-named decoy.
 func locatePositioning(root string) (genPath, error) {
 	return locateDoc(root, "docs/product-positioning.md", "LEVEE product positioning", "BEGIN GENERATED: proto-scale")
+}
+
+// locateRecoveryMatrix resolves docs/recovery-capability-matrix.md under root.
+func locateRecoveryMatrix(root string) (genPath, error) {
+	return locateDoc(root, "docs/recovery-capability-matrix.md", "LEVEE recovery capability matrix", "BEGIN GENERATED: action-recovery")
 }
 
 // locateDoc resolves rel under root, verifies root is a directory, and refuses a

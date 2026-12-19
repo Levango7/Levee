@@ -97,6 +97,21 @@ gateway:
   # /metrics 是否需要认证（默认需要）
   metricsPublic: false
 
+# --- 监控接入（可选；默认全关，需要集群已安装 Prometheus Operator CRD）--------
+# /metrics 默认需要认证（gateway.metricsPublic=false）。启用 ServiceMonitor 时，要么把
+# gateway.metricsPublic 设为 true，要么在 Prometheus 侧为该 Service 配置匹配的抓取鉴权。
+monitoring:
+  serviceMonitor:
+    enabled: false
+    # 额外标签：供 Prometheus 的 serviceMonitorSelector 选中（如 release: kube-prometheus-stack）
+    labels: {}
+    interval: 30s
+    scrapeTimeout: 10s
+  prometheusRule:
+    enabled: false
+    # 额外标签：供 Prometheus 的 ruleSelector 选中
+    labels: {}
+
 # 直接透传给 config.yaml 的任意配置（mapstructure 键名，见 config.example.yaml）。
 # 例：把 log 级别调成 debug、开启多租户（开启前请读 security-audit 约束）：
 # config:

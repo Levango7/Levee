@@ -240,3 +240,101 @@ func TestAuditChainPageSQL_CursorBindsTwoArgs(t *testing.T) {
 	assert.Equal(t, DefaultAuditChainPageSize, args[0],
 		"a non-positive limit falls back to the default page size")
 }
+
+// TestSQLiteStore_FirstUnsealedAudit_UsesPartialIndex pins the plan of the
+// lookup incremental sealing starts from. Without the partial index on
+// (timestamp, id) WHERE curr_hash = ”, this query would scan the sealed
+// prefix to find a row that is usually the last one — turning the O(1) entry
+// point back into the O(N) cost SealTail exists to remove.
+//
+// SQLite reports "SCAN audit USING INDEX idx_audit_unsealed" (not SEARCH):
+// the index holds ONLY unsealed rows and is already in chain order, so an
+// ordered walk of it is the cheap plan and no sort is needed. "SCAN" here is
+// the scan of the small partial index, not of the audit table. The property to
+// pin is therefore "the plan uses idx_audit_unsealed", not the word SEARCH.
+func TestSQLiteStore_FirstUnsealedAudit_UsesPartialIndex(t *testing.T) {
+	s := newTestStore(t)
+	base := time.Now().UTC().Truncate(time.Second)
+	writeChainRows(t, s, base)
+
+	q, args := firstUnsealedAuditSQL("")
+	plan := sqlitePlan(t, s, q, args...)
+	assert.Contains(t, plan, "idx_audit_unsealed",
+		"the first-unsealed lookup must use the partial index; plan was: %s", plan)
+	assert.NotContains(t, plan, "idx_audit_chain",
+		"walking the full chain index is the O(N) shape this change removes; plan was: %s", plan)
+	assert.NotContains(t, plan, "TEMP B-TREE",
+		"the partial index is already in chain order; no sort should be needed; plan was: %s", plan)
+}
+
+// TestSQLiteStore_AuditChainPredecessor_UsesChainIndex pins that finding the
+// predecessor of the first unsealed row is an index range seek on
+// idx_audit_chain rather than a reverse full scan.
+func TestSQLiteStore_AuditChainPredecessor_UsesChainIndex(t *testing.T) {
+	s := newTestStore(t)
+	base := time.Now().UTC().Truncate(time.Second)
+	writeChainRows(t, s, base)
+
+	q, args := auditChainPredecessorSQL(AuditCursor{Timestamp: base.Add(2 * time.Millisecond), ID: "cp-2"}, "")
+	plan := sqlitePlan(t, s, q, args...)
+	assert.Contains(t, plan, "idx_audit_chain",
+		"the predecessor lookup must use the chain index; plan was: %s", plan)
+	assert.NotContains(t, plan, "SCAN audit",
+		"a full scan here reintroduces the O(N) write path; plan was: %s", plan)
+}
+
+// TestPGStore_FirstUnsealedAuditAndPredecessor exercises the two queries that
+// incremental sealing (audit.SealTail) adds on the PostgreSQL dialect: the
+// partial-index lookup of the earliest unsealed row, the backward predecessor
+// lookup, and their tenant scoping. The SQLite audit tests cover the logic;
+// this one is the PG placeholder/argument check the SQLite path cannot give.
+func TestPGStore_FirstUnsealedAuditAndPredecessor(t *testing.T) {
+	if os.Getenv("LEVEE_PG_TEST_DSN") == "" {
+		t.Skip("LEVEE_PG_TEST_DSN not set; skipping PostgreSQL chain tail test")
+	}
+	store, cleanup := newPGTestStore(t)
+	defer cleanup()
+	ctx := context.Background()
+
+	base := time.Now().UTC().Truncate(time.Microsecond)
+	for i := 0; i < 3; i++ {
+		id := fmt.Sprintf("pg-tail-%d", i)
+		require.NoError(t, store.CreateAudit(ctx, &Audit{
+			ID: id, Action: "apply", Actor: "bench", Result: AuditResultSuccess,
+			Timestamp: base.Add(time.Duration(i) * time.Millisecond),
+		}))
+	}
+
+	first, err := store.FirstUnsealedAudit(ctx, "")
+	require.NoError(t, err)
+	require.NotNil(t, first)
+	assert.Equal(t, "pg-tail-0", first.ID, "the earliest unsealed row in chain order")
+
+	pred, err := store.AuditChainPredecessor(ctx, AuditCursor{Timestamp: first.Timestamp, ID: first.ID}, "")
+	require.NoError(t, err)
+	assert.Nil(t, pred, "the first row has no predecessor")
+
+	// Seal rows 0 and 2 with placeholder hashes; row 1 is now the earliest
+	// unsealed row and row 0 is its predecessor.
+	require.NoError(t, store.UpdateAuditChain(ctx, "pg-tail-0", "", "h0"))
+	require.NoError(t, store.UpdateAuditChain(ctx, "pg-tail-2", "h1", "h2"))
+
+	first, err = store.FirstUnsealedAudit(ctx, "")
+	require.NoError(t, err)
+	require.NotNil(t, first)
+	assert.Equal(t, "pg-tail-1", first.ID)
+
+	pred, err = store.AuditChainPredecessor(ctx, AuditCursor{Timestamp: first.Timestamp, ID: first.ID}, "")
+	require.NoError(t, err)
+	require.NotNil(t, pred)
+	assert.Equal(t, "pg-tail-0", pred.ID)
+	assert.Equal(t, "h0", pred.CurrHash)
+
+	// A tenant that owns none of these rows sees nothing.
+	other, err := store.FirstUnsealedAudit(ctx, "other-tenant")
+	require.NoError(t, err)
+	assert.Nil(t, other)
+	otherPred, err := store.AuditChainPredecessor(ctx, AuditCursor{Timestamp: first.Timestamp, ID: first.ID}, "other-tenant")
+	require.NoError(t, err)
+	assert.Nil(t, otherPred)
+}

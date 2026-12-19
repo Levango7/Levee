@@ -94,6 +94,8 @@ const (
 	familyTakeovers       = "levee_takeover_events_total"
 	familyDispatch        = "levee_dispatched_runs_total"
 	familyTLSCertExpiry   = "levee_tls_cert_expiry_timestamp_seconds"
+	familyAuditSealDur    = "levee_audit_seal_duration_seconds"
+	familyAuditVerifyDur  = "levee_audit_verify_duration_seconds"
 )
 
 // Dispatch results for levee_dispatched_runs_total.
@@ -300,6 +302,12 @@ type Metrics struct {
 	locksHeld     atomic.Int64
 	rollbacks     atomic.Int64
 	tlsCertExpiry atomic.Int64
+
+	// Audit chain timing histograms (ADR-012 made the write path constant
+	// time; these let an operator see whether that holds in their deployment
+	// and whether the explicit full-chain Verify stays within budget).
+	auditSeal   *Histogram
+	auditVerify *Histogram
 }
 
 // New constructs an empty collector with the fixed label sets
@@ -314,6 +322,8 @@ func New() *Metrics {
 		takeovers:      newLabeledCounters(TakeoverResultSettled, TakeoverResultSkipped),
 		dispatch:       newLabeledCounters(DispatchResultClaimed, DispatchResultSkippedBusy, DispatchResultReclaimed, DispatchResultUnplaceable),
 		channelAcquire: newMatrixCounters(),
+		auditSeal:      NewHistogram(DefaultDurationBuckets),
+		auditVerify:    NewHistogram(DefaultDurationBuckets),
 	}
 }
 
@@ -329,6 +339,28 @@ func (m *Metrics) ObserveBatchDuration(d time.Duration) {
 	m.batchSumNanos.Add(int64(d))
 	m.batchCount.Add(1)
 }
+
+// ObserveAuditSeal records the duration of the seal performed by
+// audit.Record after inserting a row (SealTail since ADR-012). This is the
+// production write-path timing, not the explicit full-chain Seal.
+func (m *Metrics) ObserveAuditSeal(d time.Duration) { m.auditSeal.Observe(d) }
+
+// ObserveAuditVerify records the duration of one full audit-chain Verify.
+func (m *Metrics) ObserveAuditVerify(d time.Duration) { m.auditVerify.Observe(d) }
+
+// AuditSealCount returns the number of observed audit Record seals.
+func (m *Metrics) AuditSealCount() int64 { return m.auditSeal.TotalCount() }
+
+// AuditSealSumSeconds returns the total seconds spent in observed audit
+// Record seals.
+func (m *Metrics) AuditSealSumSeconds() float64 { return m.auditSeal.SumSeconds() }
+
+// AuditVerifyCount returns the number of observed full audit-chain Verifies.
+func (m *Metrics) AuditVerifyCount() int64 { return m.auditVerify.TotalCount() }
+
+// AuditVerifySumSeconds returns the total seconds spent in observed full
+// audit-chain Verifies.
+func (m *Metrics) AuditVerifySumSeconds() float64 { return m.auditVerify.SumSeconds() }
 
 // IncGate records one verification gate outcome; result should be
 // GateResultPass or GateResultFail.
@@ -467,6 +499,13 @@ func (m *Metrics) render(b *strings.Builder) {
 	fmt.Fprintf(b, "# HELP %s Number of batch executions observed by LEVEE.\n", familyBatchDurCount)
 	fmt.Fprintf(b, "# TYPE %s counter\n", familyBatchDurCount)
 	fmt.Fprintf(b, "%s %d\n", familyBatchDurCount, m.BatchDurationCount())
+
+	writeHistogramFamily(b, familyAuditSealDur,
+		"Time spent sealing the audit hash chain after one audit Record insert (write path), in seconds.",
+		m.auditSeal)
+	writeHistogramFamily(b, familyAuditVerifyDur,
+		"Time spent in a full audit hash-chain verification (Verify), in seconds.",
+		m.auditVerify)
 
 	writeCounterFamily(b, familyGates,
 		"Total number of verification gates evaluated by LEVEE, partitioned by result.",
