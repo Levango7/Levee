@@ -16,6 +16,7 @@ package audit
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -234,6 +235,54 @@ func TestAuditChain_SealTail_ConcurrentSealsAreSafe(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, result.Valid, "concurrent tail seals must not fork the chain: %+v", result.Failures)
 	assert.Equal(t, 25, result.Count)
+}
+
+// TestAuditChain_ConcurrentRecordsRemainValid is the regression test for the
+// race the soak driver (tests/soak) found: concurrent Record calls can seal a
+// row from a prefix that is already stale, leaving two self-consistent rows
+// linked to each other incorrectly. No row is left unsealed in that outcome,
+// so every later SealTail sees "steady state" and the corruption is only
+// visible to Verify. SealTail now serialises walkers (in-process mutex + a
+// database lock row); this test must stay green under the race detector.
+func TestAuditChain_ConcurrentRecordsRemainValid(t *testing.T) {
+	b, store := newAuditChainBuilder(t)
+	ctx := context.Background()
+
+	var wg sync.WaitGroup
+	errCh := make(chan error, 4)
+	for w := 0; w < 4; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			for i := 0; i < 40; i++ {
+				if err := Record(ctx, store, &state.Audit{
+					ID:        fmt.Sprintf("conc-%d-%03d", w, i),
+					Action:    "audit.concurrent",
+					Actor:     "test",
+					Result:    state.AuditResultSuccess,
+					Timestamp: time.Now().UTC(),
+				}); err != nil {
+					errCh <- err
+					return
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		require.NoError(t, err)
+	}
+
+	result, err := b.Verify(ctx)
+	require.NoError(t, err)
+	assert.True(t, result.Valid, "concurrent Records must not fork the chain: %+v", result.Failures)
+	assert.Equal(t, 160, result.Count)
+	assert.Zero(t, result.Unsealed)
+
+	lock, err := store.GetLockByScope(ctx, sealLockScope)
+	require.NoError(t, err)
+	assert.Nil(t, lock, "the seal lock must be released after each Record")
 }
 
 // countingReadStore counts how many audit rows the chain read returns, so a

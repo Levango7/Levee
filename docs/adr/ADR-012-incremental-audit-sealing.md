@@ -40,8 +40,11 @@
    `ComputeAuditHash(row, row.PrevHash) == row.CurrHash`；不符即拒绝扩展并返回
    `ErrChainBroken`（不会把新行接到被篡改的证据上）。
 5. **并发与晚到行**：尾封经过的已封行若因更早排序的新行而错位，照旧重链；一次
-   遍历结束后若仍有未封行（并发写落在游标后方），最多重试 4 轮，剩下的由下一次
-   `Record` 或显式 `Seal` 收口（与原 `Seal` 对并发边界的既有语义一致）。
+   遍历结束后若仍有未封行（并发写落在游标后方），最多重试 8 轮，剩下的由下一次
+   `Record` 或显式 `Seal` 收口。**并发写者之间必须串行**：进程内一把 `sync.Mutex`
+   加 `locks` 表保留 scope `audit:chain-seal` 的数据库锁（随机 owner、TTL 60s、
+   条件删除、过期接管）。首版没有这把锁，`tests/soak` 的 4 写者负载把它打成分叉
+   链——见文末「同日事后更正」。
 
 ## 明确改变的语义（必须如实对外）
 
@@ -80,9 +83,10 @@
 | 25,000 | （未记录） | 0.35 ms |
 | 100,000 | 275 ms | 0.29 ms |
 
-新曲线的形状是**常数**（约 0.2–0.35 ms，随 `alloc` 波动），不再随已封前缀增长；
-100k 行约 **1000×** 的改善。代价是每次写多一次部分索引探测和一次前驱查询，
-数据量对它们的影响是 O(log N)。
+首版（**尚未加并发锁**）的曲线形状是**常数**（约 0.2–0.35 ms，随 `alloc` 波动），
+不再随已封前缀增长；100k 行约 **1000×** 的改善。代价是每次写多一次部分索引探测和
+一次前驱查询，数据量对它们的影响是 O(log N)。**加锁后的绝对数字尚未在安静机器上
+重测**（见文末事后更正）。
 
 全链 `Seal` / `Verify` 的成本不变（约 2.4–3 µs/行，100k 行约 0.25–0.3 s），这是
 有意的：全链校验现在是一个显式、可测量、可按需安排的操作。
@@ -96,11 +100,46 @@
   - 尾段内篡改 → `ErrChainBroken`；
   - 已封前缀篡改 → `SealTail` 不报错（显式记录取舍），`Verify`/`Seal` 必须报；
   - 8 并发 `SealTail` 不分叉。
+  - `TestAuditChain_ConcurrentRecordsRemainValid`：4 goroutine × 40 次 `Record`
+    并发写后 `Verify.Valid`，`Unsealed == 0`，封链锁已释放（`-race` 通过）——soak
+    发现的分叉竞态的回归测试。
 - `internal/state/audit_chain_plan_test.go`
   - `firstUnsealedAuditSQL` 的计划使用 `idx_audit_unsealed` 且无临时排序；
   - `auditChainPredecessorSQL` 使用 `idx_audit_chain`。
 - 迁移：SQLite v17 / PostgreSQL v16 的单步 `CREATE INDEX IF NOT EXISTS … WHERE curr_hash = ''`；
   fresh 与 upgraded schema shape 对比测试继续通过。
+
+## 同日事后更正：并发写者会分叉，SealTail 已串行化（2026-12-20）
+
+首版实现假设「晚到行由再跑一轮收口」就够了。`tests/soak`（4 写者 / preload 2000 /
+8 秒，真实 SQLite 文件）给出了反例：10,866 次 `Record` 后周期 `Verify` 连续 3 次
+`invalid`（348 个失败）；日志里是
+`predecessor "..." content no longer matches the hashes it was sealed with`。根因不是
+`Verify` 的读一致性，而是两个并发的增量 walker 基于不同的前缀给同一行封链，
+后写者把前一个正确结果覆盖成「本行自洽但与前驱关系错」的状态；由于每行都有
+`curr_hash`，之后没有未封行可触发再封，链条永久分叉，只有 `Verify` 能看见。
+
+修复（同一分支，后续提交）：
+
+- `SealTail` 先取进程内 `sealTailMu`，再取 `locks` 表保留 scope `audit:chain-seal`
+  的数据库锁（`sealLockTTLSeconds=60`，每次获取生成随机 owner；`DeleteLockByIDAndOwner`
+  条件释放；`UpdateLockOwnedBy` 的 `expires_at <= now` 条件做崩溃后过期接管；
+  SQLite 的 unique 冲突按竞争重试处理）。其它写者等待所持锁释放后再重新读取。
+- `sealUnsealedTailPass` 在取前驱后发现其 `CurrHash == ""`（新的更早排序行落在
+  「首未封行」与「前驱查询」之间）时，本轮返回 `more`，下一轮从新的首未封行开始；
+  不再以空 `prev` 起链。轮数上限从 4 提到 8。
+- 新指标 `levee_audit_seal_failures_total`：`Record` 的 seal 步骤失败时 +1
+  （`Record` 对业务操作仍返回 `nil`，这是既有契约；没有这个计数器时失败只在日志里）。
+  Helm 的 `LeveeAuditSealFailures` 告警由它驱动。
+- 回归：`TestAuditChain_ConcurrentRecordsRemainValid`（见验收）；`tests/soak` 重跑
+  （8s / 4 写者 / preload 2000，verify 每 2s 且校验时短暂暂停写者）：`final_valid:
+  true`、`final_unsealed: 0`、`seal_failures: 0`，吞吐约 420–440 ops/s（含暂停写者的
+  全链校验，不能与此前景态下的 1496 ops/s 比较）。
+
+性能代价（如实）：每次 `Record` 多了锁表的 `GetLockByScope` / `CreateLock` /
+`DeleteLockByID` 三条语句；在本次负载较高的 WSL 上单写者基准噪声很大（100/1k/5k 行
+约 0.5–1.9 ms），不再适合与首版的 0.21–0.29 ms 逐项比较，形状与绝对值需在安静机器
+上补测。结构未变：写路径仍只走未封后缀，不重走已封前缀。
 
 ## 复评触发条件
 

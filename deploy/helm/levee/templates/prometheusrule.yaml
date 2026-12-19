@@ -33,6 +33,17 @@ spec:
             description: >-
               A running change was settled to `interrupted` because its executor lease expired.
               Inspect the run; it will NOT auto-resume. RetryChange is the explicit re-drive path.
+        - alert: LeveeAuditSealFailures
+          expr: increase(levee_audit_seal_failures_total[10m]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: LEVEE audit seal step failed
+            description: >-
+              audit.Record returned success for the business operation but its seal step failed.
+              The row is durable and a later write/Seal can close the gap; check logs for
+              "audit: hash chain seal failed". Common causes: seal-lock contention/timeout,
+              database errors, or a chain integrity error that needs investigation.
         - alert: LeveeDispatchUnplaceable
           expr: increase(levee_dispatched_runs_total{result="unplaceable"}[10m]) > 0
           labels:

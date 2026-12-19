@@ -212,11 +212,19 @@ WORM 邻域的迁移风险与「读路径快 1.4×」不成比例，而 §8.3 �
 - 语义变化已写进 ADR-012：**已封前缀内、非紧邻前驱的行，不再在每次写时重验**；
   它们由 WORM 触发器、`audit verify`、全链 `Seal` 覆盖。§6 的"写时检测降级为
   读时检测"这一步由此正式成立。
-- 本机实测（`BenchmarkAuditRecordSealTail`，10x/3x）：100 / 1k / 5k / 25k / 100k 已封
-  行下 `Record` 约 **0.21 / 0.24 / 0.23 / 0.35 / 0.29 ms**；改动前文档记录为
-  0.53 / 3.41 / 18.34 ms / — / 275 ms。形状从线性变为常数。
+- 首版本机实测（`BenchmarkAuditRecordSealTail`，10x/3x，**尚未加并发锁**）：100 / 1k /
+  5k / 25k / 100k 已封行下 `Record` 约 **0.21 / 0.24 / 0.23 / 0.35 / 0.29 ms**；改动前
+  文档记录为 0.53 / 3.41 / 18.34 ms / — / 275 ms。形状从线性变为常数。
 - 原 benchmark `BenchmarkAuditRecordSealsWholeChain` 已更名为
   `BenchmarkAuditRecordSealTail`（它测的是 Record，而 Record 不再是全链 Seal）；
   `BenchmarkAuditChainSealSteadyState` 仍量全链 Seal 本身。
+- **同日事后更正**：`tests/soak` 的 4 写者 / preload 2000 / 8s 负载在首版上打出分叉
+  （10,866 次写后 `Verify` invalid，348 个失败）：两个并发增量 walker 从不同前缀
+  封同一行，留下「自洽但链接错」的状态。`SealTail` 现由进程内 `sync.Mutex` +
+  `locks` 表 scope `audit:chain-seal`（TTL 60s，条件释放/过期接管）串行化；
+  `sealUnsealedTailPass` 发现前驱仍为空时改从新的首未封行重来；上限 8 轮。新增
+  `levee_audit_seal_failures_total` 与回归测试 `TestAuditChain_ConcurrentRecordsRemainValid`。
+  重跑 soak：`final_valid:true`、`seal_failures:0`，约 420–440 ops/s（含暂停写者的校验）。
+  **加锁后的单写者绝对延迟需在安静机器上重测**；修完前请勿引用上面首版数字作为现值。
 
 §4/§5/§6 的原文保留：那是当时的决定，本文档的口径是**追加而非改写**。

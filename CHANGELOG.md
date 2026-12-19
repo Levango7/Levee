@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 修复（并发写者会分叉审计链；新增 soak 驱动）
+
+- **并发回归**：`audit.SealTail` 首版在 4 个并发写者下会分叉。`tests/soak`（8s / 4 writers / preload 2000）在 10,866 次 `Record` 后周期 `Verify` 3 次 invalid（348 个失败）：两个增量 walker 从不同前缀给同一行封链，留下「行自洽但链接错」的状态；每行都有 hash 后不再有未封行，分叉永久存在。修复：`SealTail` 先取进程内 `sync.Mutex`，再在 `locks` 表以保留 scope `audit:chain-seal` 取数据库锁（随机 owner、TTL 60s、`DeleteLockByIDAndOwner` 条件释放、`UpdateLockOwnedBy` 过期接管、unique 冲突按竞争重试）；发现前驱 `CurrHash == ""`（新行插到首未封行之前）时本轮返回 more，下一轮从新的首未封行开始；轮数上限 8。新增回归测试 `TestAuditChain_ConcurrentRecordsRemainValid`（4 goroutine × 40 Record → Verify valid / unsealed 0 / 锁已释放；`-race` 通过）。修复后同负载：`final_valid: true`、`seal_failures: 0`，约 420–440 ops/s（含每 2s 暂停写者的全链校验；不能与竞态版本的 1496 ops/s 比较）。
+- 新指标 `levee_audit_seal_failures_total`：`Record` 的 seal 步骤失败时 +1（业务操作仍返回 nil，是既有契约）；新增 Helm 告警 `LeveeAuditSealFailures`（基础告警共 5 条）。
+- 新增 `tests/soak` 负载/浸泡驱动及 README：`go run ./tests/soak -duration 60s -writers 4 -preload 10000`；输出写延迟 p50/p95/p99、吞吐、错误、`Verify` 耗时与有效性、`seal_failures`、SQLite 大小（主文件+WAL+SHM）；周期校验时短暂暂停写者。链无效 / 写错误 / seal 失败时退出码非 0。**未完成 72h 长跑**；加锁后的单写者绝对延迟需在安静机器上重测（当前噪声大）。
+- `docs/adr/ADR-012-incremental-audit-sealing.md` 与 `docs/audit-chain-scale-design.md` §9 追加「同日事后更正」；此前 0.21–0.29 ms 的首版基准是**加锁前**的数字。
+
 ### 可观测性（审计链耗时直方图；Helm 可选 ServiceMonitor / PrometheusRule）
 
 - `internal/metrics` 新增无锁累计直方图（`Histogram`，Prometheus text 0.0.4 的 `_bucket`/`_sum`/`_count`）；`audit.Record` 的 `SealTail` 与 `audit.Verify` 分别记入 `levee_audit_seal_duration_seconds`、`levee_audit_verify_duration_seconds`（`metrics.Default.ObserveAuditSeal` / `ObserveAuditVerify`）。ADR-012 的性能修复现在有可观测入口。

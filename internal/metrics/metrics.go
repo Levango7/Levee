@@ -96,6 +96,7 @@ const (
 	familyTLSCertExpiry   = "levee_tls_cert_expiry_timestamp_seconds"
 	familyAuditSealDur    = "levee_audit_seal_duration_seconds"
 	familyAuditVerifyDur  = "levee_audit_verify_duration_seconds"
+	familyAuditSealFailed = "levee_audit_seal_failures_total"
 )
 
 // Dispatch results for levee_dispatched_runs_total.
@@ -308,6 +309,11 @@ type Metrics struct {
 	// and whether the explicit full-chain Verify stays within budget).
 	auditSeal   *Histogram
 	auditVerify *Histogram
+	// auditSealFailures counts Record calls whose seal step returned an error.
+	// Record deliberately keeps returning nil for the business operation (the
+	// row is durable; a later write/Seal can close the gap), so without this
+	// counter a failing write-path seal is visible only in logs.
+	auditSealFailures atomic.Int64
 }
 
 // New constructs an empty collector with the fixed label sets
@@ -361,6 +367,12 @@ func (m *Metrics) AuditVerifyCount() int64 { return m.auditVerify.TotalCount() }
 // AuditVerifySumSeconds returns the total seconds spent in observed full
 // audit-chain Verifies.
 func (m *Metrics) AuditVerifySumSeconds() float64 { return m.auditVerify.SumSeconds() }
+
+// IncAuditSealFailure records one audit Record whose seal step failed.
+func (m *Metrics) IncAuditSealFailure() { m.auditSealFailures.Add(1) }
+
+// AuditSealFailures returns the number of failed audit Record seals.
+func (m *Metrics) AuditSealFailures() int64 { return m.auditSealFailures.Load() }
 
 // IncGate records one verification gate outcome; result should be
 // GateResultPass or GateResultFail.
@@ -506,6 +518,9 @@ func (m *Metrics) render(b *strings.Builder) {
 	writeHistogramFamily(b, familyAuditVerifyDur,
 		"Time spent in a full audit hash-chain verification (Verify), in seconds.",
 		m.auditVerify)
+	fmt.Fprintf(b, "# HELP %s Total number of audit Record calls whose seal step failed (the row remains and a later write can seal it).\n", familyAuditSealFailed)
+	fmt.Fprintf(b, "# TYPE %s counter\n", familyAuditSealFailed)
+	fmt.Fprintf(b, "%s %d\n", familyAuditSealFailed, m.auditSealFailures.Load())
 
 	writeCounterFamily(b, familyGates,
 		"Total number of verification gates evaluated by LEVEE, partitioned by result.",
