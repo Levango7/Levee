@@ -585,15 +585,15 @@ func qualifiedFuncName(nodes []*pg_query.Node) string {
 // before statement (after the column exists); a default
 // added by the change is dropped, unless its column is being
 // dropped too — the DROP COLUMN already removed it. A
-// redefined default is refused.
+// redefined default is reverted by re-applying the before
+// SET DEFAULT statement, which overwrites the after value.
 func diffDefaults(table string, beforeDefaults, afterDefaults, afterCols map[string]string) ([]string, error) {
 	var ddl []string
 	for name, stmt := range beforeDefaults {
 		if afterStmt, ok := afterDefaults[name]; ok {
-			if normalizeDumpText(stmt) != normalizeDumpText(afterStmt) {
-				return nil, fmt.Errorf("pg.schema_undo: default of column %q changed; default redefinition is not in the safe subset — author the undo manually", name)
+			if normalizeDumpText(stmt) == normalizeDumpText(afterStmt) {
+				continue
 			}
-			continue
 		}
 		ddl = append(ddl, ensureTerm(stmt))
 	}
