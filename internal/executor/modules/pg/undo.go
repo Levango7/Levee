@@ -9,15 +9,15 @@ package pg
 //
 // The generator is pure computation: it touches no database. It
 // is fail-closed by design — only the column add/drop, index
-// add/drop, constraint add/drop/redefinition, owned-sequence
-// add/drop, sequence option modification, ownership
-// attach/detach, trigger definition add/drop and the
-// in-place column nullability/default subsets are inverted;
-// anything else (column renames, column type changes, index,
-// ownership or trigger redefinition, trigger function
-// add/drop/redefinition, sequence start-value changes,
-// partitions, table-level changes, other ALTER/DROP statements)
-// is refused, never guessed. A reverse ALTER that silently
+// add/drop/redefinition, constraint add/drop/redefinition,
+// owned-sequence add/drop, sequence option modification,
+// ownership attach/detach, trigger definition add/drop and
+// the in-place column nullability/default subsets are
+// inverted; anything else (column renames, column type
+// changes, ownership or trigger redefinition, trigger
+// function add/drop/redefinition, sequence start-value
+// changes, partitions, table-level changes, other ALTER/DROP
+// statements) is refused, never guessed. A reverse ALTER that silently
 // misses a change would leave the table in a state that differs
 // from the snapshot — the exact fake success this product exists
 // to prevent.
@@ -131,10 +131,7 @@ func GeneratePGUndo(before, after string) ([]string, error) {
 	addAll(&ddl, created)
 	addAll(&ddl, addDroppedColumns(beforeDump.cols, afterDump.cols, table))
 	addAll(&ddl, addDroppedConstraints(beforeDump.cons, afterDump.cons))
-	recreated, err := recreateDroppedIndexes(beforeDump.idx, afterDump.idx)
-	if err != nil {
-		return nil, err
-	}
+	recreated := recreateDroppedIndexes(beforeDump.idx, afterDump.idx)
 	addAll(&ddl, recreated)
 	recreatedTriggers, err := recreateDroppedTriggers(beforeDump.triggers, afterDump.triggers, beforeDump.functions, afterDump.functions)
 	if err != nil {
@@ -177,13 +174,20 @@ func dropAddedConstraints(before, after map[string]string, table string) []strin
 	return ddl
 }
 
-// dropAddedIndexes emits DROP for indexes present only in
-// after.
+// dropAddedIndexes emits DROP for indexes present
+// only in after, and for indexes present in both but
+// redefined (the after definition is dropped so the
+// before definition can be re-created in the recreation
+// phase).
 func dropAddedIndexes(before, after map[string]string) []string {
 	var ddl []string
-	for name := range after {
+	for name, stmt := range after {
 		if _, ok := before[name]; !ok {
-			ddl = append(ddl, fmt.Sprintf("DROP INDEX %s;", indexName(after[name])))
+			ddl = append(ddl, fmt.Sprintf("DROP INDEX %s;", indexName(stmt)))
+			continue
+		}
+		if normalizeDumpText(before[name]) != normalizeDumpText(stmt) {
+			ddl = append(ddl, fmt.Sprintf("DROP INDEX %s;", indexName(stmt)))
 		}
 	}
 	return ddl
@@ -450,18 +454,20 @@ func addDroppedConstraints(beforeCons, afterCons map[string]string) []string {
 }
 
 // recreateDroppedIndexes emits CREATE INDEX for indexes
-// present only in before, with the before statement; a
-// redefined index is refused.
-func recreateDroppedIndexes(beforeIdx, afterIdx map[string]string) ([]string, error) {
+// present only in before and for redefined indexes, with
+// the before statement. A redefined index was already
+// dropped in the removal phase, so re-creating the before
+// definition restores it exactly.
+func recreateDroppedIndexes(beforeIdx, afterIdx map[string]string) []string {
 	var ddl []string
 	for name, stmt := range beforeIdx {
-		if _, ok := afterIdx[name]; !ok {
-			ddl = append(ddl, ensureTerm(stmt))
-		} else if normalizeDumpText(stmt) != normalizeDumpText(afterIdx[name]) {
-			return nil, fmt.Errorf("pg.schema_undo: index %q changed (%q -> %q); index redefinition is not in the safe subset — author the undo manually", name, stmt, afterIdx[name])
+		afterStmt, ok := afterIdx[name]
+		if ok && normalizeDumpText(stmt) == normalizeDumpText(afterStmt) {
+			continue
 		}
+		ddl = append(ddl, ensureTerm(stmt))
 	}
-	return ddl, nil
+	return ddl
 }
 
 // dropAddedTriggers emits DROP TRIGGER for triggers

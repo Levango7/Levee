@@ -55,6 +55,33 @@ func TestGeneratePGUndoIndexRecreated(t *testing.T) {
 	assert.Equal(t, "CREATE INDEX idx_users_name ON public.users USING btree (name);", ddl[0])
 }
 
+func TestGeneratePGUndoIndexRedefined(t *testing.T) {
+	// A same-named index whose definition changed between the
+	// snapshots is reversed by dropping the after definition
+	// (removal phase) and re-creating the before definition
+	// (recreation phase), so the index returns to its exact
+	// pre-change shape.
+	t.Run("btree redefinition", func(t *testing.T) {
+		after := strings.Replace(pgBefore, "USING btree (name)", "USING btree (lower(name))", 1)
+		ddl, err := GeneratePGUndo(pgBefore, after)
+		require.NoError(t, err)
+		assert.Equal(t, []string{
+			"DROP INDEX idx_users_name;",
+			"CREATE INDEX idx_users_name ON public.users USING btree (name);",
+		}, ddl)
+	})
+	t.Run("unique redefinition", func(t *testing.T) {
+		before := strings.Replace(pgBefore, "CREATE INDEX idx_users_name", "CREATE UNIQUE INDEX idx_users_name", 1)
+		after := strings.Replace(before, "USING btree (name)", "USING btree (lower(name))", 1)
+		ddl, err := GeneratePGUndo(before, after)
+		require.NoError(t, err)
+		assert.Equal(t, []string{
+			"DROP INDEX idx_users_name;",
+			"CREATE UNIQUE INDEX idx_users_name ON public.users USING btree (name);",
+		}, ddl)
+	})
+}
+
 func TestGeneratePGUndoColumnChangeRefused(t *testing.T) {
 	after := strings.Replace(pgBefore, "name text", "name varchar(64)", 1)
 	_, err := GeneratePGUndo(pgBefore, after)
