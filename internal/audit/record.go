@@ -55,6 +55,7 @@ func Record(ctx context.Context, store state.Store, a *state.Audit) error {
 	_, sealErr := b.SealTail(ctx)
 	metrics.Default.ObserveAuditSeal(time.Since(sealStart))
 	if sealErr != nil {
+		metrics.Default.IncAuditSealFailure()
 		log.Warn("audit: hash chain seal failed",
 			"audit_id", a.ID,
 			"run_id", a.RunID,

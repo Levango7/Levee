@@ -85,6 +85,8 @@
 | 审计链写入 | 增量封链后的 `Record` 为常数级；全链 `Verify` 仍随行数线性 | 单 SQLite 实测；见 ADR-012 | `docs/audit-chain-scale-design.md` |
 | SQLite 写并发 | 单写者（`BEGIN IMMEDIATE` 串行） | 单节点；集群需 PG | `internal/state/sqlite.go` |
 
+可复跑的写路径负载/浸泡驱动：`tests/soak`（`go run ./tests/soak -duration 60s -writers 4 -preload 10000`；见 `tests/soak/README.md`）。它只覆盖 SQLite 上的 `audit.Record` / `audit.Verify`，不是全系统；一次 8s 的 4 写者试跑抓出了并发封链分叉并已修复（见 ADR-012 的「同日事后更正」）。**没有**完成 72h 长跑。
+
 **未验证 / 不承诺**：
 
 - 没有生产规模 soak / 压测 / 故障演练报告（`docs/blocked-items.md` A-5 等仍是外部阻塞项）；现有性能数字来自本机

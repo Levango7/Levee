@@ -42,6 +42,8 @@ func TestMetricsAuditHistogramsRender(t *testing.T) {
 	m.ObserveAuditSeal(300 * time.Microsecond)
 	m.ObserveAuditSeal(50 * time.Millisecond)
 	m.ObserveAuditVerify(400 * time.Millisecond)
+	m.IncAuditSealFailure()
+	m.IncAuditSealFailure()
 
 	var b strings.Builder
 	require.NoError(t, m.Render(&b))
@@ -53,11 +55,14 @@ func TestMetricsAuditHistogramsRender(t *testing.T) {
 	assert.Contains(t, out, "levee_audit_seal_duration_seconds_count 2")
 	assert.Contains(t, out, "levee_audit_verify_duration_seconds_count 1")
 	assert.Contains(t, out, `levee_audit_verify_duration_seconds_bucket{le="0.5"} 1`)
+	assert.Contains(t, out, "# TYPE levee_audit_seal_failures_total counter")
+	assert.Contains(t, out, "levee_audit_seal_failures_total 2")
 
 	assert.Equal(t, int64(2), m.AuditSealCount())
 	assert.InDelta(t, 0.0503, m.AuditSealSumSeconds(), 1e-9)
 	assert.Equal(t, int64(1), m.AuditVerifyCount())
 	assert.InDelta(t, 0.4, m.AuditVerifySumSeconds(), 1e-9)
+	assert.Equal(t, int64(2), m.AuditSealFailures())
 }
 
 func TestHistogramConcurrentObserve(t *testing.T) {

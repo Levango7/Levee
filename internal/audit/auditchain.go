@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/nexus/levee/internal/metrics"
@@ -277,11 +278,33 @@ func (b *AuditChainBuilder) Seal(ctx context.Context) (int, error) {
 // run. Verify is the authoritative judgement; SealTail makes the common write
 // path not pay for it.
 func (b *AuditChainBuilder) SealTail(ctx context.Context) (int, error) {
+	// Process-level gate first: only one goroutine per process polls the DB
+	// lock, so waiters park on a Go mutex (woken immediately) instead of
+	// sleeping through lock retries. The DB lock below still serialises
+	// against other processes.
+	sealTailMu.Lock()
+	defer sealTailMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+
+	// Serialise incremental walkers across goroutines AND processes. Without
+	// this, two overlapping walkers can stamp the same row from different
+	// prefixes (both self-consistent, one wrong at the link); once every row
+	// is sealed, no later pass has any reason to look at that link again.
+	// The lock is a reserved row in the existing `locks` table.
+	owner := newSealLockOwner()
+	lock, err := acquireSealLock(ctx, b.store, owner)
+	if err != nil {
+		return 0, fmt.Errorf("audit: acquire audit seal lock: %w", err)
+	}
+	defer releaseSealLock(b.store, lock)
+
 	// A concurrent writer can land a row behind the cursor while a pass is in
 	// flight. Each pass closes everything visible at its start; the bound
 	// keeps a sustained stream of concurrent writers from holding this call in
 	// a loop forever. Whatever remains is closed by the next write or by Seal.
-	const maxPasses = 4
+	const maxPasses = 8
 	total := 0
 	for pass := 0; pass < maxPasses; pass++ {
 		n, more, err := b.sealUnsealedTailPass(ctx)
@@ -295,6 +318,9 @@ func (b *AuditChainBuilder) SealTail(ctx context.Context) (int, error) {
 	}
 	return total, nil
 }
+
+// sealTailMu is the in-process half of the seal serialisation (see SealTail).
+var sealTailMu sync.Mutex
 
 // sealUnsealedTailPass performs one SealTail pass. more reports that a new
 // unsealed row was visible after the pass finished (another writer got in
@@ -316,6 +342,13 @@ func (b *AuditChainBuilder) sealUnsealedTailPass(ctx context.Context) (sealed in
 		return 0, false, fmt.Errorf("audit: audit chain predecessor: %w", err)
 	}
 	if pred != nil {
+		if pred.CurrHash == "" {
+			// Another writer inserted a row that sorts before `first` between
+			// the two reads. Its chain is not sealed yet, so starting here
+			// would stamp `first` with an empty prev_hash. Report "more" and
+			// let the next pass start from the new earliest unsealed row.
+			return 0, true, nil
+		}
 		// The immediate predecessor is the one sealed-prefix row this path
 		// still re-checks on every write. A predecessor whose content was
 		// altered no longer matches its own stored hashes; extending the chain

@@ -249,7 +249,7 @@ scrape_configs:
 
 若采集器无法携带凭据，才在 `levee serve` 上加 `--metrics-public`，并建议用网络策略限制该端口的访问来源。
 
-**Helm 部署**可选用 `monitoring.serviceMonitor.enabled=true`（为该 Service 创建 ServiceMonitor，抓取 `http` 端口的 `/metrics`）与 `monitoring.prometheusRule.enabled=true`（内置 `LeveeAuditSealSlow` / `LeveeTakeoverSettled` / `LeveeDispatchUnplaceable` / `LeveeTLSCertExpirySoon` 四条基础告警）。两者默认关闭、需要集群已有 Prometheus Operator CRD；它们**不会**改变 `/metrics` 的鉴权状态——启用 ServiceMonitor 时，请在 Prometheus 侧为该目标配置 bearer token，或显式接受 `gateway.metricsPublic=true` 的后果。
+**Helm 部署**可选用 `monitoring.serviceMonitor.enabled=true`（为该 Service 创建 ServiceMonitor，抓取 `http` 端口的 `/metrics`）与 `monitoring.prometheusRule.enabled=true`（内置 `LeveeAuditSealSlow` / `LeveeAuditSealFailures` / `LeveeTakeoverSettled` / `LeveeDispatchUnplaceable` / `LeveeTLSCertExpirySoon` 五条基础告警）。两者默认关闭、需要集群已有 Prometheus Operator CRD；它们**不会**改变 `/metrics` 的鉴权状态——启用 ServiceMonitor 时，请在 Prometheus 侧为该目标配置 bearer token，或显式接受 `gateway.metricsPublic=true` 的后果。
 
 链路追踪：`serve` 启动时初始化 OpenTelemetry（`tracing` 配置段：`enabled` / `exporter` / `endpoint`，默认关闭），失败时优雅降级为 noop。注意 `endpoint` 为未来 OTLP 导出器预留，当前被忽略——设置它不产生任何效果。
 
