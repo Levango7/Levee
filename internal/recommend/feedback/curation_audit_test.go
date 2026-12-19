@@ -22,7 +22,9 @@ package feedback
 import (
 	"context"
 	"errors"
+	"sort"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -32,8 +34,10 @@ import (
 )
 
 // curationAuditStore 是审计 store 的测试替身。它内嵌 nil 的 state.Store,
-// 因此只需实现 audit.Record 真正会碰到的两个方法: CreateAudit(落行) 与
-// ListAuditChainPage(Seal 走它遍历链条)。返回空页让 Seal 立即成功 ——
+// 因此必须实现 audit.Record 真正会碰到的方法：CreateAudit 落行，以及
+// SealTail 现在需要的未封行筛选 / 前驱 / 分页 / 回写 / 封链锁。锁方法
+// 直接返回成功（单 goroutine 测试，不需要真实互斥）；链上的行保存在
+// 内存里，所以 SealTail 能真的把它封完而不是被空页永远留在未封状态。
 // 哈希链本身的正确性由 internal/audit 的测试负责, 这里只关心"策展决策
 // 有没有触发一次审计写入"。
 type curationAuditStore struct {
@@ -51,11 +55,77 @@ func (s *curationAuditStore) CreateAudit(ctx context.Context, a *state.Audit) er
 }
 
 // ListAuditChainPage 返回空页: 一个还没有行的链, Seal 遍历到空页即结束。
-func (s *curationAuditStore) ListAuditChainPage(_ context.Context, _ *state.AuditCursor, _ int, _ string) ([]*state.Audit, error) {
+func (s *curationAuditStore) ListAuditChainPage(_ context.Context, after *state.AuditCursor, _ int, _ string) ([]*state.Audit, error) {
 	if s.failOn {
 		return nil, errors.New("audit store down")
 	}
+	var out []*state.Audit
+	for _, a := range s.sorted() {
+		if after == nil || a.Timestamp.After(after.Timestamp) ||
+			(a.Timestamp.Equal(after.Timestamp) && a.ID > after.ID) {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
+// sorted returns the fake's rows in the chain's (Timestamp, ID) order.
+func (s *curationAuditStore) sorted() []*state.Audit {
+	rows := append([]*state.Audit(nil), s.audits...)
+	sort.Slice(rows, func(i, j int) bool {
+		if !rows[i].Timestamp.Equal(rows[j].Timestamp) {
+			return rows[i].Timestamp.Before(rows[j].Timestamp)
+		}
+		return rows[i].ID < rows[j].ID
+	})
+	return rows
+}
+
+func (s *curationAuditStore) FirstUnsealedAudit(_ context.Context, _ string) (*state.Audit, error) {
+	for _, a := range s.sorted() {
+		if a.CurrHash == "" {
+			return a, nil
+		}
+	}
 	return nil, nil
+}
+
+func (s *curationAuditStore) AuditChainPredecessor(_ context.Context, before state.AuditCursor, _ string) (*state.Audit, error) {
+	var pred *state.Audit
+	for _, a := range s.sorted() {
+		if a.Timestamp.After(before.Timestamp) || (a.Timestamp.Equal(before.Timestamp) && a.ID >= before.ID) {
+			break
+		}
+		pred = a
+	}
+	return pred, nil
+}
+
+func (s *curationAuditStore) UpdateAuditChain(_ context.Context, id, prevHash, currHash string) error {
+	for _, a := range s.audits {
+		if a.ID == id {
+			a.PrevHash = prevHash
+			a.CurrHash = currHash
+			return nil
+		}
+	}
+	return errors.New("audit row not found")
+}
+
+// Seal-lock methods: the fake is single-goroutine; granting the lock and
+// accepting the conditional delete is enough for SealTail to proceed.
+func (s *curationAuditStore) GetLockByScope(_ context.Context, _ string) (*state.Lock, error) {
+	return nil, nil
+}
+
+func (s *curationAuditStore) CreateLock(_ context.Context, _ *state.Lock) error { return nil }
+
+func (s *curationAuditStore) UpdateLockOwnedBy(_ context.Context, _ string, _ string, _ int, _ time.Time) (int64, error) {
+	return 0, nil
+}
+
+func (s *curationAuditStore) DeleteLockByIDAndOwner(_ context.Context, _ string, _ string) (bool, error) {
+	return true, nil
 }
 
 // newCuratedLearner 造一个已产生待审候选的学习者, 返回 learner 与候选。
