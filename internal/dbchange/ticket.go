@@ -33,6 +33,7 @@ import (
 	"github.com/nexus/levee/internal/dsl"
 	"github.com/nexus/levee/internal/evidence"
 	"github.com/nexus/levee/internal/plan"
+	"github.com/nexus/levee/internal/rollback"
 	"github.com/nexus/levee/internal/state"
 )
 
@@ -126,6 +127,17 @@ type RollbackSection struct {
 	SnapshotPaths []string   `json:"snapshot_paths,omitempty"`
 	StepUndos     []StepUndo `json:"step_undos,omitempty"`
 	HasUndo       bool       `json:"has_undo"`
+	// Recovery counts over every (batch, step) occurrence in the plan.
+	// HasUndo only says that at least one step declared a compensation; these
+	// make the rest of the picture visible: how many steps have an undo or
+	// snapshot declaration, and how many declare none — those are the steps
+	// that are NOT recovered when a run fails. See
+	// docs/recovery-capability-matrix.md for what each mode actually covers.
+	Steps                           int `json:"steps"`
+	UndoSteps                       int `json:"undo_steps"`
+	SnapshotSteps                   int `json:"snapshot_steps"`
+	WithoutCompensation             int `json:"without_compensation"`
+	IrreversibleWithoutCompensation int `json:"irreversible_without_compensation"`
 }
 
 // StepUndo is one step's declared compensation.
@@ -303,8 +315,10 @@ func Collect(ctx context.Context, store state.Store, runID string) (*Ticket, err
 // sections empty, which the reader sees as "no SQL / no rollback declared"
 // rather than as an error the ticket refuses to render.
 func fillFromPlan(t *Ticket, p *plan.Plan) {
+	var allSteps []plan.PlanStep
 	for _, b := range p.Batches {
 		for _, s := range b.Steps {
+			allSteps = append(allSteps, s)
 			if sql, ok := plan.ReviewableSQL(s.Module, s.Action, s.Args); ok {
 				t.SQL.Steps = append(t.SQL.Steps, SQLStep{Step: s.Name, SQL: sql})
 			}
@@ -320,6 +334,12 @@ func fillFromPlan(t *Ticket, p *plan.Plan) {
 			}
 		}
 	}
+	rec := rollback.SummarizeRecovery(allSteps)
+	t.Rollback.Steps = rec.Steps
+	t.Rollback.UndoSteps = rec.UndoSteps
+	t.Rollback.SnapshotSteps = rec.SnapshotSteps
+	t.Rollback.WithoutCompensation = rec.WithoutCompensation
+	t.Rollback.IrreversibleWithoutCompensation = rec.IrreversibleWithoutCompensation
 	t.SQL.HasSQL = len(t.SQL.Steps) > 0
 	t.SQL.Review = p.SQLReview
 

@@ -60,7 +60,7 @@ const pgBaseSchemaVersion = 1
 // dialect-specific. What must hold is that each ladder is internally gapless
 // and ends at its own current value — both are asserted by
 // TestMigrationsTable_Shape.
-const pgCurrentSchemaVersion = 15
+const pgCurrentSchemaVersion = 16
 
 // PGPoolConfig tunes the PostgreSQL connection pool. Zero values fall back to
 // sensible defaults derived from database/sql.
@@ -1797,6 +1797,57 @@ func (s *PGStore) ListAuditChainPage(ctx context.Context, after *AuditCursor, li
 		return nil, fmt.Errorf("state: list audit chain page rows: %w", err)
 	}
 	return out, nil
+}
+
+// FirstUnsealedAudit returns the earliest row (in chain order) whose curr_hash
+// is still empty. The partial index idx_audit_unsealed makes this a single
+// index probe when nothing is pending, which is the steady state.
+func (s *PGStore) FirstUnsealedAudit(ctx context.Context, tenantID string) (*Audit, error) {
+	q := `SELECT id, run_id, action, actor, target, result, timestamp, tenant_id, prev_hash, curr_hash
+		FROM audit WHERE curr_hash = ''`
+	var args []any
+	if tenantID != "" {
+		args = append(args, tenantID)
+		q += fmt.Sprintf(" AND tenant_id = $%d", len(args))
+	}
+	q += " ORDER BY timestamp ASC, id ASC LIMIT 1"
+
+	a := &Audit{}
+	err := s.db.QueryRowContext(ctx, q, args...).Scan(
+		&a.ID, &a.RunID, &a.Action, &a.Actor, &a.Target, &a.Result, &a.Timestamp, &a.TenantID, &a.PrevHash, &a.CurrHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("state: first unsealed audit: %w", err)
+	}
+	return a, nil
+}
+
+// AuditChainPredecessor returns the row immediately before the cursor in chain
+// order, or (nil, nil) when the cursor is the first visible row. Row-value
+// comparison keeps this an index range on idx_audit_chain, the same shape
+// pgAuditChainPageSQL uses.
+func (s *PGStore) AuditChainPredecessor(ctx context.Context, before AuditCursor, tenantID string) (*Audit, error) {
+	q := `SELECT id, run_id, action, actor, target, result, timestamp, tenant_id, prev_hash, curr_hash
+		FROM audit WHERE (timestamp, id) < ($1, $2)`
+	args := []any{before.Timestamp, before.ID}
+	if tenantID != "" {
+		args = append(args, tenantID)
+		q += fmt.Sprintf(" AND tenant_id = $%d", len(args))
+	}
+	q += " ORDER BY timestamp DESC, id DESC LIMIT 1"
+
+	a := &Audit{}
+	err := s.db.QueryRowContext(ctx, q, args...).Scan(
+		&a.ID, &a.RunID, &a.Action, &a.Actor, &a.Target, &a.Result, &a.Timestamp, &a.TenantID, &a.PrevHash, &a.CurrHash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("state: audit chain predecessor: %w", err)
+	}
+	return a, nil
 }
 
 // pgAuditChainPageSQL builds the paged chain read for PostgreSQL.

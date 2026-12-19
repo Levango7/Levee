@@ -1,0 +1,55 @@
+{{- if and .Values.monitoring .Values.monitoring.prometheusRule.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "levee.fullname" . }}
+  labels:
+    {{- include "levee.labels" . | nindent 4 }}
+    {{- with .Values.monitoring.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: levee
+      rules:
+        - alert: LeveeAuditSealSlow
+          expr: histogram_quantile(0.99, sum(rate(levee_audit_seal_duration_seconds_bucket[5m])) by (le)) > 0.05
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: LEVEE audit seal p99 above 50ms
+            description: >-
+              The write-path audit-chain seal (audit.Record) has had a p99 above 50ms for 10m.
+              Since ADR-012 this path should be flat (one index probe + the unsealed suffix);
+              growth with chain size suggests the full-chain walk is back on the write path or
+              the partial index is not being used.
+        - alert: LeveeTakeoverSettled
+          expr: increase(levee_takeover_events_total{result="settled"}[10m]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: LEVEE takeover interrupted at least one run
+            description: >-
+              A running change was settled to `interrupted` because its executor lease expired.
+              Inspect the run; it will NOT auto-resume. RetryChange is the explicit re-drive path.
+        - alert: LeveeDispatchUnplaceable
+          expr: increase(levee_dispatched_runs_total{result="unplaceable"}[10m]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: LEVEE could not place an approved run on any worker
+            description: >-
+              A dispatch sweep found no live worker able to take the run (capacity, reachability
+              or data-centre placement). The run remains approved and pending.
+        - alert: LeveeTLSCertExpirySoon
+          expr: levee_tls_cert_expiry_timestamp_seconds > 0 and time() > levee_tls_cert_expiry_timestamp_seconds - 14 * 24 * 3600
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: LEVEE serving TLS certificate expires within 14 days
+            description: >-
+              Reload a renewed certificate (serve --tls-reload-interval) before the NotAfter
+              timestamp in levee_tls_cert_expiry_timestamp_seconds.
+{{- end }}

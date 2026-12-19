@@ -68,7 +68,8 @@ LEVEE 治理的边界是**变更的危险度**，不是资产的位置：
 
 ## 核心特性
 
-- **变更流水线**：计划 -> 审批 -> 分批执行 -> 验证门禁 -> 自动回滚，全程审计哈希链留痕（WORM）；真实执行由执行引擎承担，显式 `--engine-enabled` 开启（默认关闭；计划持久化 + plan_hash 绑定，apply 执行的必是被批准的那份计划）
+- **变更流水线**：计划 -> 审批 -> 分批执行 -> 验证门禁 -> 补偿回滚，全程审计哈希链留痕（WORM）；真实执行由执行引擎承担，显式 `--engine-enabled` 开启（默认关闭；计划持久化 + plan_hash 绑定，apply 执行的必是被批准的那份计划）
+- **回滚边界（必读）**：自动回滚执行的是**计划里已声明的补偿**——作者写的 undo steps，或 `strategy: snapshot` 的快照恢复；**未声明 `rollback` 的步骤不会被恢复**（补偿缺口）。只有 `mysql.query`（DDL-only）与 `pg.query` 有动作级内置前像采集，其他动作的快照只覆盖 `snapshot_paths` 声明的文件。逐动作的恢复能力与不承诺项见 [`docs/recovery-capability-matrix.md`](docs/recovery-capability-matrix.md)
 - **内置 SQL 审核能力**：`levee sqlreview` 把一批 SQL 按 20 条自撰治理规则（SR-01..SR-20）逐条打分，输出 pass / warn / fail；verdict 为 fail 时退出码 1，可直接卡流水线。解析器为嵌入的 Apache-2.0 组件（归属见根目录 `NOTICE`），规则文案全部自撰、不抄任何开源工具的规则文本。用法与完整规则集见 [`docs/cli-reference.md`](docs/cli-reference.md) 第 29 章
 - **危险度评分与审批分级路由**：plan 生成时自动评分（不可逆步骤/破坏性动作/影响面/回滚覆盖/批次扇出五因子，明细可解释），分数+红线推导审批下限（任一不可逆步骤 ⇒ 至少 high），**tier = max(workflow 声明, 计划下限) 只升不降**；PlanChange 自动启动审批链（补齐"声明了但没人创建 pending 记录"断链），评分与下限随 plan_json 落盘
 - **单步验证门 API**：`POST /gates/verify` 按需执行一条 cmd/probe/slo 验证（与引擎门禁同源构造器，零语义漂移）——操作员预检、流水线 pre-check、ChatOps 即席健康检查无需规划整个变更；human 检查点显式排除（归审批链）；每次执行留审计
@@ -80,6 +81,7 @@ LEVEE 治理的边界是**变更的危险度**，不是资产的位置：
 - **数据库动作模块**：`mysql.query` / `pg.query`（幂等 DDL/DML，SQL 一律 base64 管道防注入；pg 侧 `ON_ERROR_STOP=1` 不是可选项）、`mysql.pt_osc`（pt-online-schema-change 在线大表变更，白名单校验 alter 子句）、`mysql.replica_switch`（已提升新主的 GTID 副本改指向：可写/UUID/GTID 覆盖、relay 排空、启动后健康、原复制凭据/TLS 继承与重复调用只读幂等，强制确认门；证据与边界见 `docs/mysql-replica-switch-2026-11.md`）、`mysql.schema_snapshot` / `pg.schema_snapshot`（**变更前把目标表的定义取进 run 证据**：MySQL 走 `SHOW CREATE TABLE`、PostgreSQL 走 information_schema/pg_catalog 内省——不是 pg_dump 输出，捕获首行就写明；两者都只读、`Changed=false`、不生成 undo）；`pg.schema_snapshot_ddl/full + pg.schema_restore` 另提供真实 PostgreSQL 整表 DDL/行基线恢复，纯 DML 可显式恢复现存表，混合 DDL+DML 按表同时捕获 schema/full 负载并按「先 schema 还原后行恢复」顺序回滚，组外依赖和表外副作用 fail-closed；`pg.schema_undo` / `pg.schema_undo_apply` 对现存表就地生成并执行逆变换（仅列/索引增删子集，其余改动拒绝），回滚不再只会重建缺表（边界见 `docs/pg-schema-restore-2026-11.md`）；不可逆动作（含 replica_switch/pt_osc）在 plan 生成时自动标记并路由到高危审批（R2/R4 全链路接线）
 - **资源沙箱**：Linux 下 cgroup v2 硬限制插件内存/CPU；墙钟超时全平台兜底
 - **集群模式**：PostgreSQL 共享存储 + 持久化成员注册（心跳/stale 检测）+ 租约式分布式锁（过期自动可抢占）保证数据一致性；**在途变更故障接管**——执行节点崩溃后其运行中变更由执行租约（epoch 围栏）与 leader 接管循环收敛至 `interrupted` 终态（审计留痕、永不重跑副作用，`RetryChange` 显式重驱动）；**跨节点调度**——leader 将已批准 run 分派给空闲 worker 节点水平执行（run 级分派，loopback 通道已验证收敛到终态 + 审计证据）
+- **高可用边界（必读）**：集群模式**不是**自带 HA——需要外部 PostgreSQL；不做 PG 选主/复制/fencing，不做多机房；接管只把在途 run 收敛到 `interrupted`、**不续跑**；快照默认在执行节点本地盘/emptyDir（跨节点不可见），可配共享 RWX 卷（`cluster.snapshotClaimName`）；`interrupted` 不接受 `RollbackChange`，只走 `RetryChange`（重驱动，可能整批重跑，非幂等步骤须谨慎）。逐项矩阵见 [`docs/ha-capability-matrix.md`](docs/ha-capability-matrix.md)
 - **合规交付**：`levee audit report` 一键生成时间窗合规报告（HTML 自包含：变更清单+审批链+哈希链验证结论+回滚记录），监管/审计离线可读
 - **ChatOps 审批桥**：`notify.chatops.*` 配置启用后，审批创建/决策事件投影到钉钉/飞书/Slack webhook bot（三平台适配器 + 扇出观察者槽位，与 Jira 镜像并存）；**默认关闭**（零装配），启用时每个 bot 的 name/webhook_url 缺失会拒绝启动并指名 bot；bot 生命周期由 serve 管理（启动即订阅、退出即停止）
 - **安全默认**：auth 启动门禁、CORS 默认拒绝、限流、请求 ID 追踪、TLS 支持
@@ -172,7 +174,7 @@ run 都不建**。此前它会照常建出 draft，缺陷要到 `levee plan` 才
 ./levee serve --token <secret> --cors-origin https://ops.example.com --rate-limit 200 --rate-burst 400 --http-addr :8080
 
 # 执行引擎（默认关闭）：开启后 PlanChange 生成并持久化真实计划、
-# ApplyChange 经 SSH/WinRM 通道真正执行被批准的计划（失败自动回滚）。
+# ApplyChange 经 SSH/WinRM 通道真正执行被批准的计划（失败时对已声明的补偿执行回滚，见 docs/recovery-capability-matrix.md）。
 # 关闭时两个入口行为不同，别按同一个心智模型写脚本：
 #   · ApplyChange RPC 明确拒绝（FailedPrecondition "no engine wired"），不碰状态机；
 #   · CLI `levee apply` 不拒绝——它把 run 置为 running 后 exit 0，并打印

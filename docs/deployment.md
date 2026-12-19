@@ -231,7 +231,7 @@ levee web --addr :8081 --api http://127.0.0.1:8080
 
 ## 9. 监控接入（Prometheus）
 
-`/metrics` 以 Prometheus text 0.0.4 格式暴露 10 组指标（变更生命周期、批处理耗时、门禁、审批、通道获取、锁、回滚、备份、告警等）。
+`/metrics` 以 Prometheus text 0.0.4 格式暴露多组指标（变更生命周期、批处理耗时、门禁、审批、通道获取、锁、回滚、备份、告警、接管/派发计数、TLS 证书到期，以及**审计封链 / 全链校验耗时**直方图 `levee_audit_seal_duration_seconds`、`levee_audit_verify_duration_seconds`）。
 
 **携带 token 抓取（推荐）**：
 
@@ -248,6 +248,8 @@ scrape_configs:
 ```
 
 若采集器无法携带凭据，才在 `levee serve` 上加 `--metrics-public`，并建议用网络策略限制该端口的访问来源。
+
+**Helm 部署**可选用 `monitoring.serviceMonitor.enabled=true`（为该 Service 创建 ServiceMonitor，抓取 `http` 端口的 `/metrics`）与 `monitoring.prometheusRule.enabled=true`（内置 `LeveeAuditSealSlow` / `LeveeTakeoverSettled` / `LeveeDispatchUnplaceable` / `LeveeTLSCertExpirySoon` 四条基础告警）。两者默认关闭、需要集群已有 Prometheus Operator CRD；它们**不会**改变 `/metrics` 的鉴权状态——启用 ServiceMonitor 时，请在 Prometheus 侧为该目标配置 bearer token，或显式接受 `gateway.metricsPublic=true` 的后果。
 
 链路追踪：`serve` 启动时初始化 OpenTelemetry（`tracing` 配置段：`enabled` / `exporter` / `endpoint`，默认关闭），失败时优雅降级为 noop。注意 `endpoint` 为未来 OTLP 导出器预留，当前被忽略——设置它不产生任何效果。
 

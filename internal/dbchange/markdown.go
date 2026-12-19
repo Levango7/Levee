@@ -177,11 +177,20 @@ func markdownRollback(b *strings.Builder, tk *Ticket) {
 	case tk.Change.PlanState == planStateUnreadable:
 		b.WriteString("> 计划制品不可读（plan_json 解析失败）：回滚计划**未知**，不能读作「没有回滚」。\n\n")
 	case !tk.Rollback.HasUndo:
-		b.WriteString("未声明回滚。\n\n")
+		if tk.Rollback.Steps > 0 {
+			fmt.Fprintf(b, "未声明回滚。（计划 %d 个步骤均无补偿声明）\n\n", tk.Rollback.Steps)
+		} else {
+			b.WriteString("未声明回滚。\n\n")
+		}
 	default:
 		fmt.Fprintf(b, "- 策略: %s\n", escapeHTML(orBlank(tk.Rollback.Strategy)))
 		fmt.Fprintf(b, "- 失败处置: %s\n", escapeHTML(orBlank(tk.Rollback.OnFailure)))
 		fmt.Fprintf(b, "- 回滚后校验: %v\n", tk.Rollback.VerifyAfter)
+		fmt.Fprintf(b, "- 步骤补偿声明: 共 %d 步（undo %d / snapshot %d / **未声明 %d**）——未声明的步骤失败后不会被恢复\n",
+			tk.Rollback.Steps, tk.Rollback.UndoSteps, tk.Rollback.SnapshotSteps, tk.Rollback.WithoutCompensation)
+		if tk.Rollback.IrreversibleWithoutCompensation > 0 {
+			fmt.Fprintf(b, "- **不可逆且未声明补偿的步骤: %d**（自动回滚不会恢复它们）\n", tk.Rollback.IrreversibleWithoutCompensation)
+		}
 		if len(tk.Rollback.SnapshotPaths) > 0 {
 			b.WriteString("- 快照路径:\n")
 			for _, p := range tk.Rollback.SnapshotPaths {

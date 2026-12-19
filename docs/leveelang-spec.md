@@ -1308,8 +1308,8 @@ snapshot:
 1. workflow 使用不可逆动作时强制声明 `irreversible: true` 显式标记。
 2. 强制进入白名单：显式允许该不可逆动作在该 workflow 使用。
 3. 审批级别强制升高到 high（即使 workflow 声明 standard，编译期自动升高并告警 LE081）。（LE081 已撤回，见第 13 章）
-4. 不参与自动回滚：回滚协议跳过该动作，仅回滚可逆部分。
-5. 强制 snapshot 回滚：不可逆动作所在 workflow 的 rollback strategy 强制为 snapshot，并要求 apply 前创建完整快照。
+4. **不可逆判定不决定回滚是否执行**：回滚 manager 不读该字段，wiring 使用 `WithWhitelistAll`。是否回滚、怎么回滚只取决于该 step 的 `rollback` 声明（§7.1）；没有声明就是 compensation gap，回滚 verdict 不得声称干净回滚。
+5. **快照前像取决于声明与动作域**：`mysql.query` / `pg.query` 在 `strategy: snapshot` 时有内置的数据库前像采集（各自有边界）；其他动作只能靠 `snapshot_paths` 声明的文件。完整边界见 [`docs/recovery-capability-matrix.md`](recovery-capability-matrix.md)。
 
 代码示例：不可逆操作标记
 

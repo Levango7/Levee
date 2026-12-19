@@ -214,6 +214,7 @@ func TestTargetsCoverEveryManagedFile(t *testing.T) {
 			"web/src/types/vocabulary.ts",
 			"README.md",
 			"docs/product-positioning.md",
+			"docs/recovery-capability-matrix.md",
 		}, names)
 
 	// Every block must render non-empty: an empty body would silently erase a

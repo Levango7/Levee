@@ -194,3 +194,29 @@ WORM 邻域的迁移风险与「读路径快 1.4×」不成比例，而 §8.3 �
 且 p99 确实被它顶住；② 或 SQLite 侧出现比 affinity 更大的读放大（届时应先重新做剖析，
 而不是凭这份记录直接动手）。届时**先重建表并保住 WORM 触发器**，再谈收益。
 
+---
+
+## 9. 2026-12-20：触发条件已被接受，采纳方案 C（增量封链）
+
+外部评审把 O(N) 写路径列为 P0，维护者接受"写时检测降级为（部分）读时检测"。
+完整决策与验收见 [`ADR-012`](adr/ADR-012-incremental-audit-sealing.md)。
+
+实现事实：
+
+- `audit.Record` 改调 **`SealTail`**：先靠部分索引 `idx_audit_unsealed
+  (timestamp, id) WHERE curr_hash = ''` 找到**最早未封行**，再只走它之后的后缀；
+  紧邻前驱仍做自洽自检（`ComputeAuditHash(pred, pred.PrevHash) == pred.CurrHash`）。
+- `Seal` / `Verify` 未变，仍是全链走读。`FirstUnsealedAudit` 与
+  `AuditChainPredecessor` 进入 `state.Store`（SQLite / PG / TenantStore 实现）；
+  SQLite schema v17、PostgreSQL schema v16 各加同一个部分索引。
+- 语义变化已写进 ADR-012：**已封前缀内、非紧邻前驱的行，不再在每次写时重验**；
+  它们由 WORM 触发器、`audit verify`、全链 `Seal` 覆盖。§6 的"写时检测降级为
+  读时检测"这一步由此正式成立。
+- 本机实测（`BenchmarkAuditRecordSealTail`，10x/3x）：100 / 1k / 5k / 25k / 100k 已封
+  行下 `Record` 约 **0.21 / 0.24 / 0.23 / 0.35 / 0.29 ms**；改动前文档记录为
+  0.53 / 3.41 / 18.34 ms / — / 275 ms。形状从线性变为常数。
+- 原 benchmark `BenchmarkAuditRecordSealsWholeChain` 已更名为
+  `BenchmarkAuditRecordSealTail`（它测的是 Record，而 Record 不再是全链 Seal）；
+  `BenchmarkAuditChainSealSteadyState` 仍量全链 Seal 本身。
+
+§4/§5/§6 的原文保留：那是当时的决定，本文档的口径是**追加而非改写**。

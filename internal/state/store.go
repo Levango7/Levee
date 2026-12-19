@@ -603,6 +603,28 @@ type Store interface {
 	// make every row after the tie look tampered.
 	ListAuditChainPage(ctx context.Context, after *AuditCursor, limit int, tenantID string) ([]*Audit, error)
 
+	// FirstUnsealedAudit returns the first audit row in chain order whose
+	// curr_hash is empty, or (nil, nil) when the visible chain is fully sealed.
+	// When tenantID is set it is restricted to that tenant, matching
+	// ListAuditChainPage.
+	//
+	// It is the entry point of incremental sealing (audit.SealTail): a write
+	// only has to find the earliest row that still needs a hash and then walk
+	// forward, instead of re-reading the whole sealed prefix. The lookup is
+	// backed by the partial index idx_audit_unsealed (WHERE curr_hash = ''), so
+	// a steady state with no unsealed rows costs one index probe.
+	FirstUnsealedAudit(ctx context.Context, tenantID string) (*Audit, error)
+
+	// AuditChainPredecessor returns the audit row immediately before the given
+	// cursor in chain order — the row with the greatest (timestamp, id) that is
+	// strictly smaller than the cursor — or (nil, nil) when the cursor is the
+	// first row visible to the caller. tenantID is interpreted as in
+	// ListAuditChainPage.
+	//
+	// Incremental sealing uses it to obtain the hash the first unsealed row
+	// must chain to without walking the sealed prefix.
+	AuditChainPredecessor(ctx context.Context, before AuditCursor, tenantID string) (*Audit, error)
+
 	// Dispatch assignment CRUD (design-cluster-dispatch.md).
 	CreateAssignment(ctx context.Context, a *Assignment) error
 	GetAssignment(ctx context.Context, runID string) (*Assignment, error)
