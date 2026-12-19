@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [v1.27.0-rc.2] - 2026-12-20
+
+> **发布状态：未切版。** tag `v1.27.0-rc.2` 尚未推送；Helm chart 的 `appVersion` / `values.image.tag` 仍指向已存在的 `v1.27.0-rc.1`，等 tag 与 GHCR 镜像存在后再随收尾提交升档。本节共 **60** 个小节，覆盖 `v1.27.0-rc.1..de095e50`（175 个提交）；范围与验证见 [`docs/release-notes/v1.27.0-rc.2.md`](docs/release-notes/v1.27.0-rc.2.md)。
+
 ### 修复（执行前拒绝不再触发空回滚）
 
 - 新增 `executor.ErrNotExecuted` 分类：只有发生在任何目标命令发出之前的拒绝才可标记，超时、断连、非零退出和派发后错误明确不纳入。
