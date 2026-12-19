@@ -32,7 +32,11 @@ const pgTrigTable = "SET default_table_access_method = heap;\n" +
 const pgTrigFuncAndTable = pgTrigFunc + pgTrigTable
 
 func TestGeneratePGUndoTriggerAddedIsDropped(t *testing.T) {
-	// after gained trg_audit; the undo drops it.
+	// after gained trg_audit together with its function;
+	// the undo cannot drop the function (CREATE/DROP
+	// FUNCTION is outside the safe subset), so the whole
+	// undo is refused rather than silently leaving the
+	// added function behind.
 	before := "SET default_table_access_method = heap;\n" +
 		"\nCREATE TABLE public.users (\n" +
 		"    id integer NOT NULL,\n" +
@@ -47,10 +51,9 @@ func TestGeneratePGUndoTriggerAddedIsDropped(t *testing.T) {
 		"\nCREATE FUNCTION public.audit_user() RETURNS trigger\n" +
 		"    LANGUAGE plpgsql\n" +
 		"    AS $$BEGIN RAISE NOTICE 'audit'; END$$;\n"
-	ddl, err := GeneratePGUndo(before, after)
-	require.NoError(t, err)
-	require.Len(t, ddl, 1)
-	assert.Equal(t, "DROP TRIGGER trg_audit ON public.users;", ddl[0])
+	_, err := GeneratePGUndo(before, after)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "trigger function")
 }
 
 func TestGeneratePGUndoTriggerRemovedIsRecreated(t *testing.T) {
@@ -141,6 +144,24 @@ func TestGeneratePGUndoTriggerRecreateRefusedWhenFunctionChanged(t *testing.T) {
 	assert.Contains(t, err.Error(), "trigger function redefinition")
 }
 
+func TestGeneratePGUndoTriggerUnchangedFunctionChangedRefused(t *testing.T) {
+	// The trigger itself is unchanged but its function was
+	// redefined; without this guard the undo would be empty
+	// and silently leave the function in its after state.
+	after := "SET default_table_access_method = heap;\n" +
+		"\nCREATE TABLE public.users (\n" +
+		"    id integer NOT NULL,\n" +
+		"    name text\n" +
+		");\n" +
+		"\nCREATE TRIGGER trg_audit AFTER INSERT ON public.users FOR EACH ROW EXECUTE FUNCTION public.audit_user();\n" +
+		"\nCREATE FUNCTION public.audit_user() RETURNS trigger\n" +
+		"    LANGUAGE plpgsql\n" +
+		"    AS $$BEGIN RAISE NOTICE 'changed'; END$$;\n"
+	_, err := GeneratePGUndo(pgTrigFuncAndTable, after)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "trigger function redefinition")
+}
+
 func TestGeneratePGUndoConstraintTriggerRefused(t *testing.T) {
 	// Constraint triggers are internal to foreign keys and
 	// outside the safe subset.
@@ -156,9 +177,10 @@ func TestGeneratePGUndoConstraintTriggerRefused(t *testing.T) {
 }
 
 func TestGeneratePGUndoTriggerDroppedBeforeConstraints(t *testing.T) {
-	// The undo drops the added trigger before touching the
-	// table it fires on, so the drop order places the trigger
-	// first.
+	// after gained a trigger together with its function
+	// and an extra column; the function cannot be dropped
+	// by the generator, so the undo is refused rather than
+	// silently leaving the added function behind.
 	before := "SET default_table_access_method = heap;\n" +
 		"\nCREATE TABLE public.users (\n" +
 		"    id integer NOT NULL,\n" +
@@ -174,11 +196,9 @@ func TestGeneratePGUndoTriggerDroppedBeforeConstraints(t *testing.T) {
 		"\nCREATE FUNCTION public.audit_user() RETURNS trigger\n" +
 		"    LANGUAGE plpgsql\n" +
 		"    AS $$BEGIN RAISE NOTICE 'audit'; END$$;\n"
-	ddl, err := GeneratePGUndo(before, after)
-	require.NoError(t, err)
-	require.Len(t, ddl, 2)
-	assert.Equal(t, "DROP TRIGGER trg_audit ON public.users;", ddl[0])
-	assert.Equal(t, "ALTER TABLE public.users DROP COLUMN extra;", ddl[1])
+	_, err := GeneratePGUndo(before, after)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "trigger function")
 }
 
 func TestGeneratePGUndoTriggerRecreatedAfterTableRebuilt(t *testing.T) {
