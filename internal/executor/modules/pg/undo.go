@@ -11,12 +11,12 @@ package pg
 // is fail-closed by design — only the column add/drop, index
 // add/drop/redefinition, constraint add/drop/redefinition,
 // owned-sequence add/drop, sequence option modification,
-// ownership attach/detach, trigger definition add/drop and
-// the in-place column nullability/default subsets are
-// inverted; anything else (column renames, column type
-// changes, ownership or trigger redefinition, trigger
-// function add/drop/redefinition, sequence start-value
-// changes, partitions, table-level changes, other ALTER/DROP
+// ownership attach/detach/re-point, trigger definition
+// add/drop/redefinition and the in-place column
+// nullability/default subsets are inverted; anything else
+// (column renames, column type changes, trigger function
+// add/drop/redefinition, sequence start-value changes,
+// partitions, table-level changes, other ALTER/DROP
 // statements) is refused, never guessed. A reverse ALTER that silently
 // misses a change would leave the table in a state that differs
 // from the snapshot — the exact fake success this product exists
@@ -471,11 +471,18 @@ func recreateDroppedIndexes(beforeIdx, afterIdx map[string]string) []string {
 }
 
 // dropAddedTriggers emits DROP TRIGGER for triggers
-// present only in after.
+// present only in after, and for triggers present in
+// both but redefined (the after definition is dropped so
+// the before definition can be re-created in the
+// recreation phase).
 func dropAddedTriggers(before, after map[string]string, table string) []string {
 	var ddl []string
-	for name := range after {
+	for name, stmt := range after {
 		if _, ok := before[name]; !ok {
+			ddl = append(ddl, fmt.Sprintf("DROP TRIGGER %s ON %s;", name, table))
+			continue
+		}
+		if normalizeDumpText(before[name]) != normalizeDumpText(stmt) {
 			ddl = append(ddl, fmt.Sprintf("DROP TRIGGER %s ON %s;", name, table))
 		}
 	}
@@ -483,29 +490,26 @@ func dropAddedTriggers(before, after map[string]string, table string) []string {
 }
 
 // recreateDroppedTriggers emits the before CREATE TRIGGER
-// statement for triggers present only in before. A
-// redefined trigger (same name, different statement) is
-// refused. Recreating a trigger fires EXECUTE FUNCTION at
-// apply time, so its trigger function must already exist in
-// the after state with an unchanged definition; the
-// generator never emits CREATE/DROP FUNCTION, so a function
-// the change added, dropped or redefined makes the trigger
-// recreation refused rather than guessed.
+// statement for triggers present only in before and for
+// redefined triggers. Recreating a trigger fires EXECUTE
+// FUNCTION at apply time, so its trigger function must
+// already exist in the after state with an unchanged
+// definition; the generator never emits CREATE/DROP
+// FUNCTION, so a function the change added, dropped or
+// redefined makes the trigger recreation refused rather
+// than guessed.
 func recreateDroppedTriggers(before, after, beforeFuncs, afterFuncs map[string]string) ([]string, error) {
 	var ddl []string
 	for name, stmt := range before {
 		afterStmt, ok := after[name]
-		if !ok {
-			funcName := triggerFuncName(stmt)
-			if err := requireTriggerFunction(name, funcName, beforeFuncs, afterFuncs); err != nil {
-				return nil, err
-			}
-			ddl = append(ddl, ensureTerm(stmt))
+		if ok && normalizeDumpText(stmt) == normalizeDumpText(afterStmt) {
 			continue
 		}
-		if normalizeDumpText(stmt) != normalizeDumpText(afterStmt) {
-			return nil, fmt.Errorf("pg.schema_undo: trigger %q changed (%q -> %q); trigger redefinition is not in the safe subset — author the undo manually", name, stmt, afterStmt)
+		funcName := triggerFuncName(stmt)
+		if err := requireTriggerFunction(name, funcName, beforeFuncs, afterFuncs); err != nil {
+			return nil, err
 		}
+		ddl = append(ddl, ensureTerm(stmt))
 	}
 	return ddl, nil
 }
@@ -609,17 +613,18 @@ func diffDefaults(table string, beforeDefaults, afterDefaults, afterCols map[str
 	return ddl, nil
 }
 
-// diffOwnership re-attaches ownership detached by the change
-// and detaches ownership attached by it. A re-pointed
-// ownership is refused.
+// diffOwnership re-attaches ownership detached by the change,
+// detaches ownership attached by it, and re-points a re-pointed
+// ownership back to the before target by re-applying the before
+// OWNED BY statement.
 func diffOwnership(beforeOwned, afterOwned, beforeSeqs map[string]string) ([]string, error) {
 	var ddl []string
 	for name, stmt := range beforeOwned {
-		if _, ok := afterOwned[name]; !ok {
-			ddl = append(ddl, ensureTerm(stmt))
-		} else if normalizeDumpText(stmt) != normalizeDumpText(afterOwned[name]) {
-			return nil, fmt.Errorf("pg.schema_undo: sequence %q ownership changed; ownership redefinition is not in the safe subset — author the undo manually", name)
+		afterStmt, ok := afterOwned[name]
+		if ok && normalizeDumpText(stmt) == normalizeDumpText(afterStmt) {
+			continue
 		}
+		ddl = append(ddl, ensureTerm(stmt))
 	}
 	for name := range afterOwned {
 		if _, ok := beforeOwned[name]; ok {

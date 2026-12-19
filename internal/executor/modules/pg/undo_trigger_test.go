@@ -70,9 +70,11 @@ func TestGeneratePGUndoTriggerRemovedIsRecreated(t *testing.T) {
 	assert.Equal(t, "CREATE TRIGGER trg_audit AFTER INSERT ON public.users FOR EACH ROW EXECUTE FUNCTION public.audit_user();", ddl[0])
 }
 
-func TestGeneratePGUndoTriggerRedefinedRefused(t *testing.T) {
-	// The same trigger name carries a different definition in
-	// after; that redefinition is refused, not guessed.
+func TestGeneratePGUndoTriggerRedefined(t *testing.T) {
+	// The same trigger name carries a different definition
+	// in after; the undo drops the after definition and
+	// re-creates the before one, guarded by the unchanged
+	// trigger function.
 	before := pgTrigFuncAndTable
 	after := "SET default_table_access_method = heap;\n" +
 		"\nCREATE FUNCTION public.audit_user() RETURNS trigger\n" +
@@ -83,9 +85,30 @@ func TestGeneratePGUndoTriggerRedefinedRefused(t *testing.T) {
 		"    name text\n" +
 		");\n" +
 		"\nCREATE TRIGGER trg_audit BEFORE INSERT ON public.users FOR EACH ROW EXECUTE FUNCTION public.audit_user();\n"
+	ddl, err := GeneratePGUndo(before, after)
+	require.NoError(t, err)
+	require.Len(t, ddl, 2)
+	assert.Equal(t, "DROP TRIGGER trg_audit ON public.users;", ddl[0])
+	assert.Equal(t, "CREATE TRIGGER trg_audit AFTER INSERT ON public.users FOR EACH ROW EXECUTE FUNCTION public.audit_user();", ddl[1])
+}
+
+func TestGeneratePGUndoTriggerRedefinedRefusedWhenFunctionChanged(t *testing.T) {
+	// A redefined trigger whose function body was also
+	// redefined is refused: re-creating the before trigger
+	// would fire a function whose body the change modified.
+	before := pgTrigFuncAndTable
+	after := "SET default_table_access_method = heap;\n" +
+		"\nCREATE FUNCTION public.audit_user() RETURNS trigger\n" +
+		"    LANGUAGE plpgsql\n" +
+		"    AS $$BEGIN RAISE NOTICE 'changed'; END$$;\n" +
+		"\nCREATE TABLE public.users (\n" +
+		"    id integer NOT NULL,\n" +
+		"    name text\n" +
+		");\n" +
+		"\nCREATE TRIGGER trg_audit BEFORE INSERT ON public.users FOR EACH ROW EXECUTE FUNCTION public.audit_user();\n"
 	_, err := GeneratePGUndo(before, after)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "trigger redefinition")
+	assert.Contains(t, err.Error(), "trigger function redefinition")
 }
 
 func TestGeneratePGUndoTriggerRecreateRefusedWhenFunctionDropped(t *testing.T) {

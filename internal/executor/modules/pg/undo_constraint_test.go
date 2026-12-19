@@ -160,16 +160,18 @@ func TestGeneratePGUndoSerialColumnDropped(t *testing.T) {
 	assert.Equal(t, "ALTER SEQUENCE public.users_age_seq OWNED BY public.users.age;", ddl[2])
 }
 
-func TestGeneratePGUndoOwnershipChangeRefused(t *testing.T) {
+func TestGeneratePGUndoOwnershipChangeRepointed(t *testing.T) {
 	// Re-pointing a sequence at a different column is
-	// refused.
+	// reversed by re-applying the before OWNED BY
+	// statement, restoring the before target.
 	before := "SET default_table_access_method = heap;\n\nCREATE SEQUENCE public.users_id_seq START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1;\n" +
 		"CREATE TABLE public.users (\n    id integer NOT NULL\n);\nALTER SEQUENCE public.users_id_seq OWNED BY public.users.id;\n"
 	after := "SET default_table_access_method = heap;\n\nCREATE SEQUENCE public.users_id_seq START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1;\n" +
 		"CREATE TABLE public.users (\n    id integer NOT NULL\n);\nALTER SEQUENCE public.users_id_seq OWNED BY public.users.email;\n"
-	_, err := GeneratePGUndo(before, after)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "ownership redefinition is not in the safe subset")
+	ddl, err := GeneratePGUndo(before, after)
+	require.NoError(t, err)
+	require.Len(t, ddl, 1)
+	assert.Equal(t, "ALTER SEQUENCE public.users_id_seq OWNED BY public.users.id;", ddl[0])
 }
 
 func TestGeneratePGUndoOwnershipDetach(t *testing.T) {
