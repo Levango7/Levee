@@ -100,6 +100,9 @@ func GeneratePGUndo(before, after string) ([]string, error) {
 	if err := refuseProbableRename(beforeDump.cols, afterDump.cols); err != nil {
 		return nil, err
 	}
+	if err := refuseFunctionChange(beforeDump.functions, afterDump.functions); err != nil {
+		return nil, err
+	}
 	var ddl []string
 	// Removals run in dependency order: a trigger must go
 	// before anything that alters the table it fires on, a
@@ -1095,6 +1098,30 @@ func refuseProbableRename(beforeCols, afterCols map[string]string) error {
 func columnSignature(spec columnSpec) string {
 	return spec.typeText + "\x00" + spec.otherText + "\x00" +
 		strconv.FormatBool(spec.notNull) + "\x00" + spec.defaultText
+}
+
+// refuseFunctionChange refuses the undo when any captured
+// trigger function was added, dropped or redefined by the
+// change. The generator never emits CREATE/DROP FUNCTION,
+// so a function change is not invertible: an undo that
+// returned silently would leave the function in its after
+// state — a fake success. Refuse rather than guess.
+func refuseFunctionChange(beforeFuncs, afterFuncs map[string]string) error {
+	for name, stmt := range beforeFuncs {
+		afterStmt, ok := afterFuncs[name]
+		if !ok {
+			return fmt.Errorf("pg.schema_undo: trigger function %q was dropped by the change; restoring it requires CREATE FUNCTION, which is outside the safe subset — author the undo manually", name)
+		}
+		if normalizeDumpText(stmt) != normalizeDumpText(afterStmt) {
+			return fmt.Errorf("pg.schema_undo: trigger function %q changed; trigger function redefinition is not in the safe subset — author the undo manually", name)
+		}
+	}
+	for name := range afterFuncs {
+		if _, ok := beforeFuncs[name]; !ok {
+			return fmt.Errorf("pg.schema_undo: trigger function %q was added by the change; dropping it is outside the safe subset — author the undo manually", name)
+		}
+	}
+	return nil
 }
 
 // lastMatchingParen returns the index of the ')' matching the
