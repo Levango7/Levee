@@ -110,3 +110,4 @@ v1.4 把对外第一身份从「数据库变更发布与治理核」改为「跨
 - #564/#566：plan hash 绑定、execution pin、反向写序与 V1 retry 修复。
 - 试点包：`docs/pilot/db-change-package-2026-12.md`（本 PR 同步落库）。
 - 定位重启 memo（仓外工作稿）：2026-12-12。
+- 冻结落地清单与检查器：`docs/scope-freeze.md`、`scripts/check_scope_freeze.py`（2026-12-20：冻结面→路径映射、`scope-freeze-approved` 标签、CI delivery job 的 PR 检查、PR 模板）。

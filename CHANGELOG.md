@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 范围冻结（ADR-011 落地：清单 + 路径检查器 + CI 门 + PR 模板）
+
+- 新增 `docs/scope-freeze.md`：把 ADR-011 §2.4 的冻结清单映射到本仓路径（AI 治理、跨资产非 MySQL/PG 通道、集群/多租户/插件平台化、drift/calendar/ChatOps/移动端交互、控制台改版）；写明维护/安全/硬化修复可用、新功能需产品负责人书面例外，以及检查器的边界（按路径，读不出语义）。
+- 新增 `scripts/check_scope_freeze.py`（+ `scripts/test_scope_freeze.py`）：按 `git diff base...head` 或 `--files-from` 列出命中冻结面的路径与所在面；无 `scope-freeze-approved` 标签时退出 1，`--advisory` 仅报告；`--list` 打印映射。缺少输入/坏 git ref 时退出 2（fail-closed，不当作通过）。
+- CI `delivery` job（已有 `fetch-depth: 0`）在 `pull_request` 上运行该检查，标签来自事件载荷；加标签后如未触发新一轮 CI，用 `gh workflow run ci.yml --ref <branch>` 或空提交触发（文档写明）。
+- 新增 `.github/PULL_REQUEST_TEMPLATE.md`：冻结面自检三项 + 验证栏。
+- ADR-011 §5 追加本落地的链接。冻结 ≠ 删除/禁用：冻结面功能仍在，只约束新增投入。
+
 ### 修复（并发写者会分叉审计链；新增 soak 驱动）
 
 - **并发回归**：`audit.SealTail` 首版在 4 个并发写者下会分叉。`tests/soak`（8s / 4 writers / preload 2000）在 10,866 次 `Record` 后周期 `Verify` 3 次 invalid（348 个失败）：两个增量 walker 从不同前缀给同一行封链，留下「行自洽但链接错」的状态；每行都有 hash 后不再有未封行，分叉永久存在。修复：`SealTail` 先取进程内 `sync.Mutex`，再在 `locks` 表以保留 scope `audit:chain-seal` 取数据库锁（随机 owner、TTL 60s、`DeleteLockByIDAndOwner` 条件释放、`UpdateLockOwnedBy` 过期接管、unique 冲突按竞争重试）；发现前驱 `CurrHash == ""`（新行插到首未封行之前）时本轮返回 more，下一轮从新的首未封行开始；轮数上限 8。新增回归测试 `TestAuditChain_ConcurrentRecordsRemainValid`（4 goroutine × 40 Record → Verify valid / unsealed 0 / 锁已释放；`-race` 通过）。修复后同负载：`final_valid: true`、`seal_failures: 0`，约 420–440 ops/s（含每 2s 暂停写者的全链校验；不能与竞态版本的 1496 ops/s 比较）。
