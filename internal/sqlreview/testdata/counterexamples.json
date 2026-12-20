@@ -92,6 +92,42 @@
       "why": "Session scope is not global; the widened SR-16 must not fire here."
     },
     {
+      "id": "mysql-replace-into-values",
+      "engine": "mysql",
+      "sql": "REPLACE INTO t (id, name) VALUES (1, 'a')",
+      "verdict": "warn",
+      "must": ["SR-21:warn"],
+      "must_not": [],
+      "why": "REPLACE INTO deletes every row conflicting on a UNIQUE/PRIMARY KEY before inserting; the old row's other columns are lost. Before SR-21 existed this came back a clean pass."
+    },
+    {
+      "id": "mysql-replace-select",
+      "engine": "mysql",
+      "sql": "REPLACE INTO t SELECT * FROM u",
+      "verdict": "warn",
+      "must": ["SR-21:warn"],
+      "must_not": [],
+      "why": "REPLACE ... SELECT can delete many existing rows at once; SR-21 must not depend on the VALUES form."
+    },
+    {
+      "id": "mysql-insert-on-duplicate-control",
+      "engine": "mysql",
+      "sql": "INSERT INTO t (id, name) VALUES (1, 'a') ON DUPLICATE KEY UPDATE name='a'",
+      "verdict": "pass",
+      "must": [],
+      "must_not": ["SR-21"],
+      "why": "INSERT ... ON DUPLICATE KEY UPDATE is the non-destructive alternative SR-21 points to; it must not trigger the REPLACE warning."
+    },
+    {
+      "id": "mysql-versioned-comment-tautology",
+      "engine": "mysql",
+      "sql": "UPDATE t SET a=1 /*!50000 WHERE 1 */",
+      "verdict": "fail",
+      "must": ["SR-04:fail"],
+      "must_not": [],
+      "why": "MySQL executes the versioned-comment body. After the tautology fix the hidden WHERE 1 must fail SR-04 rather than stop at the SR-15 warning."
+    },
+    {
       "id": "mysql-bounded-delete-control",
       "engine": "mysql",
       "sql": "DELETE FROM t WHERE id=1 LIMIT 10",

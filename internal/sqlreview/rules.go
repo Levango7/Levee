@@ -204,6 +204,17 @@ var stmtRules = []stmtRule{
 			"transaction ends and blocks concurrent writers; confirm the transaction is short " +
 			"and the isolation level is intended",
 	},
+	{
+		id: "SR-21", sev: SeverityWarn,
+		kinds: k(KindInsert),
+		match: func(s sqlparser.Statement) bool {
+			return s.(*sqlparser.Insert).Action == sqlparser.ReplaceStr
+		},
+		msg: "REPLACE INTO deletes every row that conflicts with a UNIQUE or PRIMARY KEY and then " +
+			"inserts a new row, so the old row's other columns are lost and deletion triggers fire. " +
+			"Prefer INSERT ... ON DUPLICATE KEY UPDATE when the intent is to update the existing row, " +
+			"or confirm the replacement is intended and the affected keys are bounded",
+	},
 }
 
 // isGlobalSet recognises both spellings that change cluster-wide server state:

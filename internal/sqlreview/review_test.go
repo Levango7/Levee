@@ -31,6 +31,7 @@ var ruleCases = map[string]string{
 	"SR-16": "SET GLOBAL x=1",
 	"SR-17": "OPTIMIZE TABLE t",
 	"SR-18": "SELECT * FROM t WHERE id=1 FOR UPDATE",
+	"SR-21": "REPLACE INTO t (id) VALUES (1)",
 }
 
 func ruleIDs(res *ReviewResult) map[string]bool {
@@ -60,8 +61,8 @@ func TestRuleTableIsComplete(t *testing.T) {
 	}
 	// SR-01 is structural (the parse itself) and SR-19/SR-20 are
 	// batch-level; they live outside stmtRules on purpose.
-	assert.Equal(t, 17, len(ids), "the statement-level table must hold SR-02..SR-18")
-	assert.Equal(t, 20, len(ids)+3, "the engine must expose twenty rule IDs in total")
+	assert.Equal(t, 18, len(ids), "the statement-level table must hold SR-02..SR-18 and SR-21")
+	assert.Equal(t, 21, len(ids)+3, "the engine must expose twenty-one rule IDs in total")
 }
 
 func TestTautologyVariants(t *testing.T) {

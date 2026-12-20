@@ -3725,7 +3725,7 @@ levee restore --input /backup/levee-2026.sql --pg-dsn "postgres://user:pass@host
 ### 29.1 sqlreview
 
 对一批 SQL 语句按 LEVEE 变更治理规则集逐条打分，输出 pass / warn / fail 判定。
-这是 LEVEE 内置 SQL 审核能力的演示面：规则层 20 条全部自撰，解析器为嵌入的 Apache-2.0
+这是 LEVEE 内置 SQL 审核能力的演示面：规则层 21 条全部自撰，解析器为嵌入的 Apache-2.0
 组件（归属见根目录 NOTICE）。
 
 **用法**
@@ -3782,10 +3782,10 @@ text):` 段——每张表一行「表: 操作[, 操作][, whole table]」，未
   不会给一个看起来正常的结论；
 - 本命令**不改任何制品**：它是一次测量，不是第二次审批。
 
-**规则集（20 条，SR-01..SR-20）**
+**规则集（21 条，SR-01..SR-21）**
 
 - fail 档：SR-01 **整条读不了**（不猜测，放行即未审计）；语句若带别的方言的标记语法（`::`、`RETURNING`、`TOP (`、`PRAGMA`、`LATERAL VIEW`…），发现里点名方言，说明这是**方言缺口**而非语法错误。SR-02/SR-03 无 WHERE 的 DELETE/UPDATE；SR-04 WHERE 恒真（含 OR 臂恒真）；SR-05 TRUNCATE；SR-06 DROP DATABASE。
-- warn 档：SR-01 **半个读数**＝DDL 只读到一半（嵌入解析库对 DDL 会吞掉解析错误、把前缀当语句返回；`PARTITION BY`、`CREATE TABLE … LIKE / AS SELECT`、`FOREIGN KEY` 子句、语法表外的列类型都读成这样）。此时**前缀的规则发现被抑制**，只报这一条并由人工确认——旧行为是拿前缀冒充整条语句，于是 `CREATE TABLE … AS SELECT` 收到「建表无主键」的药方、PostgreSQL 的建表干净通过；SR-07 DROP 对象；SR-08 ALTER/CREATE INDEX 语句体不可见（如实声明判不了，人工审）；SR-09 RENAME；SR-10 建表无主键；SR-11 建表未声明 ENGINE；SR-12 SELECT *；SR-13 INSERT 省列名；SR-14/SR-15 有 WHERE 无 LIMIT；SR-16 SET GLOBAL；SR-17 管理语句（OPTIMIZE 等）；SR-18 加锁读；SR-19 批次混 DDL 与 DML；SR-20 批次多语句不主张跨语句原子性。
+- warn 档：SR-01 **半个读数**＝DDL 只读到一半（嵌入解析库对 DDL 会吞掉解析错误、把前缀当语句返回；`PARTITION BY`、`CREATE TABLE … LIKE / AS SELECT`、`FOREIGN KEY` 子句、语法表外的列类型都读成这样）。此时**前缀的规则发现被抑制**，只报这一条并由人工确认——旧行为是拿前缀冒充整条语句，于是 `CREATE TABLE … AS SELECT` 收到「建表无主键」的药方、PostgreSQL 的建表干净通过；SR-07 DROP 对象；SR-08 ALTER/CREATE INDEX 语句体不可见（如实声明判不了，人工审）；SR-09 RENAME；SR-10 建表无主键；SR-11 建表未声明 ENGINE；SR-12 SELECT *；SR-13 INSERT 省列名；SR-14/SR-15 有 WHERE 无 LIMIT；SR-16 SET GLOBAL；SR-17 管理语句（OPTIMIZE 等）；SR-18 加锁读；SR-19 批次混 DDL 与 DML；SR-20 批次多语句不主张跨语句原子性；SR-21 REPLACE INTO 会先删除冲突的旧行再插入，旧行其他列会丢失，优先用 INSERT ... ON DUPLICATE KEY UPDATE。
 
 **示例**
 

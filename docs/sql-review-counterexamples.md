@@ -19,7 +19,7 @@
 数据修改 CTE），**不是**从客户事故库或上游 issue 挖出来的真实语句。下一批应接入真实 migration
 语料 / 上游 issue 样本，并在每条 `why` 里写清来源（文档链接或 issue 号）。
 
-## 2. 这轮抓到的三个洞（均已修复）
+## 2. 这轮抓到的四个洞（均已修复）
 
 ### M-1 MySQL `WHERE 1` / `!0` / `IS NULL OR IS NOT NULL` 不是 fail
 
@@ -54,19 +54,31 @@
     `writes: [] / select`；
   - 只读 CTE（`WITH c AS (SELECT * FROM t) SELECT * FROM c`）仍只有 SR-12，不误报。
 
+### M-3 MySQL `REPLACE INTO` 是 clean pass（新增规则 SR-21）
+
+- 反例：`REPLACE INTO t (id, name) VALUES (1, 'a')`、`REPLACE INTO t SELECT * FROM u`。
+- 修复前：按 insert 归类，无任何 finding → **pass**。但 `REPLACE` 遇到 UNIQUE/PRIMARY KEY
+  冲突会**先删除旧行再插入**：旧行其他列丢失、删除触发器会触发。
+- 修复：新增 **SR-21**（warn 档，`KindInsert`，匹配 `Insert.Action == "replace"`），提示改用
+  `INSERT ... ON DUPLICATE KEY UPDATE`（该替代写法仍 pass，不误报）或确认影响键有界。
+  规则数从 20 增至 21；README / product-positioning / quickstart / levee-api / cli-reference /
+  demo 的计数与 `scripts/check_doc_declarations.py` 的源计数同步更新。
+
 ## 3. 还在的已知缺口（本轮**未修**，如实登记）
 
 探测日期 2026-12-20；这些是当前行为，不是「已解决」：
 
 | 缺口 | 现在的结果 | 说明 / 为什么这轮没修 |
 | --- | --- | --- |
-| MySQL `REPLACE INTO t (id) VALUES (1)` / `REPLACE ... SELECT` | **pass**（按 insert 归类） | `REPLACE` 会先删冲突行再插入；没有哪条 SR 规则覆盖它。加新规则会改变 20 条规则的审计面与文档，本轮先登记。 |
 | MySQL `ALTER TABLE … DROP COLUMN`、`CREATE INDEX …` | SR-08 warn | 内嵌 MySQL 语法只暴露 action + table，不暴露子句体；`warn` ≠ pass，但高危 DDL 仍需人工确认。 |
 | MySQL `CREATE TABLE t2 AS SELECT * FROM t` / `CREATE TABLE t2 LIKE t` | SR-01 warn（部分解析） | 引擎明说读不出完整 DDL；不是静默 pass。 |
-| MySQL `UPDATE t SET a=1 /*!50000 WHERE 1 */` | SR-15 warn | 版本化注释里的子句未被当子句读；这是 MySQL 版本注释语法的边界，本轮未修。 |
 | PostgreSQL `DO $$ … DELETE … $$`、`COPY … FROM PROGRAM`、`MERGE`、`LOCK TABLE`、`CREATE EXTENSION`、`ALTER SYSTEM`、`GRANT` | SR-17 warn（other-admin） | 解析成功但引擎不声称理解语义；只有 warn，没有 fail。 |
 | PostgreSQL `WITH c AS (INSERT …) SELECT …` | 无新的 fail 级 finding（只有 INSERT 原有规则） | 新遍历只把 DELETE/UPDATE 接到整表 fail 规则；INSERT 没有对应的整表 fail 规则（SR-13 仅是列名列表 warn）。 |
-| 路径/规则之外的新 SQL 形态 | 未知 | 语料只有 24 条，是回归钉不是完备性证明。新增规则或解析器升级后应扩充语料。 |
+| 路径/规则之外的新 SQL 形态 | 未知 | 语料只有 28 条（18 MySQL / 10 PG），是回归钉不是完备性证明。新增规则或解析器升级后应扩充语料。 |
+
+此前登记的「MySQL 版本化注释里的子句未读」经复测已被 M-1 的恒真修复覆盖：
+`UPDATE t SET a=1 /*!50000 WHERE 1 */` 现在 **fail / SR-04**（原来只 SR-15 warn）；
+`/*!50000 WHERE id=1 */` 仍按有 WHERE 无 LIMIT 给 SR-15 warn，这是预期结果。语料中已加这条。
 
 ## 4. 怎么加一条反例
 

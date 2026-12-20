@@ -53,6 +53,9 @@ var cleanCases = map[string]string{
 	// own; the statement below exercises an ordinary DDL path instead.
 	"SR-17": "CREATE TABLE t (id INT PRIMARY KEY) ENGINE=InnoDB",
 	"SR-18": "SELECT id FROM t WHERE id = 1",
+	// REPLACE's near miss is an ordinary INSERT: the warning is about the
+	// destructive delete-then-insert semantics, not about inserting rows.
+	"SR-21": "INSERT INTO t (id, name) VALUES (1, 'a')",
 }
 
 // cleanBatches covers the two batch-level rules, which take the whole batch
