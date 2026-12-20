@@ -70,19 +70,21 @@ func acquireSealLock(ctx context.Context, store state.Store, owner string) (*sta
 				AcquiredAt: now,
 				ExpiresAt:  now.Add(sealLockTTLSeconds * time.Second),
 			}
-			if err := store.CreateLock(ctx, l); err == nil {
+			err := store.CreateLock(ctx, l)
+			if err == nil {
 				return l, nil
-			} else {
-				if !isLockConflict(err) {
-					return nil, fmt.Errorf("create seal lock: %w", err)
-				}
-				// Another acquirer won the insert. It may already have
-				// released by the time we re-read, so do NOT require the row
-				// to still exist: loop, re-read, and either wait for the
-				// holder or try the insert again.
-				waitOrRetry(ctx, &sleep)
-				continue
 			}
+			if !isLockConflict(err) {
+				return nil, fmt.Errorf("create seal lock: %w", err)
+			}
+			// Another acquirer won the insert. It may already have released by
+			// the time we re-read, so do NOT require the row to still exist:
+			// loop, re-read, and either wait for the holder or try the insert
+			// again.
+			if werr := waitOrRetry(ctx, &sleep); werr != nil {
+				return nil, werr
+			}
+			continue
 		case existing.Owner == owner:
 			return existing, nil
 		case !now.Before(existing.ExpiresAt):

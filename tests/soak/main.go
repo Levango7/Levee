@@ -97,7 +97,7 @@ type summary struct {
 	ErrorSamples []string    `json:"error_samples,omitempty"`
 }
 
-func run(duration time.Duration, writers, preload int, verifyEvery time.Duration, dbPath string, keepDB bool, outPath string) error {
+func run(duration time.Duration, writers, preload int, verifyEvery time.Duration, dbPath string, keepDB bool, outPath string) error { //nolint:gocyclo // orchestration flow: setup, load, verify, summary and exit policy in one place for a single-run CLI
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if duration > 0 {
@@ -114,7 +114,7 @@ func run(duration time.Duration, writers, preload int, verifyEvery time.Duration
 		dbPath = filepath.Join(dir, "soak.db")
 		if !keepDB {
 			// The SQLiteStore will close before this runs.
-			defer os.RemoveAll(dir)
+			defer func() { _ = os.RemoveAll(dir) }()
 		}
 	}
 	store, err := state.NewSQLiteStore(context.Background(), dbPath)
