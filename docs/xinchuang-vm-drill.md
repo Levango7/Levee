@@ -259,3 +259,13 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
 - 升级：切 v1.27.0-rc.1 发布二进制，doctor **healthy**；PG 迁移记录新增 v11/v12/v13，表 14→17（新增 `calendar_windows`、`change_idempotency`、`ai_proposal_acceptances`），旧 `runs/audit` 计数不变，旧 run 审计仍 `valid=true`。
 - 升级后写入：RC 在同一 PG 库跑 `run-c4d9c9b8d8880ed3`（`v1→v2→v1`）；最终 `runs=2/audit=6`，`audit/verify valid=true entriesVerified=6`。
 - 边界：**postgres:16.16 单容器，不是生产 HA/主备/共享存储**；A-5 多节点浸泡仍未完成；A-4 裸机仍未完成。SQLite 侧见 §14/§15，PG 与 SQLite 不是同一证据。
+
+## 17. 2026-12-21 追加：升级验证 v1.26.1 → v1.27.0-rc.3（SQLite + PostgreSQL，发布 tarball）
+
+结论先行：**带 `LEVEE_AUDIT_HMAC_KEY` 的 v1.26.1 旧库升级到 rc.3 后，历史裸 HMAC 审计行逐字保留、新审计按当前 key epoch 正常封链，旧/新变更均完成 `approved → completed → rolled_back` 且 `audit verify` valid**。本节的 SQLite 与 PostgreSQL 演练均在一次性 Debian bookworm 容器 / `postgres:16` 单容器中运行（不是 Kylin WSL2、不是裸机、不是生产 HA）。
+
+- 发布资产：`levee_1.27.0-rc.3_linux_amd64.tar.gz` checksums **OK**；解包二进制 sha256 `e3f9dff5f4e8684d658ee9f0103f1d8e4c4337ef043f85c4b1cbd51c15257480`；`levee version` = `1.27.0-rc.3` / commit `cae9a3cb5fd923a2eb86cee3415aa0c798b0b65e` / go1.26.12。SSH 目标为一次性容器，credential 经 `secret add --value-stdin` 写入，known_hosts 固定。
+- SQLite：v1.26.1 发布二进制建 keyed 库（`schema_version=v10`，4 条裸 HMAC 审计）并跑 `run-43997beff092854e`（`rolled_back`）；rc.3 发布二进制 `system doctor` **healthy**，迁移 v10→**v17**（新增 `idx_audit_unsealed` 部分索引），旧 4 条 hash 逐字未变、旧 run `audit verify` `Valid: true`；同一库新跑 `run-aabe238560b8bb59`（`completed → rolled_back`，rollback run `rb-66b188f069450d84`），`audit verify` `Valid: true`；最终 8 条审计 `0` 未封（前 4 条裸 HMAC + 后 4 条 `k` 前缀）。
+- PostgreSQL：v1.26.1 发布二进制在 `postgres:16` 建 keyed 库（`schema_version=v10`，4 条裸 HMAC 审计）并跑 `run-3f31b48770af1d1d`（`rolled_back`）；rc.3 发布二进制 `system doctor` **healthy**，迁移 v10→**v16**（新增同名部分索引），旧 4 条 hash 逐字未变；同一库新跑 `run-2815a4aa213cd928`（`completed → rolled_back`，rollback run `rb-d8598163157c8433`），最终 8 条审计 `0` 未封（2 条 run 均 `rolled_back`）。
+- 回归背景：v1.27.0-rc.2 在上述 keyed SQLite 旧库上升级后，新审计写入报 `audit: hash chain seal failed: record content no longer matches the hashes it was sealed with`（`Seal`/`SealTail` 用新 `k` 前缀公式比对 pre-epoch 裸 HMAC 行），4 条新审计 `curr_hash` 为空；rc.3 的修复见 PR #632 与 `internal/audit/auditchain_legacy_seal_test.go`，并在受损旧库上复验：旧行不变、未封行全部补封、后续变更正常。
+- 边界：**容器运行 ≠ 裸机/信创硬件证据**；A-4 四环境安装、A-5 多节点 4–6 周浸泡仍未完成；PostgreSQL 为单容器、无 HA；本节不外推生产 HA 或容量承诺。

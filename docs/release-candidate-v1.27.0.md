@@ -1,6 +1,6 @@
 # LEVEE v1.27.0-rc 发布候选就绪清单
 
-**状态：v1.27.0-rc.1 已于 2026-12-05 打 tag 并发布为预发布（pre-release，非 GA）。** 下列 §1/§2 的基线、提交数与开放 PR 数是**写清单时（打 tag 前）的快照**，不是当前 master 的读数；发布后回读见 §1a。
+**状态：当前发布候选为 v1.27.0-rc.3（2026-12-21 发布，预发布，非 GA），取代有已知 keyed 审计升级缺陷的 v1.27.0-rc.2（2026-12-20 发布）；v1.27.0-rc.1（2026-12-05）为历史候选。** 下列 §1/§2 的基线、提交数与开放 PR 数是**写 rc.1 清单时（打 tag 前）的快照**，不是当前 master 的读数；发布后回读见 §1a/§1b。
 本文件把“代码门禁已绿”和“可以对外交付”分开记账；它不替代 release notes，也不把未验证的外部环境写成已完成。
 
 - 候选代码基线（打 tag 前）：`origin/master` = `899fe2a8`（`fix(plugin): inherit host env in restart test`）
@@ -11,6 +11,12 @@
 ### §1a 2026-12-05 发布后回读
 
 远端 tag `v1.27.0-rc.1` 已存在：tag 对象 `2aacec52c` → 提交 `cbb3c812`（单父）；`release.yml` run `47402415922` 三段 success；GitHub Release `isDraft=false`、`isPrerelease=true`、资产 **7** 个；GHCR `manifests/v1.27.0-rc.1` 返回 **200**（`linux/amd64` + `linux/arm64`）。逐条证据见 `docs/release-notes/v1.27.0-rc.1.md`。
+
+### §1b 2026-12-21 追加：v1.27.0-rc.2 与 v1.27.0-rc.3 回读
+
+- `v1.27.0-rc.2`（2026-12-20 05:16:06 +08:00）：tag 对象 `1280c3822a05` → 提交 `4d5b8d90`；`release.yml` run `50534205230` 三段 success；资产 7 个；GHCR `manifests/v1.27.0-rc.2` 200（amd64+arm64）。**已知缺陷**：带 `LEVEE_AUDIT_HMAC_KEY` 的 v1.26.1 旧库升级后，新审计写入无法封链（pre-epoch keyed 裸 HMAC 历史行被新前缀公式误判为篡改）；已由 rc.3 修复（PR #632）。rc.2 未升 Helm 默认值。
+- `v1.27.0-rc.3`（2026-12-21 03:58:40 +08:00）：tag 对象 `12471dc56db1` → 提交 `cae9a3cb`（单父，代码基线 `fac1daa8`）；`release.yml` run `50667541993` 三段 success；tag CI run `50667542023` success；资产 7 个；GHCR `manifests/v1.27.0-rc.3` **200**（`linux/amd64` + `linux/arm64`，对照组 `v1.27.99` 404）；Helm `appVersion`/`values.image.tag` 已升到 `1.27.0-rc.3`/`v1.27.0-rc.3`。
+- rc.3 真实升级演练（发布 tarball，keyed mode）：SQLite v1.26.1 schema v10→v17，旧 4 条裸 HMAC 行逐字未变，新审计带 epoch 且 0 未封；PostgreSQL v10→v16 同样旧行保留、0 未封；逐条证据见 `docs/release-notes/v1.27.0-rc.3.md` 与 `docs/xinchuang-vm-drill.md` §17。
 
 ## 1. 已经具备的代码门禁证据
 

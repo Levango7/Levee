@@ -6,7 +6,7 @@
 
 ## [v1.27.0-rc.3] - 2026-12-21
 
-> **发布状态：未切版。** tag `v1.27.0-rc.3` 尚未推送；Helm chart 的 `appVersion` / `values.image.tag` 仍指向已存在的 `v1.27.0-rc.1`，等 tag 与 GHCR 镜像存在后再随收尾提交升档。本节共 **9** 个小节，覆盖 `v1.27.0-rc.2..fac1daa8`（14 个提交），并取代有已知 keyed 审计升级缺陷的 `v1.27.0-rc.2`；rc.2 的 60 个小节仍包含在代码中。范围与验证见 [`docs/release-notes/v1.27.0-rc.3.md`](docs/release-notes/v1.27.0-rc.3.md)。
+> **发布状态：预发布（release candidate）。** 用于受控试点/POC，不是 GA；本版取代有已知 keyed 审计升级缺陷的 `v1.27.0-rc.2`，Helm 默认值已由 rc.1 升至 rc.3。本节共 **9** 个小节，覆盖 `v1.27.0-rc.2..fac1daa8`（14 个提交），并保留 rc.2 的 60 个小节与全部代码。范围与验证见 [`docs/release-notes/v1.27.0-rc.3.md`](docs/release-notes/v1.27.0-rc.3.md)。
 
 ### 修复（审计链升级兼容：保留 key-epoch 之前的 keyed 历史行并继续封链）
 
