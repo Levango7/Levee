@@ -73,8 +73,11 @@
 | MySQL `ALTER TABLE … DROP COLUMN`、`CREATE INDEX …` | SR-08 warn | 内嵌 MySQL 语法只暴露 action + table，不暴露子句体；`warn` ≠ pass，但高危 DDL 仍需人工确认。 |
 | MySQL `CREATE TABLE t2 AS SELECT * FROM t` / `CREATE TABLE t2 LIKE t` | SR-01 warn（部分解析） | 引擎明说读不出完整 DDL；不是静默 pass。 |
 | PostgreSQL `DO $$ … DELETE … $$`、`COPY … FROM PROGRAM`、`MERGE`、`LOCK TABLE`、`CREATE EXTENSION`、`ALTER SYSTEM`、`GRANT` | SR-17 warn（other-admin） | 解析成功但引擎不声称理解语义；只有 warn，没有 fail。 |
-| PostgreSQL `WITH c AS (INSERT …) SELECT …` | 无新的 fail 级 finding（只有 INSERT 原有规则） | 新遍历只把 DELETE/UPDATE 接到整表 fail 规则；INSERT 没有对应的整表 fail 规则（SR-13 仅是列名列表 warn）。 |
-| 路径/规则之外的新 SQL 形态 | 未知 | 语料只有 28 条（18 MySQL / 10 PG），是回归钉不是完备性证明。新增规则或解析器升级后应扩充语料。 |
+| 路径/规则之外的新 SQL 形态 | 未知 | 语料只有 29 条（18 MySQL / 11 PG），是回归钉不是完备性证明。新增规则或解析器升级后应扩充语料。 |
+
+2026-12-20 追加：数据修改 CTE 里的 `INSERT` 现在也应用顶层同款 SR-13 列名警告
+（`WITH c AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM c` → SR-12 + SR-13 warn；
+只对无列名的 VALUES 形态，与顶层一致；仍没有对 INSERT 的 fail 级规则）。
 
 此前登记的「MySQL 版本化注释里的子句未读」经复测已被 M-1 的恒真修复覆盖：
 `UPDATE t SET a=1 /*!50000 WHERE 1 */` 现在 **fail / SR-04**（原来只 SR-15 warn）；

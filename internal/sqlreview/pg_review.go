@@ -142,9 +142,7 @@ func pgStatementRules(node *pg_query.Node, kind StatementKind, index int) []Find
 	case *pg_query.Node_UpdateStmt:
 		out = append(out, pgUpdateRules(s.UpdateStmt, index)...)
 	case *pg_query.Node_InsertStmt:
-		if len(s.InsertStmt.GetCols()) == 0 && pgIsValuesInsert(s.InsertStmt) {
-			add("SR-13", SeverityWarn, "INSERT without a column list binds values by table order, so adding a column later silently reorders the insert; name the columns explicitly")
-		}
+		out = append(out, pgInsertRules(s.InsertStmt, index)...)
 	case *pg_query.Node_SelectStmt:
 		if pgSelectHasStar(s.SelectStmt) {
 			add("SR-12", SeverityWarn, "SELECT * returns every column including ones added later; list the columns the consumer actually reads so schema drift cannot change the result shape")
@@ -218,6 +216,18 @@ func pgUpdateRules(st *pg_query.UpdateStmt, index int) []Finding {
 	return out
 }
 
+// pgInsertRules holds the SR-13 column-list warning for one INSERT. Shared by
+// a top-level INSERT and an INSERT inside a data-modifying CTE: the CTE walk
+// originally inspected only DELETE/UPDATE, so the same INSERT shape warned at
+// top level and stayed silent inside WITH.
+func pgInsertRules(st *pg_query.InsertStmt, index int) []Finding {
+	if len(st.GetCols()) != 0 || !pgIsValuesInsert(st) {
+		return nil
+	}
+	return []Finding{{Rule: "SR-13", Severity: SeverityWarn, Statement: index,
+		Message: "INSERT without a column list binds values by table order, so adding a column later silently reorders the insert; name the columns explicitly"}}
+}
+
 // pgCTEDMLRules walks the WITH clause attached to node and applies the DELETE /
 // UPDATE rules to any data-modifying CTE query it finds. A CTE query that is
 // itself a SELECT with another WITH clause is followed recursively (nested
@@ -243,6 +253,8 @@ func pgCTEDMLRules(node *pg_query.Node, index int) []Finding {
 			out = append(out, pgDeleteRules(v.DeleteStmt, index)...)
 		case *pg_query.Node_UpdateStmt:
 			out = append(out, pgUpdateRules(v.UpdateStmt, index)...)
+		case *pg_query.Node_InsertStmt:
+			out = append(out, pgInsertRules(v.InsertStmt, index)...)
 		default:
 			out = append(out, pgCTEDMLRules(q, index)...)
 		}

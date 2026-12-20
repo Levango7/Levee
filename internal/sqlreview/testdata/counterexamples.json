@@ -182,6 +182,15 @@
       "why": "Same classification hole for an UPDATE inside a CTE; SR-03 must fire."
     },
     {
+      "id": "pg-cte-insert-without-column-list",
+      "engine": "postgres",
+      "sql": "WITH c AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM c",
+      "verdict": "warn",
+      "must": ["SR-13:warn"],
+      "must_not": ["SR-02", "SR-03"],
+      "why": "Parity: the same INSERT without a column list gets SR-13 at top level but was silent inside a CTE. The CTE walk must apply SR-13 to INSERT too."
+    },
+    {
       "id": "pg-cte-delete-tautology",
       "engine": "postgres",
       "sql": "WITH c AS (DELETE FROM t WHERE true RETURNING *) SELECT * FROM c",
