@@ -143,6 +143,14 @@ func pgStatementRules(node *pg_query.Node, kind StatementKind, index int) []Find
 		out = append(out, pgUpdateRules(s.UpdateStmt, index)...)
 	case *pg_query.Node_InsertStmt:
 		out = append(out, pgInsertRules(s.InsertStmt, index)...)
+	case *pg_query.Node_DoStmt:
+		add("SR-22", SeverityFail, "DO executes an anonymous PL/pgSQL block; this engine does not parse or review its body, so it can run arbitrary SQL or DDL. Split the logic into reviewable statements or review it manually in a change window")
+	case *pg_query.Node_CopyStmt:
+		if s.CopyStmt.GetIsProgram() {
+			add("SR-22", SeverityFail, "COPY ... PROGRAM runs an operating-system command on the database server; the review engine cannot inspect that command. Use COPY from a client stream or file, or review the command manually")
+		} else {
+			add("SR-17", SeverityWarn, "administrative statement; the engine parsed it but does not claim to classify its semantics — a human must confirm intent and the maintenance window")
+		}
 	case *pg_query.Node_SelectStmt:
 		if pgSelectHasStar(s.SelectStmt) {
 			add("SR-12", SeverityWarn, "SELECT * returns every column including ones added later; list the columns the consumer actually reads so schema drift cannot change the result shape")

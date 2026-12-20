@@ -59,10 +59,11 @@ func TestRuleTableIsComplete(t *testing.T) {
 		assert.NotContains(t, ids, string(r.id), "duplicate rule id %s", r.id)
 		ids[string(r.id)] = true
 	}
-	// SR-01 is structural (the parse itself) and SR-19/SR-20 are
-	// batch-level; they live outside stmtRules on purpose.
+	// SR-01 is structural (the parse itself), SR-19/SR-20 are batch-level, and
+	// SR-22 is PostgreSQL-only (pg_review.go); they live outside stmtRules on
+	// purpose.
 	assert.Equal(t, 18, len(ids), "the statement-level table must hold SR-02..SR-18 and SR-21")
-	assert.Equal(t, 21, len(ids)+3, "the engine must expose twenty-one rule IDs in total")
+	assert.Equal(t, 22, len(ids)+4, "the engine must expose twenty-two rule IDs in total")
 }
 
 func TestTautologyVariants(t *testing.T) {
