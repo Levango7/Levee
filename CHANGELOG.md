@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 修复（审计链升级兼容：保留 key-epoch 之前的 keyed 历史行并继续封链）
+
+- 修复升级旧库后审计链无法继续封链的问题：`AuditChainBuilder.Seal` / `SealTail` 对已封行用带 `k<指纹>:` 新前缀的 `ComputeAuditHash` 与存储值比较；v1.26.1 及更早的 keyed 审计行是无前缀的裸 HMAC-SHA256，合法历史行因此被误判为内容篡改（`ErrChainBroken`），首个新审计写入后的所有新行保持未封链。真实复现：v1.26.1 发布二进制建库并写入 keyed 审计，切 v1.27.0-rc.2 发布二进制后每条新审计都报 `audit: hash chain seal failed: record content no longer matches the hashes it was sealed with`。
+- `Seal` 与 `SealTail` 现在共用 `sealAuditRow`，用 `verifyAuditHash` 按行自身声明的摘要形态校验已封行（包括 `SealTail` 的前驱自检）：在当前链位上自洽的历史行（含 pre-epoch keyed 裸 HMAC）**原样保留、不重写**，以其存储 hash 作为下一行的 `prev_hash`；只有自洽但位置迁移的行才重链；内容不匹配仍返回 `ErrChainBroken` 且不写。旧链与新尾（带当前 key epoch 前缀）可混合验证。
+- 回归测试 `auditchain_legacy_seal_test.go`：pre-epoch keyed 链上分别经 `Record`（`SealTail`）与 `Seal` 追加后，旧行 hash 逐字不变、新尾带 epoch、`Verify` 全链 valid/0 unsealed、二次封链幂等；另有篡改历史行在两条路径上的拒绝对照。真实旧库修复验证：4 条旧裸 HMAC 行逐字未变，此前 rc.2 留下的未封行全部补封为带 epoch 的新链，随后写入正常。
+
 ### Soak 驱动：PostgreSQL 模式与时长口径修正
 
 - `tests/soak` 新增 `-pg-dsn`（默认 `$LEVEE_PG_TEST_DSN`；非空即走 `state.NewPGStore`，忽略 `-db`/`-keep-db`），JSON 摘要新增 `engine` 字段；PostgreSQL 摘要用 `pg_database_size(current_database())` 报 DB 大小。
@@ -63,7 +69,7 @@
 
 ## [v1.27.0-rc.2] - 2026-12-20
 
-> **发布状态：未切版。** tag `v1.27.0-rc.2` 尚未推送；Helm chart 的 `appVersion` / `values.image.tag` 仍指向已存在的 `v1.27.0-rc.1`，等 tag 与 GHCR 镜像存在后再随收尾提交升档。本节共 **60** 个小节，覆盖 `v1.27.0-rc.1..de095e50`（175 个提交）；范围与验证见 [`docs/release-notes/v1.27.0-rc.2.md`](docs/release-notes/v1.27.0-rc.2.md)。
+> **发布状态：预发布（release candidate）。** 用于受控试点/POC，不是 GA；已知 keyed 审计链升级缺陷（v1.26.1 旧库升级后新审计无法封链），已由 `v1.27.0-rc.3` 修复，Helm 默认值直接从 rc.1 升至 rc.3。本节共 **60** 个小节，覆盖 `v1.27.0-rc.1..de095e50`（175 个提交）；范围与验证见 [`docs/release-notes/v1.27.0-rc.2.md`](docs/release-notes/v1.27.0-rc.2.md)。
 
 ### 修复（执行前拒绝不再触发空回滚）
 
