@@ -210,7 +210,7 @@ var stmtRules = []stmtRule{
 // the SET GLOBAL form (Stmt.Scope == "global") and the system-variable form
 // SET @@GLOBAL.var = ... (the parser leaves Scope empty and puts the qualifier
 // in the SetExpr name). Without the second branch SR-16 missed
-// `SET @@GLOBAL.sql_mode=''` entirely — it came back a clean pass.
+// `SET @@GLOBAL.sql_mode=”` entirely — it came back a clean pass.
 func isGlobalSet(st *sqlparser.Set) bool {
 	if st == nil {
 		return false

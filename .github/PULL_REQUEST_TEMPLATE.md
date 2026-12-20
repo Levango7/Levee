@@ -4,7 +4,7 @@
 
 ## 范围冻结（ADR-011）
 
-检查器：`python3 scripts/check_scope_freeze.py --base origin/master` · 规则：[docs/scope-freeze.md](docs/scope-freeze.md)
+检查器：`python3 scripts/check_scope_freeze.py --base origin/master` · 规则：[docs/scope-freeze.md](../docs/scope-freeze.md)
 
 - [ ] 本 PR 不涉及 ADR-011 §2.4 的冻结面（AI 治理 / 跨资产通道 / 集群·多租户·插件平台化 / drift·calendar·ChatOps·移动端新交互 / 控制台大改版）
 - [ ] 涉及冻结面，属于**维护 / 安全 / 硬化修复**，已由产品负责人确认并打上 `scope-freeze-approved` 标签
