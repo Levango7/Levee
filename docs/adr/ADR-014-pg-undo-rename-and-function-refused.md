@@ -5,7 +5,7 @@
 | 日期 | 2026-12-19 |
 | 状态 | 接受（Accepted，维持既有 fail-closed 边界的决策记录） |
 | 关系 | 约束 `internal/executor/modules/pg/undo.go` 的 `refuseProbableRename` 与新增的 `refuseFunctionChange`；与 `docs/blocked-items.md` D-5 行一致 |
-| 上游 | `docs/pg-schema-restore-2026-11.md`、`docs/blocked-items.md` D-5 行、`ADR-012` |
+| 上游 | `docs/pg-schema-restore-2026-11.md`、`docs/blocked-items.md` D-5 行、`ADR-015` |
 | 下游 | 无动作面变化、无 docgen 计数漂移（仅新增一条 fail-closed 守卫与对应测试） |
 
 ## 1. 背景
