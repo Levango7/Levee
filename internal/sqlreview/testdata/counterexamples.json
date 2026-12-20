@@ -236,6 +236,33 @@
       "why": "Real dev seed migration V2_1__addAuthorsToBooks.sql (same MIT repo): a selective UPDATE with WHERE gets SR-15 (no batched LIMIT), not a false SR-04/SR-03."
     },
     {
+      "id": "pg-do-block-delete",
+      "engine": "postgres",
+      "sql": "DO $$ BEGIN DELETE FROM t; END $$;",
+      "verdict": "fail",
+      "must": ["SR-22:fail"],
+      "must_not": ["SR-17"],
+      "why": "A DO block runs an anonymous PL/pgSQL body the engine does not parse; before SR-22 this whole-table DELETE sat inside an SR-17 warning and did not fail the gate."
+    },
+    {
+      "id": "pg-copy-from-program",
+      "engine": "postgres",
+      "sql": "COPY t FROM PROGRAM 'cat /etc/passwd'",
+      "verdict": "fail",
+      "must": ["SR-22:fail"],
+      "must_not": ["SR-17"],
+      "why": "COPY ... PROGRAM executes an operating-system command on the database server. SR-22 fail-closes this opaque execution instead of leaving it at SR-17 warn."
+    },
+    {
+      "id": "pg-copy-stdin-control",
+      "engine": "postgres",
+      "sql": "COPY t FROM STDIN",
+      "verdict": "warn",
+      "must": ["SR-17:warn"],
+      "must_not": ["SR-22"],
+      "why": "COPY from a client stream is not OS command execution; it must stay the generic SR-17 administrative warning and not be caught by the new SR-22 rule."
+    },
+    {
       "id": "pg-cte-delete-without-where",
       "engine": "postgres",
       "sql": "WITH c AS (DELETE FROM t RETURNING *) SELECT * FROM c",

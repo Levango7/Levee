@@ -63,6 +63,25 @@ func TestReviewPostgres_DoesNotSuggestNonexistentDMLLimit(t *testing.T) {
 	}
 }
 
+func TestReviewPostgres_OpaqueExecutableStatementsFailClosed(t *testing.T) {
+	for _, sql := range []string{
+		"DO $$ BEGIN DELETE FROM users; END $$;",
+		"COPY users FROM PROGRAM 'cat /etc/passwd';",
+		"COPY users TO PROGRAM 'echo x';",
+	} {
+		res := reviewPG(t, sql)
+		assert.Equal(t, VerdictFail, res.Verdict, sql)
+		assert.Contains(t, ruleIDs(res), "SR-22", sql)
+		assert.NotContains(t, ruleIDs(res), "SR-17", sql)
+	}
+	// A stream/file COPY is not OS command execution: it stays the SR-17
+	// administrative warning and must not be upgraded to SR-22.
+	res := reviewPG(t, "COPY users FROM STDIN")
+	assert.Equal(t, VerdictWarn, res.Verdict)
+	assert.Contains(t, ruleIDs(res), "SR-17")
+	assert.NotContains(t, ruleIDs(res), "SR-22")
+}
+
 func TestReviewPostgres_MySQLOnlyRulesDoNotMisfire(t *testing.T) {
 	res := reviewPG(t, "CREATE TABLE t (id SERIAL PRIMARY KEY); SET search_path TO public")
 	ids := ruleIDs(res)
