@@ -15,10 +15,14 @@ go run ./tests/soak -duration 0 -writers 8 -preload 100000 -out soak-$(date +%F)
 
 # 保留数据库，供事后跑 audit verify
 go run ./tests/soak -duration 5m -writers 4 -preload 10000 -db ./soak.db -keep-db
+
+# PostgreSQL 模式（-pg-dsn 或 $LEVEE_PG_TEST_DSN；优先用一次性测试库，数据不会自动清理）
+LEVEE_PG_TEST_DSN='postgres://levee:levee-ci@127.0.0.1:5432/levee_soak?sslmode=disable' \
+  go run ./tests/soak -duration 30s -writers 4 -preload 2000
 ```
 
 参数：`-duration`（0 = 直到 Ctrl+C）、`-writers`、`-preload`、`-verify-interval`（0 关闭周期校验）、
-`-db`、`-keep-db`、`-out`。
+`-db`、`-keep-db`、`-out`、`-pg-dsn`（非空即走 PostgreSQL，忽略 `-db`/`-keep-db`）。
 
 ## 测什么
 
@@ -37,7 +41,7 @@ go run ./tests/soak -duration 5m -writers 4 -preload 10000 -db ./soak.db -keep-d
 
 ## 不测什么（如实）
 
-- 不是全系统容量测试：不包含 plan/apply/审批/目标通道/回滚，也不含 PostgreSQL 往返（只用 SQLite）。
+- 不是全系统容量测试：不包含 plan/apply/审批/目标通道/回滚。默认 SQLite 文件；`-pg-dsn` 时走 PostgreSQL（每次 10k 行 / 30s 会在该库留下数据），但仍不是全系统容量测试。
 - 不是内存/CPU 上限测试；不采样 pprof。写者只在内存中保留各自延迟切片。
 - 不能替代生产 HA 验收 / 多节点 PRI 测试（见 `docs/ha-capability-matrix.md` §4）。
 - 数据是本机单实例、单 SQLite 文件；耗时绝对值不可用于招投标。
@@ -55,6 +59,15 @@ go run ./tests/soak -duration 5m -writers 4 -preload 10000 -db ./soak.db -keep-d
   `ops_per_sec` 420，p50 6.1ms / p95 39.2ms / p99 68.9ms / max 141ms；
   4 次校验（3 周期 + final）全 valid；`final_count` 4890、`final_unsealed` 0、
   `seal_failures` 0；`verify` p50 31ms / p95 49.5ms；DB 9,378,152 字节。
+- **60 秒版本**（60s / 4 writers / preload 10000 / verify 10s，SQLite）：`count` 20286、
+  `errors` 0、`ops_per_sec` 358.6、p50 5.3ms / p95 32.1ms / p99 188.9ms / max 641ms；
+  6 次校验全 valid；`final_count` 30286、`final_unsealed` 0、`seal_failures` 0；
+  DB 30,783,312 字节。说明持续 1 分钟仍收敛、没有悬挂未封行或锁泄漏。
+- **PostgreSQL 16（Docker 容器）**（15s / 4 writers / preload 500 / verify 3s，`-pg-dsn` 走 PG）：
+  `count` 1118、`errors` 0、`ops_per_sec` 74.3、p50 46.7ms / p95 84.0ms / p99 97.9ms / max 309ms；
+  5 次校验全 valid；`final_count` 1618、`final_unsealed` 0、`seal_failures` 0；DB 9,961,999 字节。
+  单机容器数据，不是生产容量。`-duration` 现在只算写负载窗口（此前把预加载算进去：PG 预加载
+  2000 行约 13 秒，旧口径下 20s 只给写负载剩 ~6 秒）。
 - **没有**完成 72 小时长跑；这仍需要在安静/专用的机器上进行并把 JSON 摘要作为证据归档。
   当前 WSL 噪声下加锁后的单写者 benchmark 绝对值也不宜引用（见 ADR-012）。
 
