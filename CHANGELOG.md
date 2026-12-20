@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [v1.27.0-rc.3] - 2026-12-21
+
+> **发布状态：未切版。** tag `v1.27.0-rc.3` 尚未推送；Helm chart 的 `appVersion` / `values.image.tag` 仍指向已存在的 `v1.27.0-rc.1`，等 tag 与 GHCR 镜像存在后再随收尾提交升档。本节共 **9** 个小节，覆盖 `v1.27.0-rc.2..fac1daa8`（14 个提交），并取代有已知 keyed 审计升级缺陷的 `v1.27.0-rc.2`；rc.2 的 60 个小节仍包含在代码中。范围与验证见 [`docs/release-notes/v1.27.0-rc.3.md`](docs/release-notes/v1.27.0-rc.3.md)。
+
 ### 修复（审计链升级兼容：保留 key-epoch 之前的 keyed 历史行并继续封链）
 
 - 修复升级旧库后审计链无法继续封链的问题：`AuditChainBuilder.Seal` / `SealTail` 对已封行用带 `k<指纹>:` 新前缀的 `ComputeAuditHash` 与存储值比较；v1.26.1 及更早的 keyed 审计行是无前缀的裸 HMAC-SHA256，合法历史行因此被误判为内容篡改（`ErrChainBroken`），首个新审计写入后的所有新行保持未封链。真实复现：v1.26.1 发布二进制建库并写入 keyed 审计，切 v1.27.0-rc.2 发布二进制后每条新审计都报 `audit: hash chain seal failed: record content no longer matches the hashes it was sealed with`。
