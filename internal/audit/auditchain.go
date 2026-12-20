@@ -217,32 +217,59 @@ func (b *AuditChainBuilder) Seal(ctx context.Context) (int, error) {
 	sealed := 0
 	prev := ""
 	err := b.walkChain(ctx, func(a *state.Audit) error {
-		want := ComputeAuditHash(a, prev)
-		switch {
-		case a.PrevHash == prev && a.CurrHash == want:
-			// Already exactly what this walk would write: the steady state.
-		case a.CurrHash == "":
-			if err := b.store.UpdateAuditChain(ctx, a.ID, prev, want); err != nil {
-				return fmt.Errorf("audit: seal audit %q: %w", a.ID, err)
-			}
-			sealed++
-		case ComputeAuditHash(a, a.PrevHash) == a.CurrHash:
-			// Relocated, not altered: relink it here.
-			if err := b.store.UpdateAuditChain(ctx, a.ID, prev, want); err != nil {
-				return fmt.Errorf("audit: seal audit %q: %w", a.ID, err)
-			}
-			sealed++
-		default:
-			return fmt.Errorf("audit: seal audit %q: record content no longer matches the hashes it was sealed with: %w",
-				a.ID, ErrChainBroken)
+		next, wrote, err := b.sealAuditRow(ctx, a, prev)
+		if err != nil {
+			return err
 		}
-		prev = want
+		if wrote {
+			sealed++
+		}
+		prev = next
 		return nil
 	})
 	if err != nil {
 		return sealed, err
 	}
 	return sealed, nil
+}
+
+// sealAuditRow applies the full-seal and tail-seal decision to one row and
+// returns the predecessor hash the next row must chain from plus whether a
+// write occurred. Keeping one implementation here is load-bearing: Seal and
+// SealTail must agree on historical digest shapes (pre-key-epoch keyed rows
+// store bare HMAC hex without the "k<fingerprint>:" tag). verifyAuditHash
+// accepts those rows at their stored position; rewriting them to the current
+// formula would destroy their evidence and misreport the chain as broken.
+func (b *AuditChainBuilder) sealAuditRow(ctx context.Context, a *state.Audit, prev string) (string, bool, error) {
+	want := ComputeAuditHash(a, prev)
+	switch {
+	case a.PrevHash == prev && a.CurrHash == want:
+		// Already exactly what this walk would write: the steady state.
+		return want, false, nil
+	case a.CurrHash == "":
+		if err := b.store.UpdateAuditChain(ctx, a.ID, prev, want); err != nil {
+			return "", false, fmt.Errorf("audit: seal audit %q: %w", a.ID, err)
+		}
+		return want, true, nil
+	default:
+		// A sealed row may still be valid under the digest family/epoch
+		// encoded in its own stored hash (pre-key-epoch keyed rows carry bare
+		// HMAC hex). Accept it at its stored position without rewriting it;
+		// relink only a self-consistent row that has moved. Content that no
+		// longer matches its own hashes is tampering: refuse to write.
+		match, _, verr := verifyAuditHash(a, a.PrevHash)
+		if verr != nil || !match {
+			return "", false, fmt.Errorf("audit: seal audit %q: record content no longer matches the hashes it was sealed with: %w",
+				a.ID, ErrChainBroken)
+		}
+		if a.PrevHash == prev {
+			return a.CurrHash, false, nil
+		}
+		if err := b.store.UpdateAuditChain(ctx, a.ID, prev, want); err != nil {
+			return "", false, fmt.Errorf("audit: seal audit %q: %w", a.ID, err)
+		}
+		return want, true, nil
+	}
 }
 
 // SealTail is the sealing entry point of the production write path (Record).
@@ -353,8 +380,9 @@ func (b *AuditChainBuilder) sealUnsealedTailPass(ctx context.Context) (sealed in
 		// still re-checks on every write. A predecessor whose content was
 		// altered no longer matches its own stored hashes; extending the chain
 		// over it would launder that edit (the same reasoning as Seal's
-		// self-inconsistency branch).
-		if ComputeAuditHash(pred, pred.PrevHash) != pred.CurrHash {
+		// self-inconsistency branch). Use the same verifier as Verify/Seal so
+		// a historical pre-key-epoch keyed predecessor stays valid.
+		if match, _, verr := verifyAuditHash(pred, pred.PrevHash); verr != nil || !match {
 			return 0, false, fmt.Errorf("audit: seal audit %q: predecessor %q content no longer matches the hashes it was sealed with: %w",
 				first.ID, pred.ID, ErrChainBroken)
 		}
@@ -372,27 +400,14 @@ func (b *AuditChainBuilder) sealUnsealedTailPass(ctx context.Context) (sealed in
 			return sealed, false, fmt.Errorf("audit: list audits for tail seal: %w", err)
 		}
 		for _, a := range page {
-			want := ComputeAuditHash(a, prev)
-			switch {
-			case a.PrevHash == prev && a.CurrHash == want:
-				// Already what this walk would write.
-			case a.CurrHash == "":
-				if err := b.store.UpdateAuditChain(ctx, a.ID, prev, want); err != nil {
-					return sealed, false, fmt.Errorf("audit: seal audit %q: %w", a.ID, err)
-				}
-				sealed++
-			case ComputeAuditHash(a, a.PrevHash) == a.CurrHash:
-				// Self-consistent but displaced (an earlier-sorting row
-				// arrived after it was sealed): relink it here.
-				if err := b.store.UpdateAuditChain(ctx, a.ID, prev, want); err != nil {
-					return sealed, false, fmt.Errorf("audit: seal audit %q: %w", a.ID, err)
-				}
-				sealed++
-			default:
-				return sealed, false, fmt.Errorf("audit: seal audit %q: record content no longer matches the hashes it was sealed with: %w",
-					a.ID, ErrChainBroken)
+			next, wrote, err := b.sealAuditRow(ctx, a, prev)
+			if err != nil {
+				return sealed, false, err
 			}
-			prev = want
+			if wrote {
+				sealed++
+			}
+			prev = next
 		}
 		if len(page) < limit {
 			break
