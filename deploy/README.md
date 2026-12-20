@@ -104,8 +104,10 @@ bash scripts/validate_delivery.sh
 3. 起 `levee.service` / `levee-web.service`，断言 `healthz`、Web UI、`system doctor`、凭据写入；
 4. 用新 release 二进制升级，再次验证幂等、配置与 `levee.env` 哈希不变、版本输出确实从旧到新。
 
-最近一次结果：**2026-12-18，`v1.26.1` → `v1.27.0-rc.1`，`acceptance=PASS`**
-（run [50275002934](https://github.com/Levango7/Levee/actions/runs/50275002934)）。
+最近一次结果：**2026-12-21，`v1.26.1` → `v1.27.0-rc.3`，`acceptance=PASS`**
+（run [50693405660](https://github.com/Levango7/Levee/actions/runs/50693405660)。
+摘要：`old-installed-version=1.26.1`、`new-installed-version=1.27.0-rc.3`；旧版安装重跑与新版的 `doctor=ok`、`healthz-ok,ui-ok`；`old-rerun-config-preserved` 与 `upgrade-config-preserved` 同为 `04ac7a1a…`；`persistent-sentinel=offline-acceptance-sentinel`）。
+上一轮 `v1.26.1` → `v1.27.0-rc.1` 的 `acceptance=PASS` 为 run [50275002934](https://github.com/Levango7/Levee/actions/runs/50275002934)。
 这条 drill 在落地过程中抓到并已修复两个真实安装器缺陷：`config.yaml` 以 `0640 root:root`
 落盘导致服务用户读不到配置；样例 `data_dir: ~/.levee/data` 按服务账号 HOME 展开到安装器从未创建的
 目录，sqlite 打不开库。两者都会让"照文档装完"的服务反复重启。
