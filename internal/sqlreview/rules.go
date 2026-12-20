@@ -1,6 +1,7 @@
 package sqlreview
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/xwb1989/sqlparser"
@@ -180,7 +181,7 @@ var stmtRules = []stmtRule{
 		id: "SR-16", sev: SeverityWarn,
 		kinds: k(KindSet),
 		match: func(s sqlparser.Statement) bool {
-			return s.(*sqlparser.Set).Scope == sqlparser.GlobalStr
+			return isGlobalSet(s.(*sqlparser.Set))
 		},
 		msg: "SET GLOBAL mutates cluster-wide state for every connection, not just this " +
 			"change; run it in a dedicated window-scoped run so the blast radius is recorded",
@@ -205,6 +206,27 @@ var stmtRules = []stmtRule{
 	},
 }
 
+// isGlobalSet recognises both spellings that change cluster-wide server state:
+// the SET GLOBAL form (Stmt.Scope == "global") and the system-variable form
+// SET @@GLOBAL.var = ... (the parser leaves Scope empty and puts the qualifier
+// in the SetExpr name). Without the second branch SR-16 missed
+// `SET @@GLOBAL.sql_mode=''` entirely — it came back a clean pass.
+func isGlobalSet(st *sqlparser.Set) bool {
+	if st == nil {
+		return false
+	}
+	if st.Scope == sqlparser.GlobalStr {
+		return true
+	}
+	for _, e := range st.Exprs {
+		name := strings.ToLower(e.Name.String())
+		if strings.HasPrefix(name, "@@global.") || strings.HasPrefix(name, "@global.") {
+			return true
+		}
+	}
+	return false
+}
+
 // k is the kind-gate constructor for the rule table.
 func k(kinds ...StatementKind) map[StatementKind]bool {
 	m := make(map[StatementKind]bool, len(kinds))
@@ -226,14 +248,42 @@ func hasStarExpr(exprs sqlparser.SelectExprs) bool {
 	return false
 }
 
-// isTautology reports whether expr is always true: a literal true, an
-// equality of two identical literals (1=1, 'x'='x'), or a disjunction with
-// any always-true arm (id=1 OR 1=1 matches every row). A conjunction is
-// only a tautology when every arm is one. Parentheses are transparent.
+// isTautology reports whether expr is always true: a literal true, a non-zero
+// numeric literal in boolean context (MySQL: WHERE 1), an equality of two
+// identical literals (1=1, 'x'='x'), !0, `x IS NULL OR x IS NOT NULL` for the
+// same x, or a disjunction with any always-true arm (id=1 OR 1=1 matches every
+// row). A conjunction is only a tautology when every arm is one. Parentheses
+// are transparent.
+//
+// `id = id` is deliberately NOT treated as a tautology: with a nullable
+// column SQL three-valued logic makes NULL = NULL unknown, so the statement
+// does not actually match every row. String literals are left out too — their
+// MySQL truthiness depends on leading-numeric-prefix conversion ('1abc' is
+// true, 'abc' is false) and this rule should not guess.
 func isTautology(e sqlparser.Expr) bool {
 	switch v := e.(type) {
 	case sqlparser.BoolVal:
 		return bool(v)
+	case *sqlparser.SQLVal:
+		switch v.Type {
+		case sqlparser.IntVal:
+			n, err := strconv.ParseInt(string(v.Val), 10, 64)
+			return err == nil && n != 0
+		case sqlparser.FloatVal:
+			f, err := strconv.ParseFloat(string(v.Val), 64)
+			return err == nil && f != 0
+		}
+		return false
+	case *sqlparser.UnaryExpr:
+		// MySQL's NOT binds as "!" here. !0 is true; !<non-zero> is false.
+		if v.Operator != "!" {
+			return false
+		}
+		if lit, ok := v.Expr.(*sqlparser.SQLVal); ok && lit.Type == sqlparser.IntVal {
+			n, err := strconv.ParseInt(string(lit.Val), 10, 64)
+			return err == nil && n == 0
+		}
+		return false
 	case *sqlparser.ComparisonExpr:
 		if v.Operator != sqlparser.EqualStr {
 			return false
@@ -242,7 +292,10 @@ func isTautology(e sqlparser.Expr) bool {
 		r, ok2 := v.Right.(*sqlparser.SQLVal)
 		return ok1 && ok2 && l.Type == r.Type && string(l.Val) == string(r.Val)
 	case *sqlparser.OrExpr:
-		return isTautology(v.Left) || isTautology(v.Right)
+		if isTautology(v.Left) || isTautology(v.Right) {
+			return true
+		}
+		return complementaryNullChecks(v.Left, v.Right) || complementaryNullChecks(v.Right, v.Left)
 	case *sqlparser.AndExpr:
 		return isTautology(v.Left) && isTautology(v.Right)
 	case *sqlparser.ParenExpr:
@@ -250,4 +303,26 @@ func isTautology(e sqlparser.Expr) bool {
 	default:
 		return false
 	}
+}
+
+// complementaryNullChecks reports whether a is `x IS NULL` and b is
+// `x IS NOT NULL` (or vice versa) over the same expression. In SQL three-valued
+// logic one of the two is always true, including for NULL, so their OR is a
+// tautology. The expression is compared by its canonical text; if the parser's
+// printer is ambiguous for an exotic expression the only consequence is that
+// this extra match does not fire.
+func complementaryNullChecks(a, b sqlparser.Expr) bool {
+	ia, ok1 := a.(*sqlparser.IsExpr)
+	ib, ok2 := b.(*sqlparser.IsExpr)
+	if !ok1 || !ok2 {
+		return false
+	}
+	if ia.Operator == ib.Operator {
+		return false
+	}
+	nullOps := func(op string) bool { return op == sqlparser.IsNullStr || op == sqlparser.IsNotNullStr }
+	if !nullOps(ia.Operator) || !nullOps(ib.Operator) {
+		return false
+	}
+	return sqlparser.String(ia.Expr) == sqlparser.String(ib.Expr)
 }

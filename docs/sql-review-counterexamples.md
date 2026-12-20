@@ -1,0 +1,98 @@
+# SQL 审核反例语料（Counterexamples）
+
+| 元信息项 | 内容 |
+| --- | --- |
+| 文档标题 | SQL 审核反例语料（Counterexamples） |
+| 文档类型 | 测试语料 / 已知缺口登记 |
+| 日期 | 2026-12-20 |
+| 语料 | `internal/sqlreview/testdata/counterexamples.json` |
+| 回放 | `go test ./internal/sqlreview -run 'TestCounterexampleCorpus|TestCounterexamplePGCTEDMLImpact' -v` |
+| 范围 | MySQL `sqlreview.Review`、PostgreSQL `sqlreview.ReviewPostgres` |
+
+## 1. 为什么有这页
+
+`review_test.go` 已经证明「每条规则都能响」，`testbed_test.go` 已经证明「每条规则的近邻不误报」。
+两者都是**按规则想出来的**用例。反例语料从相反方向来：**一句现实中会出现的 SQL，门禁给出的后果是不是错的**
+（该 fail 的只 warn/pass，或该放行的被误伤）。
+
+本轮的种子来自公开的数据库语义与 SQL 审核实践（MySQL 真值转换、`SET` 赋值语法、PostgreSQL
+数据修改 CTE），**不是**从客户事故库或上游 issue 挖出来的真实语句。下一批应接入真实 migration
+语料 / 上游 issue 样本，并在每条 `why` 里写清来源（文档链接或 issue 号）。
+
+## 2. 这轮抓到的三个洞（均已修复）
+
+### M-1 MySQL `WHERE 1` / `!0` / `IS NULL OR IS NOT NULL` 不是 fail
+
+- 反例：`DELETE FROM t WHERE 1`、`UPDATE t SET a=1 WHERE 1`、`DELETE FROM t WHERE !0`、
+  `DELETE FROM t WHERE id IS NOT NULL OR id IS NULL`。
+- 修复前：`WHERE 1` 只触发 SR-14（有 WHERE 但没 LIMIT，warn）——**整表删除没有 fail**。
+- 修复：`isTautology` 现在把「非零数值字面量」（MySQL 真值语境下为 TRUE）、`!0`、以及
+  同一表达式的 `IS NULL OR IS NOT NULL` 互补对判为恒真 → SR-04 fail。
+- **故意不判**：`WHERE id = id`。可空列的 `NULL = NULL` 是 UNKNOWN，不是所有行都命中；
+  把它叫「恒真」会制造误报。语料里保留了这条对照。
+- 恒真规则只在 MySQL 侧改；PG 的布尔语义不允许裸数字（`WHERE 1` 本身是类型错误，parse fail）。
+
+### M-2 MySQL `SET @@GLOBAL.sql_mode=''` 是 pass
+
+- 反例：`SET @@GLOBAL.sql_mode=''`（系统变量限定名写法）。
+- 根因：内嵌 MySQL 语法把全局限定放在 `SetExpr.Name`（`@@GLOBAL.sql_mode`）里，`Stmt.Scope`
+  留空；SR-16 只看 `Scope == "global"`，于是整句无任何 finding。
+- 修复：`isGlobalSet` 同时识别 `SET GLOBAL` 与 `SET @@GLOBAL.var`（大小写不敏感）→ SR-16 warn。
+  `SET SESSION` 对照仍为 pass。
+
+### P-1 PostgreSQL 数据修改 CTE 被当成 SELECT
+
+- 反例：`WITH c AS (DELETE FROM t RETURNING *) SELECT * FROM c`。
+- 修复前：顶层 AST 节点是 `SelectStmt`，分类为 `select`；只触发 SR-12（`SELECT *`，warn）。
+  **整表 DELETE 不 fail**；`WITH c AS (UPDATE t SET a=1 RETURNING *) …` 同理（不触发 SR-03）。
+- 修复（`internal/sqlreview/pg_review.go`）：
+  - `pgCTEDMLRules` 递归遍历 WITH（含 CTE 内嵌的 WITH），把 DELETE/UPDATE 的
+    SR-02/03/04/14/15 规则应用于 CTE 查询体；`pgDeleteRules` / `pgUpdateRules` 为共享实现
+    （顶层语句走同一条路径，避免两份逻辑漂移）；
+  - 数据修改 CTE 计入「DML」标记 → 混有 DDL 的批次仍触发 SR-19；
+  - `Impact.Writes` 包含 CTE 的写入目标，`Operation` 标为 `select+cte-dml`，而不是继续显示
+    `writes: [] / select`；
+  - 只读 CTE（`WITH c AS (SELECT * FROM t) SELECT * FROM c`）仍只有 SR-12，不误报。
+
+## 3. 还在的已知缺口（本轮**未修**，如实登记）
+
+探测日期 2026-12-20；这些是当前行为，不是「已解决」：
+
+| 缺口 | 现在的结果 | 说明 / 为什么这轮没修 |
+| --- | --- | --- |
+| MySQL `REPLACE INTO t (id) VALUES (1)` / `REPLACE ... SELECT` | **pass**（按 insert 归类） | `REPLACE` 会先删冲突行再插入；没有哪条 SR 规则覆盖它。加新规则会改变 20 条规则的审计面与文档，本轮先登记。 |
+| MySQL `ALTER TABLE … DROP COLUMN`、`CREATE INDEX …` | SR-08 warn | 内嵌 MySQL 语法只暴露 action + table，不暴露子句体；`warn` ≠ pass，但高危 DDL 仍需人工确认。 |
+| MySQL `CREATE TABLE t2 AS SELECT * FROM t` / `CREATE TABLE t2 LIKE t` | SR-01 warn（部分解析） | 引擎明说读不出完整 DDL；不是静默 pass。 |
+| MySQL `UPDATE t SET a=1 /*!50000 WHERE 1 */` | SR-15 warn | 版本化注释里的子句未被当子句读；这是 MySQL 版本注释语法的边界，本轮未修。 |
+| PostgreSQL `DO $$ … DELETE … $$`、`COPY … FROM PROGRAM`、`MERGE`、`LOCK TABLE`、`CREATE EXTENSION`、`ALTER SYSTEM`、`GRANT` | SR-17 warn（other-admin） | 解析成功但引擎不声称理解语义；只有 warn，没有 fail。 |
+| PostgreSQL `WITH c AS (INSERT …) SELECT …` | 无新的 fail 级 finding（只有 INSERT 原有规则） | 新遍历只把 DELETE/UPDATE 接到整表 fail 规则；INSERT 没有对应的整表 fail 规则（SR-13 仅是列名列表 warn）。 |
+| 路径/规则之外的新 SQL 形态 | 未知 | 语料只有 24 条，是回归钉不是完备性证明。新增规则或解析器升级后应扩充语料。 |
+
+## 4. 怎么加一条反例
+
+编辑 `internal/sqlreview/testdata/counterexamples.json` 的 `cases`，每条：
+
+```json
+{
+  "id": "mysql-...",
+  "engine": "mysql | postgres",
+  "sql": "……",
+  "verdict": "pass | warn | fail",
+  "must": ["SR-04:fail"],
+  "must_not": ["SR-02"],
+  "why": "为什么这个门禁后果重要；来源（文档/issue/客户语料）"
+}
+```
+
+- `must` / `must_not` 可写 `SR-04`（只看规则）或 `SR-04:fail`（规则 + 严重度）。
+- 测试会拒绝空 `why`、未知 engine/verdict、重复 id；`must` 的门禁后果被断言，`must_not` 用于钉住「不该误伤」。
+- 跑：`go test ./internal/sqlreview -run TestCounterexampleCorpus -count=1`。
+- 新规则上线时如果让某条 `verdict` 从 warn 变 fail，测试会红，提醒你回看这条的语义并更新预期（不要把测试简单改绿）。
+
+## 5. 与其它测试的关系
+
+- `internal/sqlreview/review_test.go`：每条规则至少有一个触发语句（证明规则不是死表）。
+- `internal/sqlreview/testbed_test.go`：每条规则的 clean 近邻 / 严格干净批次（证明不全是狼来了）。
+- 本语料：**错误的门禁后果**（fail/pass/warn 翻转）的回归记录；抓的是前两者都没有覆盖的「规则漏了某种写法」。
+- 规则本身从 `levee sqlreview` CLI / `sqlreview` 包 / 计划阶段进入门禁（失败会阻塞计划）——
+  语料通过不代表对其他 SQL 方言/动态 SQL 完备。

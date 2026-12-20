@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### SQL 审核反例语料（首销楔子门禁漏报修复）
+
+- 新增 `internal/sqlreview/testdata/counterexamples.json`（24 条：14 MySQL / 10 PostgreSQL）与 `counterexample_corpus_test.go`：每条记录 `engine/sql/verdict/must/must_not/why`，按「门禁后果」断言；拒绝空 why、重复 id、未知 engine/verdict。来源是公开数据库语义与审核实践（非客户事故语料）。
+- **MySQL 恒真漏洞**：`DELETE/UPDATE … WHERE 1`、`WHERE !0`、`WHERE x IS NOT NULL OR x IS NULL` 之前只有 SR-14/15 warn（整表操作不 fail）；`isTautology` 现在把非零数值字面量、`!0`、互补空值判断判为恒真 → SR-04 fail。`WHERE id = id` 因可空列三值逻辑**故意不判**恒真。
+- **MySQL SR-16 漏报**：`SET @@GLOBAL.sql_mode=''` 之前 pass（解析器把 global 限定放在 `SetExpr.Name`，`Stmt.Scope` 为空）；`isGlobalSet` 现在识别 `SET @@GLOBAL.var` → SR-16 warn；`SET SESSION` 对照仍 pass。
+- **PostgreSQL 数据修改 CTE**：`WITH c AS (DELETE FROM t RETURNING *) SELECT * FROM c`（及 UPDATE、恒真 WHERE、内嵌 WITH）之前按 `select` 只报 SR-12 warn；现在 `pgCTEDMLRules` 递归将 SR-02/03/04/14/15 用于 CTE 查询体（`pgDeleteRules`/`pgUpdateRules` 与顶层共享），DML CTE 计入 SR-19 的 DML 标记；`Impact.Writes` 含 CTE 目标、`Operation=select+cte-dml`（不再 `writes: [] / select`）。
+- 新增 `docs/sql-review-counterexamples.md`：三类修复、**未修**缺口（MySQL `REPLACE INTO` 仍 pass；`ALTER` 子句体/`DO`/`COPY PROGRAM`/`MERGE` 仅 SR-17 warn；版本化注释子句未读；CTE INSERT 无 fail 规则；语料非完备性证明）与加案例规则。
+
 ### 范围冻结（ADR-011 落地：清单 + 路径检查器 + CI 门 + PR 模板）
 
 - 新增 `docs/scope-freeze.md`：把 ADR-011 §2.4 的冻结清单映射到本仓路径（AI 治理、跨资产非 MySQL/PG 通道、集群/多租户/插件平台化、drift/calendar/ChatOps/移动端交互、控制台改版）；写明维护/安全/硬化修复可用、新功能需产品负责人书面例外，以及检查器的边界（按路径，读不出语义）。

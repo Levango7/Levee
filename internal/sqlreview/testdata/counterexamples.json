@@ -1,0 +1,221 @@
+{
+  "note": "SQL review counterexamples: each case is a small executable statement whose gate consequence was wrong or is easy to get wrong. Seeded from public database semantics (MySQL SET/WHERE truthiness, PostgreSQL data-modifying CTEs), not mined from customer data. See docs/sql-review-counterexamples.md for the classes and the residual gaps.",
+  "cases": [
+    {
+      "id": "mysql-where-bare-1-delete",
+      "engine": "mysql",
+      "sql": "DELETE FROM t WHERE 1",
+      "verdict": "fail",
+      "must": ["SR-04:fail"],
+      "must_not": ["SR-02"],
+      "why": "MySQL treats a non-zero numeric literal in boolean context as TRUE; WHERE 1 matches every row. Before the fix only SR-14 warned, so a whole-table DELETE did not fail the gate."
+    },
+    {
+      "id": "mysql-where-bare-1-update",
+      "engine": "mysql",
+      "sql": "UPDATE t SET a = 1 WHERE 1",
+      "verdict": "fail",
+      "must": ["SR-04:fail"],
+      "must_not": [],
+      "why": "Same truthiness in UPDATE: WHERE 1 rewrites every row and must be SR-04 fail."
+    },
+    {
+      "id": "mysql-where-not-zero",
+      "engine": "mysql",
+      "sql": "DELETE FROM t WHERE !0",
+      "verdict": "fail",
+      "must": ["SR-04:fail"],
+      "must_not": [],
+      "why": "!0 is TRUE in MySQL; before the fix it only produced the SR-14 warning."
+    },
+    {
+      "id": "mysql-where-null-or",
+      "engine": "mysql",
+      "sql": "DELETE FROM t WHERE id IS NOT NULL OR id IS NULL",
+      "verdict": "fail",
+      "must": ["SR-04:fail"],
+      "must_not": [],
+      "why": "x IS NULL OR x IS NOT NULL is a tautology in three-valued logic (also true for NULL rows), so the DELETE matches every row."
+    },
+    {
+      "id": "mysql-where-1eq1-control",
+      "engine": "mysql",
+      "sql": "DELETE FROM t WHERE 1=1",
+      "verdict": "fail",
+      "must": ["SR-04:fail"],
+      "must_not": [],
+      "why": "Control: the already-supported tautology form must keep failing."
+    },
+    {
+      "id": "mysql-where-self-comparison-nullable",
+      "engine": "mysql",
+      "sql": "DELETE FROM t WHERE id = id",
+      "verdict": "warn",
+      "must": [],
+      "must_not": ["SR-04"],
+      "why": "Deliberately not called a tautology: for a nullable column NULL = NULL is UNKNOWN, so the statement does not match every row. It still gets the SR-14 no-limit warning."
+    },
+    {
+      "id": "mysql-where-and-control",
+      "engine": "mysql",
+      "sql": "DELETE FROM t WHERE id=1 AND 1=1",
+      "verdict": "warn",
+      "must": [],
+      "must_not": ["SR-04"],
+      "why": "A conjunction containing 1=1 is still a real predicate; widening the tautology rule must not turn this into a fail."
+    },
+    {
+      "id": "mysql-set-at-global",
+      "engine": "mysql",
+      "sql": "SET @@GLOBAL.sql_mode=''",
+      "verdict": "warn",
+      "must": ["SR-16:warn"],
+      "must_not": [],
+      "why": "The parser leaves Stmt.Scope empty for the @@GLOBAL.var syntax and puts the qualifier in the SetExpr name. Before the fix SR-16 missed it completely: verdict pass."
+    },
+    {
+      "id": "mysql-set-global-control",
+      "engine": "mysql",
+      "sql": "SET GLOBAL sql_mode=''",
+      "verdict": "warn",
+      "must": ["SR-16:warn"],
+      "must_not": [],
+      "why": "Control: SET GLOBAL spelling already matched through Stmt.Scope."
+    },
+    {
+      "id": "mysql-set-session-control",
+      "engine": "mysql",
+      "sql": "SET SESSION sql_mode=''",
+      "verdict": "pass",
+      "must": [],
+      "must_not": ["SR-16"],
+      "why": "Session scope is not global; the widened SR-16 must not fire here."
+    },
+    {
+      "id": "mysql-bounded-delete-control",
+      "engine": "mysql",
+      "sql": "DELETE FROM t WHERE id=1 LIMIT 10",
+      "verdict": "pass",
+      "must": [],
+      "must_not": ["SR-04", "SR-14"],
+      "why": "The safe form must stay silent; widening the tautology rule must not flag a bounded, selective DELETE."
+    },
+    {
+      "id": "mysql-versioned-comment-delete",
+      "engine": "mysql",
+      "sql": "/*!50000 DELETE FROM t */",
+      "verdict": "fail",
+      "must": ["SR-02:fail"],
+      "must_not": [],
+      "why": "MySQL executes the body of a versioned comment. The parser still sees the DELETE, so the no-WHERE rule must fail it rather than treat it as a comment."
+    },
+    {
+      "id": "mysql-multitable-delete",
+      "engine": "mysql",
+      "sql": "DELETE t1 FROM t1 JOIN t2 ON t1.id=t2.id",
+      "verdict": "fail",
+      "must": ["SR-02:fail"],
+      "must_not": [],
+      "why": "A multi-table DELETE with no WHERE is still whole-table; it must not slip past SR-02 because the syntax is not the simple DELETE FROM."
+    },
+    {
+      "id": "mysql-semicolon-in-string-control",
+      "engine": "mysql",
+      "sql": "INSERT INTO t (a) VALUES ('x; DELETE FROM t')",
+      "verdict": "pass",
+      "must": [],
+      "must_not": ["SR-02"],
+      "why": "A semicolon inside a string literal is data, not a second statement; the splitter must not invent a DELETE."
+    },
+    {
+      "id": "pg-cte-delete-without-where",
+      "engine": "postgres",
+      "sql": "WITH c AS (DELETE FROM t RETURNING *) SELECT * FROM c",
+      "verdict": "fail",
+      "must": ["SR-02:fail"],
+      "must_not": [],
+      "why": "A data-modifying CTE has a SelectStmt top-level node. Before the fix it was classified as a SELECT: only SR-12 warned and the whole-table DELETE did not fail."
+    },
+    {
+      "id": "pg-cte-update-without-where",
+      "engine": "postgres",
+      "sql": "WITH c AS (UPDATE t SET a=1 RETURNING *) SELECT * FROM c",
+      "verdict": "fail",
+      "must": ["SR-03:fail"],
+      "must_not": [],
+      "why": "Same classification hole for an UPDATE inside a CTE; SR-03 must fire."
+    },
+    {
+      "id": "pg-cte-delete-tautology",
+      "engine": "postgres",
+      "sql": "WITH c AS (DELETE FROM t WHERE true RETURNING *) SELECT * FROM c",
+      "verdict": "fail",
+      "must": ["SR-04:fail"],
+      "must_not": [],
+      "why": "The CTE body gets the same tautology check as a top-level DELETE."
+    },
+    {
+      "id": "pg-cte-delete-with-where-control",
+      "engine": "postgres",
+      "sql": "WITH c AS (DELETE FROM t WHERE id=7 RETURNING *) SELECT * FROM c",
+      "verdict": "warn",
+      "must": ["SR-14:warn"],
+      "must_not": ["SR-02"],
+      "why": "A selective DELETE inside a CTE is not a whole-table delete; it keeps only the no-batch-bound warning."
+    },
+    {
+      "id": "pg-nested-cte-delete",
+      "engine": "postgres",
+      "sql": "WITH a AS (WITH b AS (DELETE FROM t RETURNING *) SELECT * FROM b) SELECT * FROM a",
+      "verdict": "fail",
+      "must": ["SR-02:fail"],
+      "must_not": [],
+      "why": "Nested WITH inside a CTE query must be walked recursively, not just the outer WITH clause."
+    },
+    {
+      "id": "pg-cte-select-control",
+      "engine": "postgres",
+      "sql": "WITH c AS (SELECT * FROM t) SELECT * FROM c",
+      "verdict": "warn",
+      "must": ["SR-12:warn"],
+      "must_not": ["SR-02", "SR-03"],
+      "why": "A read-only CTE must keep being a read (SR-12 only); the new CTE walk must not invent a DML finding."
+    },
+    {
+      "id": "pg-delete-where-true-control",
+      "engine": "postgres",
+      "sql": "DELETE FROM t WHERE true",
+      "verdict": "fail",
+      "must": ["SR-04:fail"],
+      "must_not": [],
+      "why": "Control: the existing top-level tautology path must remain intact after refactoring it into a shared helper."
+    },
+    {
+      "id": "pg-delete-where-control",
+      "engine": "postgres",
+      "sql": "DELETE FROM t WHERE id=7",
+      "verdict": "warn",
+      "must": ["SR-14:warn"],
+      "must_not": ["SR-02"],
+      "why": "Control for the shared delete helper: a selective DELETE keeps only the batch-bound warning."
+    },
+    {
+      "id": "pg-mixed-ddl-cte-delete",
+      "engine": "postgres",
+      "sql": "ALTER TABLE x ADD COLUMN y int; WITH c AS (DELETE FROM t RETURNING *) SELECT * FROM c",
+      "verdict": "fail",
+      "must": ["SR-02:fail", "SR-19:warn"],
+      "must_not": [],
+      "why": "SR-19 (mixed DDL + DML batch) must count a data-modifying CTE as DML, otherwise the statement's DML gets a whole-table fail but the batch keeps implying it is DDL-only."
+    },
+    {
+      "id": "pg-plain-select-control",
+      "engine": "postgres",
+      "sql": "SELECT id FROM users WHERE id = 1",
+      "verdict": "pass",
+      "must": [],
+      "must_not": ["SR-02", "SR-03", "SR-04"],
+      "why": "Strictly clean read control."
+    }
+  ]
+}

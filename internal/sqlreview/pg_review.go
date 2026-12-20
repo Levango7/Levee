@@ -47,6 +47,12 @@ func ReviewPostgres(batch string) (*ReviewResult, error) {
 		case KindInsert, KindUpdate, KindDelete:
 			sawDML = true
 		}
+		// A SELECT whose WITH clause contains DELETE/UPDATE/INSERT is a data-
+		// modifying statement even though its top-level node is a SelectStmt.
+		// Count it as DML so SR-19 (mixed DDL+DML batch) still fires.
+		if pgHasModifyingCTE(raw.GetStmt()) {
+			sawDML = true
+		}
 	}
 	if len(res.Statements) == 0 {
 		return nil, fmt.Errorf("sqlreview: empty review input")
@@ -132,25 +138,9 @@ func pgStatementRules(node *pg_query.Node, kind StatementKind, index int) []Find
 
 	switch s := node.GetNode().(type) {
 	case *pg_query.Node_DeleteStmt:
-		where := s.DeleteStmt.GetWhereClause()
-		if where == nil {
-			add("SR-02", SeverityFail, "DELETE without WHERE deletes every row of the table; add a WHERE predicate, or run it inside an irreversible-marked run with an explicit row-count estimate and a verified backup")
-		} else {
-			if pgTautology(where) {
-				add("SR-04", SeverityFail, "WHERE clause is always true (constant tautology such as 1=1, or an OR arm that is always true), so the statement matches every row; rewrite it with a predicate that actually selects rows")
-			}
-			add("SR-14", SeverityWarn, "DELETE has a WHERE but no batch bound; PostgreSQL has no DELETE LIMIT, so bound the keys in a subquery (ctid or a unique key) or split the change into batches")
-		}
+		out = append(out, pgDeleteRules(s.DeleteStmt, index)...)
 	case *pg_query.Node_UpdateStmt:
-		where := s.UpdateStmt.GetWhereClause()
-		if where == nil {
-			add("SR-03", SeverityFail, "UPDATE without WHERE rewrites every row of the table; add a WHERE predicate, or run it inside an irreversible-marked run with an explicit row-count estimate and a verified backup")
-		} else {
-			if pgTautology(where) {
-				add("SR-04", SeverityFail, "WHERE clause is always true (constant tautology such as 1=1, or an OR arm that is always true), so the statement matches every row; rewrite it with a predicate that actually selects rows")
-			}
-			add("SR-15", SeverityWarn, "UPDATE has a WHERE but no batch bound; PostgreSQL has no UPDATE LIMIT, so bound the keys in a subquery (ctid or a unique key) or split the change into batches")
-		}
+		out = append(out, pgUpdateRules(s.UpdateStmt, index)...)
 	case *pg_query.Node_InsertStmt:
 		if len(s.InsertStmt.GetCols()) == 0 && pgIsValuesInsert(s.InsertStmt) {
 			add("SR-13", SeverityWarn, "INSERT without a column list binds values by table order, so adding a column later silently reorders the insert; name the columns explicitly")
@@ -181,8 +171,124 @@ func pgStatementRules(node *pg_query.Node, kind StatementKind, index int) []Find
 			add("SR-17", SeverityWarn, "administrative statement; the engine parsed it but does not claim to classify its semantics — a human must confirm intent and the maintenance window")
 		}
 	}
+	// Data-modifying CTEs: WITH c AS (DELETE FROM t RETURNING *) SELECT ...
+	// classifies as a SELECT at the top level, so without this walk the DELETE
+	// body would never meet SR-02/03/04 (a whole-table DELETE reported as a
+	// plain SELECT with an SR-12 warning). Handles CTEs on SELECT, INSERT,
+	// UPDATE and DELETE, including a nested WITH inside a CTE query.
+	out = append(out, pgCTEDMLRules(node, index)...)
 	// SR-10/SR-11 (InnoDB row id / ENGINE), SR-16 (SET GLOBAL) are MySQL-only.
 	return out
+}
+
+// pgDeleteRules holds the SR-02/SR-04/SR-14 logic for one DELETE statement.
+// It is shared by a top-level DELETE and a DELETE inside a data-modifying CTE.
+func pgDeleteRules(st *pg_query.DeleteStmt, index int) []Finding {
+	var out []Finding
+	where := st.GetWhereClause()
+	if where == nil {
+		out = append(out, Finding{Rule: "SR-02", Severity: SeverityFail, Statement: index,
+			Message: "DELETE without WHERE deletes every row of the table; add a WHERE predicate, or run it inside an irreversible-marked run with an explicit row-count estimate and a verified backup"})
+		return out
+	}
+	if pgTautology(where) {
+		out = append(out, Finding{Rule: "SR-04", Severity: SeverityFail, Statement: index,
+			Message: "WHERE clause is always true (constant tautology such as 1=1, or an OR arm that is always true), so the statement matches every row; rewrite it with a predicate that actually selects rows"})
+	}
+	out = append(out, Finding{Rule: "SR-14", Severity: SeverityWarn, Statement: index,
+		Message: "DELETE has a WHERE but no batch bound; PostgreSQL has no DELETE LIMIT, so bound the keys in a subquery (ctid or a unique key) or split the change into batches"})
+	return out
+}
+
+// pgUpdateRules holds the SR-03/SR-04/SR-15 logic for one UPDATE statement.
+func pgUpdateRules(st *pg_query.UpdateStmt, index int) []Finding {
+	var out []Finding
+	where := st.GetWhereClause()
+	if where == nil {
+		out = append(out, Finding{Rule: "SR-03", Severity: SeverityFail, Statement: index,
+			Message: "UPDATE without WHERE rewrites every row of the table; add a WHERE predicate, or run it inside an irreversible-marked run with an explicit row-count estimate and a verified backup"})
+		return out
+	}
+	if pgTautology(where) {
+		out = append(out, Finding{Rule: "SR-04", Severity: SeverityFail, Statement: index,
+			Message: "WHERE clause is always true (constant tautology such as 1=1, or an OR arm that is always true), so the statement matches every row; rewrite it with a predicate that actually selects rows"})
+	}
+	out = append(out, Finding{Rule: "SR-15", Severity: SeverityWarn, Statement: index,
+		Message: "UPDATE has a WHERE but no batch bound; PostgreSQL has no UPDATE LIMIT, so bound the keys in a subquery (ctid or a unique key) or split the change into batches"})
+	return out
+}
+
+// pgCTEDMLRules walks the WITH clause attached to node and applies the DELETE /
+// UPDATE rules to any data-modifying CTE query it finds. A CTE query that is
+// itself a SELECT with another WITH clause is followed recursively (nested
+// WITH is valid inside a CTE); INSERT is skipped here because the existing
+// INSERT rule (SR-13) is a column-list warning with no whole-table variant.
+// The returned findings carry the enclosing statement's index: the operator
+// sees one statement row, and its message names the rule that the deletion or
+// rewrite inside the WITH would have triggered on its own.
+func pgCTEDMLRules(node *pg_query.Node, index int) []Finding {
+	wc := pgWithClauseOf(node)
+	if wc == nil {
+		return nil
+	}
+	var out []Finding
+	for _, c := range wc.GetCtes() {
+		cte := c.GetCommonTableExpr()
+		if cte == nil {
+			continue
+		}
+		q := cte.GetCtequery()
+		switch v := q.GetNode().(type) {
+		case *pg_query.Node_DeleteStmt:
+			out = append(out, pgDeleteRules(v.DeleteStmt, index)...)
+		case *pg_query.Node_UpdateStmt:
+			out = append(out, pgUpdateRules(v.UpdateStmt, index)...)
+		default:
+			out = append(out, pgCTEDMLRules(q, index)...)
+		}
+	}
+	return out
+}
+
+// pgWithClauseOf returns the WITH clause carried by the top-level statement
+// kinds PostgreSQL allows a data-modifying CTE on, or nil.
+func pgWithClauseOf(node *pg_query.Node) *pg_query.WithClause {
+	switch v := node.GetNode().(type) {
+	case *pg_query.Node_SelectStmt:
+		return v.SelectStmt.GetWithClause()
+	case *pg_query.Node_InsertStmt:
+		return v.InsertStmt.GetWithClause()
+	case *pg_query.Node_UpdateStmt:
+		return v.UpdateStmt.GetWithClause()
+	case *pg_query.Node_DeleteStmt:
+		return v.DeleteStmt.GetWithClause()
+	}
+	return nil
+}
+
+// pgHasModifyingCTE reports whether the WITH clause (recursively) contains a
+// DELETE, UPDATE or INSERT CTE. It is the classification half of the CTE
+// counterexample; pgCTEDMLRules is the finding half.
+func pgHasModifyingCTE(node *pg_query.Node) bool {
+	wc := pgWithClauseOf(node)
+	if wc == nil {
+		return false
+	}
+	for _, c := range wc.GetCtes() {
+		cte := c.GetCommonTableExpr()
+		if cte == nil {
+			continue
+		}
+		q := cte.GetCtequery()
+		switch q.GetNode().(type) {
+		case *pg_query.Node_DeleteStmt, *pg_query.Node_UpdateStmt, *pg_query.Node_InsertStmt:
+			return true
+		}
+		if pgHasModifyingCTE(q) {
+			return true
+		}
+	}
+	return false
 }
 
 func pgIsValuesInsert(stmt *pg_query.InsertStmt) bool {
@@ -286,10 +392,44 @@ func pgConstKey(node *pg_query.Node) (string, bool) {
 func pgStatementImpact(node *pg_query.Node, kind StatementKind, index int) StatementImpact {
 	imp := StatementImpact{Statement: index, Operation: pgOperation(node, kind), Complete: true}
 	imp.Writes = pgWriteTargets(node)
+	if cteWrites := pgCTEDMLWriteTargets(node); len(cteWrites) > 0 {
+		// The findings now read the CTE body; the impact surface must too,
+		// otherwise the same statement that fails SR-02 would still display
+		// "writes: []" in the review/approval view.
+		imp.Writes = dedupSorted(append(append([]string{}, imp.Writes...), cteWrites...))
+		if imp.Operation == string(KindSelect) || imp.Operation == "select" {
+			imp.Operation = "select+cte-dml"
+		}
+	}
 	all := pgRangeNames(node)
 	imp.Reads = subtract(all, imp.Writes)
 	imp.WholeTable = pgWholeTable(node)
 	return imp
+}
+
+// pgCTEDMLWriteTargets collects the write targets of data-modifying CTE
+// queries (recursively through nested WITH clauses). It mirrors the finding
+// walk pgCTEDMLRules so the impact surface cannot disagree with the verdict.
+func pgCTEDMLWriteTargets(node *pg_query.Node) []string {
+	wc := pgWithClauseOf(node)
+	if wc == nil {
+		return nil
+	}
+	var out []string
+	for _, c := range wc.GetCtes() {
+		cte := c.GetCommonTableExpr()
+		if cte == nil {
+			continue
+		}
+		q := cte.GetCtequery()
+		switch q.GetNode().(type) {
+		case *pg_query.Node_DeleteStmt, *pg_query.Node_UpdateStmt, *pg_query.Node_InsertStmt:
+			out = append(out, pgWriteTargets(q)...)
+		default:
+			out = append(out, pgCTEDMLWriteTargets(q)...)
+		}
+	}
+	return out
 }
 
 func pgOperation(node *pg_query.Node, kind StatementKind) string {
