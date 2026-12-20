@@ -44,6 +44,7 @@ func main() {
 	dbPathFlag := flag.String("db", "", "SQLite path (default: a temp dir removed on exit unless -keep-db)")
 	keepDB := flag.Bool("keep-db", false, "keep the temporary SQLite database")
 	outPath := flag.String("out", "", "optional path for the JSON summary")
+	pgDSN := flag.String("pg-dsn", os.Getenv("LEVEE_PG_TEST_DSN"), "PostgreSQL DSN to use instead of SQLite (default $LEVEE_PG_TEST_DSN; empty = SQLite); writes stay in that database")
 	flag.Parse()
 
 	if *writers < 1 {
@@ -54,7 +55,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "soak: -preload must be >= 0")
 		os.Exit(2)
 	}
-	if err := run(*duration, *writers, *preload, *verifyEvery, *dbPathFlag, *keepDB, *outPath); err != nil {
+	if err := run(*duration, *writers, *preload, *verifyEvery, *dbPathFlag, *keepDB, *outPath, *pgDSN); err != nil {
 		fmt.Fprintln(os.Stderr, "soak:", err)
 		os.Exit(1)
 	}
@@ -90,6 +91,7 @@ type summary struct {
 	DurationSec  float64     `json:"duration_seconds"`
 	Writers      int         `json:"writers"`
 	Preload      int         `json:"preload"`
+	Engine       string      `json:"engine"`
 	Write        writeStats  `json:"write"`
 	Verify       verifyStats `json:"verify"`
 	SealFailures int64       `json:"seal_failures"`
@@ -97,29 +99,36 @@ type summary struct {
 	ErrorSamples []string    `json:"error_samples,omitempty"`
 }
 
-func run(duration time.Duration, writers, preload int, verifyEvery time.Duration, dbPath string, keepDB bool, outPath string) error { //nolint:gocyclo // orchestration flow: setup, load, verify, summary and exit policy in one place for a single-run CLI
+func run(duration time.Duration, writers, preload int, verifyEvery time.Duration, dbPath string, keepDB bool, outPath, pgDSN string) error { //nolint:gocyclo // orchestration flow: setup, load, verify, summary and exit policy in one place for a single-run CLI
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if duration > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, duration)
-		defer cancel()
-	}
 
-	if dbPath == "" {
-		dir, err := os.MkdirTemp("", "levee-soak-*")
+	var store state.Store
+	engine := "sqlite"
+	if pgDSN != "" {
+		engine = "postgres"
+		pg, err := state.NewPGStore(context.Background(), pgDSN, state.PGPoolConfig{MaxOpenConns: writers + 4, MaxIdleConns: 4})
 		if err != nil {
-			return fmt.Errorf("create temp dir: %w", err)
+			return fmt.Errorf("open postgres store: %w", err)
 		}
-		dbPath = filepath.Join(dir, "soak.db")
-		if !keepDB {
-			// The SQLiteStore will close before this runs.
-			defer func() { _ = os.RemoveAll(dir) }()
+		store = pg
+	} else {
+		if dbPath == "" {
+			dir, err := os.MkdirTemp("", "levee-soak-*")
+			if err != nil {
+				return fmt.Errorf("create temp dir: %w", err)
+			}
+			dbPath = filepath.Join(dir, "soak.db")
+			if !keepDB {
+				// The SQLiteStore will close before this runs.
+				defer func() { _ = os.RemoveAll(dir) }()
+			}
 		}
-	}
-	store, err := state.NewSQLiteStore(context.Background(), dbPath)
-	if err != nil {
-		return fmt.Errorf("open sqlite store: %w", err)
+		sqlite, err := state.NewSQLiteStore(context.Background(), dbPath)
+		if err != nil {
+			return fmt.Errorf("open sqlite store: %w", err)
+		}
+		store = sqlite
 	}
 	defer func() { _ = store.Close() }()
 
@@ -154,6 +163,15 @@ func run(duration time.Duration, writers, preload int, verifyEvery time.Duration
 	}
 	if res, err := builder.Verify(context.Background()); err != nil || !res.Valid {
 		return fmt.Errorf("preload verify failed: err=%v valid=%v failures=%d", err, res != nil && res.Valid, len(res.Failures))
+	}
+
+	// -duration is the write-load window, not the whole setup: on PostgreSQL
+	// the 2000-row preload alone took ~13s, which previously left only ~6s of
+	// the advertised 20s for the measured load.
+	if duration > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, duration)
+		defer cancel()
 	}
 
 	latencies := make([][]time.Duration, writers)
@@ -298,10 +316,11 @@ func run(duration time.Duration, writers, preload int, verifyEvery time.Duration
 		DurationSec:  loadElapsed.Seconds(),
 		Writers:      writers,
 		Preload:      preload,
+		Engine:       engine,
 		Write:        ws,
 		Verify:       vs,
 		SealFailures: metrics.Default.AuditSealFailures() - sealFailuresBefore,
-		DBSizeBytes:  sqliteBytes(dbPath),
+		DBSizeBytes:  databaseBytes(store, engine, dbPath),
 		ErrorSamples: errSamples,
 	}
 	js, _ := json.MarshalIndent(s, "", "  ")
@@ -378,6 +397,26 @@ func sqliteBytes(path string) int64 {
 		}
 	}
 	return total
+}
+
+// databaseBytes returns the SQLite file family size or, for a PostgreSQL
+// store, pg_database_size(current_database()). A failed query only loses the
+// informational size field (returns 0); it must not fail the soak result.
+func databaseBytes(store state.Store, engine, sqlitePath string) int64 {
+	if engine == "sqlite" {
+		return sqliteBytes(sqlitePath)
+	}
+	pg, ok := store.(*state.PGStore)
+	if !ok {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var size int64
+	if err := pg.DB().QueryRowContext(ctx, "SELECT pg_database_size(current_database())").Scan(&size); err != nil {
+		return 0
+	}
+	return size
 }
 
 func firstOrNone(s []string) string {

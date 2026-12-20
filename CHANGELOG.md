@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### Soak 驱动：PostgreSQL 模式与时长口径修正
+
+- `tests/soak` 新增 `-pg-dsn`（默认 `$LEVEE_PG_TEST_DSN`；非空即走 `state.NewPGStore`，忽略 `-db`/`-keep-db`），JSON 摘要新增 `engine` 字段；PostgreSQL 摘要用 `pg_database_size(current_database())` 报 DB 大小。
+- 修正 `-duration` 口径：计时从**预加载与 preload Verify 完成之后**开始，只覆盖写负载窗口（此前把预加载算进去；PG 预加载 2000 行约 13s，20s 设置只剩约 6s 写负载）。
+- 实跑：60s SQLite / 4 writers / preload 10000 → 20,286 次写、6 次校验全 valid、`final_unsealed` 0、`seal_failures` 0、p99 188.9ms；15s PostgreSQL 16 容器 / 4 writers / preload 500 → 1,118 次写、5 次校验全 valid、`final_unsealed` 0、`seal_failures` 0、p99 97.9ms。均非生产容量承诺；72h 长跑仍未完成。
+
 ### SQL 审核反例语料（首销楔子门禁漏报修复）
 
 - 新增 `internal/sqlreview/testdata/counterexamples.json`（28 条：18 MySQL / 10 PostgreSQL）与 `counterexample_corpus_test.go`：每条记录 `engine/sql/verdict/must/must_not/why`，按「门禁后果」断言；拒绝空 why、重复 id、未知 engine/verdict。来源是公开数据库语义与审核实践（非客户事故语料）。
