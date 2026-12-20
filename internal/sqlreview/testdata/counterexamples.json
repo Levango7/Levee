@@ -200,6 +200,42 @@
       "why": "Same real seed file (Spring PetClinic data.sql, Apache-2.0): a second INSERT IGNORE without a column list, so SR-13 must not depend on the table name or the IF IGNORE suffix."
     },
     {
+      "id": "mysql-flyway-v1-books-schema-batch",
+      "engine": "mysql",
+      "sql": "CREATE TABLE books (\n  id BIGINT not null PRIMARY KEY,\n  title VARCHAR(200) not null\n);\n\nCREATE TABLE authors (\n  id BIGINT not null PRIMARY KEY,\n  first_name VARCHAR(50) not null,\n  last_name VARCHAR(50) not null\n);",
+      "verdict": "warn",
+      "must": ["SR-11:warn", "SR-20:warn"],
+      "must_not": ["SR-01"],
+      "why": "Real Flyway migration V1__initialSchema.sql from ddubson/springboot-flyway-strategy (MIT): two CREATE TABLE statements without ENGINE; SR-11 fires for each and SR-20 warns about the two-statement batch."
+    },
+    {
+      "id": "mysql-flyway-v2-add-author-column",
+      "engine": "mysql",
+      "sql": "ALTER TABLE books ADD COLUMN author_id bigint AFTER title;",
+      "verdict": "warn",
+      "must": ["SR-08:warn"],
+      "must_not": [],
+      "why": "Real Flyway migration V2__addAuthorIdColumnToBooks.sql (same MIT repo): an ordinary ADD COLUMN gets only SR-08 warn because the embedded grammar does not expose the clause body."
+    },
+    {
+      "id": "mysql-flyway-v3-add-author-fk",
+      "engine": "mysql",
+      "sql": "ALTER TABLE books\n  ADD CONSTRAINT books_authors_fk\n  FOREIGN KEY (author_id) REFERENCES authors (id);",
+      "verdict": "warn",
+      "must": ["SR-08:warn"],
+      "must_not": [],
+      "why": "Real Flyway migration V3__addForeignKeyToAuthorIdInBooks.sql (same MIT repo): adding a foreign key is also only SR-08 warn, a real-world sample of the ALTER body blind spot."
+    },
+    {
+      "id": "mysql-flyway-dev-update-author",
+      "engine": "mysql",
+      "sql": "UPDATE books SET author_id = 1 WHERE id = 1;",
+      "verdict": "warn",
+      "must": ["SR-15:warn"],
+      "must_not": [],
+      "why": "Real dev seed migration V2_1__addAuthorsToBooks.sql (same MIT repo): a selective UPDATE with WHERE gets SR-15 (no batched LIMIT), not a false SR-04/SR-03."
+    },
+    {
       "id": "pg-cte-delete-without-where",
       "engine": "postgres",
       "sql": "WITH c AS (DELETE FROM t RETURNING *) SELECT * FROM c",

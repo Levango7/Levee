@@ -17,8 +17,9 @@
 
 第一批种子来自公开的数据库语义与 SQL 审核实践（MySQL 真值转换、`SET` 赋值语法、PostgreSQL
 数据修改 CTE），**不是**从客户事故库或上游 issue 挖出来的真实语句。2026-12-21 第二批加入 4 条
-公开真实 SQL：Spring PetClinic 的 `db/mysql/schema.sql` / `data.sql`（Apache-2.0），每条 `why`
-都写了来源。仍需继续接入更多真实 migration / 上游 issue 样本。
+公开真实 SQL：Spring PetClinic 的 `db/mysql/schema.sql` / `data.sql`（Apache-2.0）；第三批加入
+4 条 MIT 许可的 Flyway migration（`ddubson/springboot-flyway-strategy`），每条 `why` 都写了
+来源。仍需继续接入更多真实 migration / 上游 issue 样本。
 
 ## 2. 这轮抓到的四个洞（均已修复）
 
@@ -74,7 +75,12 @@
 | MySQL `ALTER TABLE … DROP COLUMN`、`CREATE INDEX …` | SR-08 warn | 内嵌 MySQL 语法只暴露 action + table，不暴露子句体；`warn` ≠ pass，但高危 DDL 仍需人工确认。 |
 | MySQL `CREATE TABLE t2 AS SELECT * FROM t` / `CREATE TABLE t2 LIKE t` | SR-01 warn（部分解析） | 引擎明说读不出完整 DDL；不是静默 pass。 |
 | PostgreSQL `DO $$ … DELETE … $$`、`COPY … FROM PROGRAM`、`MERGE`、`LOCK TABLE`、`CREATE EXTENSION`、`ALTER SYSTEM`、`GRANT` | SR-17 warn（other-admin） | 解析成功但引擎不声称理解语义；只有 warn，没有 fail。 |
-| 路径/规则之外的新 SQL 形态 | 未知 | 语料只有 33 条（22 MySQL / 11 PG），是回归钉不是完备性证明。新增规则或解析器升级后应扩充语料。 |
+| 路径/规则之外的新 SQL 形态 | 未知 | 语料只有 37 条（26 MySQL / 11 PG），是回归钉不是完备性证明。新增规则或解析器升级后应扩充语料。 |
+
+第三批真实迁移语料（Flyway，MIT）：`V1__initialSchema.sql` 的 books/authors 两张表无 ENGINE →
+SR-11 两条 + SR-20 warn；V2 `ADD COLUMN`、V3 `ADD CONSTRAINT ... FOREIGN KEY` 都因 ALTER
+子句体语法盲区只报 SR-08 warn；dev seed 的 `UPDATE ... WHERE id = 1` 报 SR-15 warn（不误报
+SR-03/04）。这些都是迁移文件里真实存在的语句。
 
 第二批真实语料观察（Spring PetClinic，Apache-2.0）：`CREATE TABLE ... INDEX(last_name)` 与
 `CREATE TABLE ... FOREIGN KEY ... UNIQUE (...)` 两条合法 MySQL 5.7 时代 DDL 被旧语法截断，
