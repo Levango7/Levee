@@ -17,6 +17,7 @@
 - `v1.27.0-rc.2`（2026-12-20 05:16:06 +08:00）：tag 对象 `1280c3822a05` → 提交 `4d5b8d90`；`release.yml` run `50534205230` 三段 success；资产 7 个；GHCR `manifests/v1.27.0-rc.2` 200（amd64+arm64）。**已知缺陷**：带 `LEVEE_AUDIT_HMAC_KEY` 的 v1.26.1 旧库升级后，新审计写入无法封链（pre-epoch keyed 裸 HMAC 历史行被新前缀公式误判为篡改）；已由 rc.3 修复（PR #632）。rc.2 未升 Helm 默认值。
 - `v1.27.0-rc.3`（2026-12-21 03:58:40 +08:00）：tag 对象 `12471dc56db1` → 提交 `cae9a3cb`（单父，代码基线 `fac1daa8`）；`release.yml` run `50667541993` 三段 success；tag CI run `50667542023` success；资产 7 个；GHCR `manifests/v1.27.0-rc.3` **200**（`linux/amd64` + `linux/arm64`，对照组 `v1.27.99` 404）；Helm `appVersion`/`values.image.tag` 已升到 `1.27.0-rc.3`/`v1.27.0-rc.3`。
 - rc.3 真实升级演练（发布 tarball，keyed mode）：SQLite v1.26.1 schema v10→v17，旧 4 条裸 HMAC 行逐字未变，新审计带 epoch 且 0 未封；PostgreSQL v10→v16 同样旧行保留、0 未封；逐条证据见 `docs/release-notes/v1.27.0-rc.3.md` 与 `docs/xinchuang-vm-drill.md` §17。
+- rc.3 交付面验收（2026-12-21）：官方 `offline-baremetal-drill` run `50693405660` **success**（`v1.26.1` → `v1.27.0-rc.3`，`acceptance=PASS`：旧版/升级后 doctor=ok、healthz/UI=ok、配置与 `levee.env` hash 不变、sentinel 保留）；`deploy/pilot-mysql` 用 rc.3 发布 tarball 跑通 `run-a010505a82accf8b`（apply 后 `rollout_batch_columns=1 rows=2`、rollback 后 `0/2`、`rolled_back`、audit `Valid: true`、`PILOT_MYSQL_DEMO_PASS`；本机 3306 被其他容器占用，演练用临时 compose override 映到 13306，fixture 未改）。
 
 ## 1. 已经具备的代码门禁证据
 
