@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### D-5/D-7 产品决策：DDL undo 语义与自动强制 pre-apply 预检
+
+- 新增 [`docs/adr/ADR-014-ddl-undo-and-preflight-decisions.md`](docs/adr/ADR-014-ddl-undo-and-preflight-decisions.md)：D-5 决策（快照默认只是证据；自动 undo 只用于声明 `strategy: snapshot` 的同 change/target/step before/after 对；缺 after/payload、漂移或生成器不支持即 fail-closed；PG undo 单事务，MySQL DDL 部分失败逐句记账、不宣称原子；不跨 change/target/step 复用）与 D-7 决策（自动 preflight）。`docs/blocked-items.md` D-5/D-7 行已追加决策记录。
+- **D-7 强制 pre-apply 预检**：`plan.Generator` 在 `convertSteps` 前自动给每个 `mysql.query` / `pg.query` 前置一个 `<step>__levee_preflight` 的 `<module>.preflight` 步骤。表来自 SQL 审核同一遍静态影响面；跳过本批 `create`/`rename` 的表，`Impact.Incomplete` 时不猜表、不生成。透传 `database/host/port/user`（PG 加 `schema`），不传 `password`。预检是真实 PlanStep（在 plan 制品里、plan_hash 覆盖、随审批），先于 query 执行，失败即阻断；旧计划需要重新生成才能带上这条强制步骤。
+- 测试：新增 `internal/plan/preflight_steps_test.go`（MySQL/PG 自动 preflight、参数透传、create/rename/incomplete 跳过、顺序与唯一命名）；既有 `internal/plan` / `internal/wiring` 套件通过。
+
 ## [v1.27.0-rc.3] - 2026-12-21
 
 > **发布状态：预发布（release candidate）。** 用于受控试点/POC，不是 GA；本版取代有已知 keyed 审计升级缺陷的 `v1.27.0-rc.2`，Helm 默认值已由 rc.1 升至 rc.3。本节共 **9** 个小节，覆盖 `v1.27.0-rc.2..fac1daa8`（14 个提交），并保留 rc.2 的 60 个小节与全部代码。范围与验证见 [`docs/release-notes/v1.27.0-rc.3.md`](docs/release-notes/v1.27.0-rc.3.md)。

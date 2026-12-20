@@ -300,7 +300,11 @@ func (g *Generator) Generate(wf *dsl.Workflow, resolvedTargets []string) (*Plan,
 	// Convert workflow steps to plan steps once; every batch shares
 	// the same step sequence. The conversion also stamps the
 	// irreversible verdict onto each step.
-	planSteps := g.convertSteps(orderedSteps)
+	preflightSteps, preflightErr := injectMandatoryPreflight(orderedSteps)
+	if preflightErr != nil {
+		return nil, preflightErr
+	}
+	planSteps := g.convertSteps(preflightSteps)
 
 	// Build batches with consecutive 0-based indices.
 	//
