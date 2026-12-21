@@ -44,7 +44,7 @@ func ReviewPostgres(batch string) (*ReviewResult, error) {
 		switch sr.Kind {
 		case KindDDL, KindDBDDL:
 			sawDDL = true
-		case KindInsert, KindUpdate, KindDelete:
+		case KindInsert, KindUpdate, KindDelete, KindMerge:
 			sawDML = true
 		}
 		// A SELECT whose WITH clause contains DELETE/UPDATE/INSERT is a data-
@@ -109,6 +109,8 @@ func pgClassify(node *pg_query.Node) StatementKind {
 		return KindUpdate
 	case *pg_query.Node_DeleteStmt:
 		return KindDelete
+	case *pg_query.Node_MergeStmt:
+		return KindMerge
 	case *pg_query.Node_SelectStmt:
 		return KindSelect
 	case *pg_query.Node_CreateStmt, *pg_query.Node_AlterTableStmt, *pg_query.Node_IndexStmt,
@@ -143,6 +145,11 @@ func pgStatementRules(node *pg_query.Node, kind StatementKind, index int) []Find
 		out = append(out, pgUpdateRules(s.UpdateStmt, index)...)
 	case *pg_query.Node_InsertStmt:
 		out = append(out, pgInsertRules(s.InsertStmt, index)...)
+	case *pg_query.Node_MergeStmt:
+		if pgTautology(s.MergeStmt.GetJoinCondition()) {
+			add("SR-04", SeverityFail, "MERGE join condition is always true (for example ON true or ON 1=1), so every source row matches every target row; rewrite the ON predicate so it actually selects rows")
+		}
+		add("SR-17", SeverityWarn, "MERGE modifies its target through INSERT/UPDATE/DELETE WHEN clauses; this engine classified the target and source tables but cannot prove each WHEN branch's row bound — review the clauses, batch size and row estimate")
 	case *pg_query.Node_DoStmt:
 		add("SR-22", SeverityFail, "DO executes an anonymous PL/pgSQL block; this engine does not parse or review its body, so it can run arbitrary SQL or DDL. Split the logic into reviewable statements or review it manually in a change window")
 	case *pg_query.Node_CopyStmt:
@@ -282,6 +289,8 @@ func pgWithClauseOf(node *pg_query.Node) *pg_query.WithClause {
 		return v.UpdateStmt.GetWithClause()
 	case *pg_query.Node_DeleteStmt:
 		return v.DeleteStmt.GetWithClause()
+	case *pg_query.Node_MergeStmt:
+		return v.MergeStmt.GetWithClause()
 	}
 	return nil
 }
@@ -466,6 +475,8 @@ func pgOperation(node *pg_query.Node, kind StatementKind) string {
 		return "truncate"
 	case *pg_query.Node_RenameStmt:
 		return "rename"
+	case *pg_query.Node_MergeStmt:
+		return "merge"
 	case *pg_query.Node_CreatedbStmt:
 		return "create database"
 	case *pg_query.Node_DropdbStmt:
@@ -483,6 +494,8 @@ func pgWriteTargets(node *pg_query.Node) []string {
 		return pgRangeName(s.UpdateStmt.GetRelation())
 	case *pg_query.Node_DeleteStmt:
 		return pgRangeName(s.DeleteStmt.GetRelation())
+	case *pg_query.Node_MergeStmt:
+		return pgRangeName(s.MergeStmt.GetRelation())
 	case *pg_query.Node_CreateStmt:
 		return pgRangeName(s.CreateStmt.GetRelation())
 	case *pg_query.Node_AlterTableStmt:

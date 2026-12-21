@@ -4,7 +4,7 @@
 | --- | --- |
 | 文档标题 | SQL 审核反例语料（Counterexamples） |
 | 文档类型 | 测试语料 / 已知缺口登记 |
-| 日期 | 2026-12-20 |
+| 日期 | 2026-12-21 |
 | 语料 | `internal/sqlreview/testdata/counterexamples.json` |
 | 回放 | `go test ./internal/sqlreview -run 'TestCounterexampleCorpus|TestCounterexamplePGCTEDMLImpact' -v` |
 | 范围 | MySQL `sqlreview.Review`、PostgreSQL `sqlreview.ReviewPostgres` |
@@ -21,7 +21,7 @@
 4 条 MIT 许可的 Flyway migration（`ddubson/springboot-flyway-strategy`），每条 `why` 都写了
 来源。仍需继续接入更多真实 migration / 上游 issue 样本。
 
-## 2. 这轮抓到的五个洞（均已修复）
+## 2. 这轮抓到的六个洞（均已修复）
 
 ### M-1 MySQL `WHERE 1` / `!0` / `IS NULL OR IS NOT NULL` 不是 fail
 
@@ -74,16 +74,27 @@
   `COPY ... FROM STDIN` 对照仍 SR-17 warn，不误伤普通 COPY。规则数 21→22，计数文档与
   `check_doc_declarations.py` 同步更新。
 
+### P-3 PostgreSQL `MERGE` 被当作 other-admin、target 丢失
+
+- 反例：`MERGE INTO target t USING source s ON t.id = s.id WHEN MATCHED THEN UPDATE ...`；
+  `MERGE ... ON true WHEN MATCHED THEN DELETE`。
+- 修复前：`MERGE` 归 `other-admin` 只报 SR-17 warn，`Impact.Writes=[]`、target 不进表影响面——
+  D-7 的自动 preflight 也看不到它；`ON true` 的整表删除/更新不 fail。
+- 修复：新增 `KindMerge`，`MERGE` 按 DML 参与 SR-19 混合批次判定；`pgWriteTargets` 记 target、
+  `pgRangeNames` 的 source 记 read，影响面与自动 preflight 都覆盖两表；`ON true`/`ON 1=1` 的
+  恒真 join 条件触发 SR-04 fail；非恒真的 `MERGE` 仍报更具体的 SR-17 warn（WHEN 分支行界
+  无法静态证明），不假装它是 clean pass。
+
 ## 3. 还在的已知缺口（本轮**未修**，如实登记）
 
-探测日期 2026-12-20；这些是当前行为，不是「已解决」：
+探测日期 2026-12-21；这些是当前行为，不是「已解决」：
 
 | 缺口 | 现在的结果 | 说明 / 为什么这轮没修 |
 | --- | --- | --- |
 | MySQL `ALTER TABLE … DROP COLUMN`、`CREATE INDEX …` | SR-08 warn | 内嵌 MySQL 语法只暴露 action + table，不暴露子句体；`warn` ≠ pass，但高危 DDL 仍需人工确认。 |
 | MySQL `CREATE TABLE t2 AS SELECT * FROM t` / `CREATE TABLE t2 LIKE t` | SR-01 warn（部分解析） | 引擎明说读不出完整 DDL；不是静默 pass。 |
-| PostgreSQL `MERGE`、`LOCK TABLE`、`CREATE EXTENSION`、`ALTER SYSTEM`、`GRANT` | SR-17 warn（other-admin） | 解析成功但引擎不声称理解语义；只有 warn，没有 fail。`DO` 与 `COPY ... PROGRAM` 已由 SR-22 fail 关闭，不在本行。 |
-| 路径/规则之外的新 SQL 形态 | 未知 | 语料只有 40 条（26 MySQL / 14 PG），是回归钉不是完备性证明。新增规则或解析器升级后应扩充语料。 |
+| PostgreSQL `LOCK TABLE`、`CREATE EXTENSION`、`ALTER SYSTEM`、`GRANT` | SR-17 warn（other-admin） | 解析成功但引擎不声称理解语义；只有 warn，没有 fail。`DO` / `COPY ... PROGRAM` 已由 SR-22 fail 关闭，`MERGE` 已按 DML 归类（恒真 join 触发 SR-04 fail）。 |
+| 路径/规则之外的新 SQL 形态 | 未知 | 语料有 43 条（26 MySQL / 17 PG），是回归钉不是完备性证明。新增规则或解析器升级后应扩充语料。 |
 
 第三批真实迁移语料（Flyway，MIT）：`V1__initialSchema.sql` 的 books/authors 两张表无 ENGINE →
 SR-11 两条 + SR-20 warn；V2 `ADD COLUMN`、V3 `ADD CONSTRAINT ... FOREIGN KEY` 都因 ALTER

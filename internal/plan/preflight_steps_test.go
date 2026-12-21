@@ -87,3 +87,20 @@ func TestGeneratePreflightForEveryQueryKeepsOrderAndUniqueNames(t *testing.T) {
 		"q1__levee_preflight", "q1", "q2__levee_preflight", "q2",
 	}, []string{steps[0].Name, steps[1].Name, steps[2].Name, steps[3].Name})
 }
+
+func TestGeneratePreflightIncludesPGMergeTargetAndSource(t *testing.T) {
+	p := planForPreflightTest(t, dsl.Step{
+		Name: "merge", Module: "pg", Action: "query",
+		Args: map[string]any{
+			"sql": "MERGE INTO target t USING source s ON t.id = s.id WHEN MATCHED THEN DELETE",
+		},
+	})
+	steps := p.Batches[0].Steps
+	require.Len(t, steps, 2)
+	assert.Equal(t, "merge__levee_preflight", steps[0].Name)
+	assert.Equal(t, "pg", steps[0].Module)
+	assert.Equal(t, "preflight", steps[0].Action)
+	assert.Equal(t, []string{"source", "target"}, steps[0].Args["tables"],
+		"MERGE must preflight both the written target and the read source")
+	assert.Equal(t, "merge", steps[1].Name)
+}
