@@ -68,6 +68,7 @@ const (
 	KindInsert     StatementKind = "insert"
 	KindUpdate     StatementKind = "update"
 	KindDelete     StatementKind = "delete"
+	KindMerge      StatementKind = "merge"
 	KindSelect     StatementKind = "select"
 	KindSet        StatementKind = "set"
 	KindDDL        StatementKind = "ddl"
@@ -144,7 +145,7 @@ func Review(batch string) (*ReviewResult, error) {
 		switch res.Statements[len(res.Statements)-1].Kind {
 		case KindDDL, KindDBDDL:
 			sawDDL = true
-		case KindInsert, KindUpdate, KindDelete:
+		case KindInsert, KindUpdate, KindDelete, KindMerge:
 			sawDML = true
 		}
 	}

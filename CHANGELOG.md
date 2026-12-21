@@ -10,6 +10,14 @@
 - **D-7 强制 pre-apply 预检**：`plan.Generator` 在 `convertSteps` 前自动给每个 `mysql.query` / `pg.query` 前置一个 `<step>__levee_preflight` 的 `<module>.preflight` 步骤。表来自 SQL 审核同一遍静态影响面；跳过本批 `create`/`rename` 的表，`Impact.Incomplete` 时不猜表、不生成。透传 `database/host/port/user`（PG 加 `schema`），不传 `password`。预检是真实 PlanStep（在 plan 制品里、plan_hash 覆盖、随审批），先于 query 执行，失败即阻断；旧计划需要重新生成才能带上这条强制步骤。
 - 测试：新增 `internal/plan/preflight_steps_test.go`（MySQL/PG 自动 preflight、参数透传、create/rename/incomplete 跳过、顺序与唯一命名）；既有 `internal/plan` / `internal/wiring` 套件通过。
 
+### 修复（SQL 审核：PostgreSQL MERGE 按真正的 DML 归类）
+
+- `MERGE` 此前落进 `other-admin`：只报 SR-17 warn，`Impact.Writes=[]`，target 不进入表影响面，D-7 自动 preflight 也覆盖不到它。
+- 新增 `KindMerge`；`MERGE` 现在按 DML 计入 SR-19 混合批次判定；`pgWriteTargets` 记录 target、`pgRangeNames` 的 source 记 read；`ON true` / `ON 1=1` 的恒真 join 条件触发 **SR-04 fail**；非恒真 `MERGE` 仍报更具体的 SR-17 warn（WHEN 分支行界无法静态证明）。
+- `pgWithClauseOf` 支持 `MergeStmt`，覆盖 `WITH ... MERGE ...` 的修改型 CTE 规则/影响面。规则数仍为 22。
+- 语料：新增 3 条 MERGE 案例（普通 DML、ON true fail、DDL+MERGE 混合批次）→ **43 条（26 MySQL / 17 PostgreSQL）**。文档 `docs/sql-review-counterexamples.md` 增加 P-3，并把剩余 admin 缺口行收窄到 `LOCK TABLE` / `CREATE EXTENSION` / `ALTER SYSTEM` / `GRANT`。
+- 测试：新增 `internal/sqlreview/pg_merge_test.go`；`internal/plan/preflight_steps_test.go` 增加 MERGE 自动 preflight 的 source/target 覆盖断言。
+
 ## [v1.27.0-rc.3] - 2026-12-21
 
 > **发布状态：预发布（release candidate）。** 用于受控试点/POC，不是 GA；本版取代有已知 keyed 审计升级缺陷的 `v1.27.0-rc.2`，Helm 默认值已由 rc.1 升至 rc.3。本节共 **9** 个小节，覆盖 `v1.27.0-rc.2..fac1daa8`（14 个提交），并保留 rc.2 的 60 个小节与全部代码。范围与验证见 [`docs/release-notes/v1.27.0-rc.3.md`](docs/release-notes/v1.27.0-rc.3.md)。

@@ -360,6 +360,33 @@
       "must": [],
       "must_not": ["SR-02", "SR-03", "SR-04"],
       "why": "Strictly clean read control."
+    },
+    {
+      "id": "pg-merge-dml-classified",
+      "engine": "postgres",
+      "sql": "MERGE INTO target t USING source s ON t.id = s.id WHEN MATCHED THEN UPDATE SET v = s.v WHEN NOT MATCHED THEN INSERT (id, v) VALUES (s.id, s.v)",
+      "verdict": "warn",
+      "must": ["SR-17:warn"],
+      "must_not": ["SR-04", "SR-02", "SR-03"],
+      "why": "MERGE was other-admin with target missing from writes; it is a data-modifying statement and must expose target as a write and source as a read while asking for human review of its WHEN clauses."
+    },
+    {
+      "id": "pg-merge-on-true-fail",
+      "engine": "postgres",
+      "sql": "MERGE INTO target t USING source s ON true WHEN MATCHED THEN DELETE",
+      "verdict": "fail",
+      "must": ["SR-04:fail", "SR-17:warn"],
+      "must_not": [],
+      "why": "ON true matches every target row: a guarded MERGE becomes an unbounded delete/update and must fail the same SR-04 way as WHERE true."
+    },
+    {
+      "id": "pg-merge-mixed-ddl-warns",
+      "engine": "postgres",
+      "sql": "ALTER TABLE target ADD COLUMN v int; MERGE INTO target t USING source s ON t.id = s.id WHEN MATCHED THEN UPDATE SET v = s.v",
+      "verdict": "warn",
+      "must": ["SR-19:warn", "SR-17:warn"],
+      "must_not": ["SR-04"],
+      "why": "A DDL + MERGE batch must count MERGE as DML for SR-19; a selective join must not be mistaken for a tautology."
     }
   ]
 }
