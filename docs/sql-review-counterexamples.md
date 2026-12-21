@@ -4,7 +4,7 @@
 | --- | --- |
 | 文档标题 | SQL 审核反例语料（Counterexamples） |
 | 文档类型 | 测试语料 / 已知缺口登记 |
-| 日期 | 2026-12-21 |
+| 日期 | 2026-12-22 |
 | 语料 | `internal/sqlreview/testdata/counterexamples.json` |
 | 回放 | `go test ./internal/sqlreview -run 'TestCounterexampleCorpus|TestCounterexamplePGCTEDMLImpact' -v` |
 | 范围 | MySQL `sqlreview.Review`、PostgreSQL `sqlreview.ReviewPostgres` |
@@ -23,7 +23,7 @@
 golang-migrate #864、Mattermost #23036、Twenty #13718），每条 `why` 均带来源 URL。仍需继续接入
 更多真实 migration / 上游 issue 样本。
 
-## 2. 这轮抓到的六个洞（均已修复）
+## 2. 这轮抓到的七个洞（均已修复）
 
 ### M-1 MySQL `WHERE 1` / `!0` / `IS NULL OR IS NOT NULL` 不是 fail
 
@@ -87,16 +87,27 @@ golang-migrate #864、Mattermost #23036、Twenty #13718），每条 `why` 均带
   恒真 join 条件触发 SR-04 fail；非恒真的 `MERGE` 仍报更具体的 SR-17 warn（WHEN 分支行界
   无法静态证明），不假装它是 clean pass。
 
+### P-4 PostgreSQL `GRANT`/`REVOKE`、`CREATE EXTENSION`、`ALTER SYSTEM`、`LOCK TABLE` 只 warn（新增规则 SR-23）
+
+- 反例：`GRANT SELECT ON TABLE users TO reporting`、`GRANT app_role TO app_user`、
+  `CREATE EXTENSION pgcrypto`、`ALTER SYSTEM SET work_mem = '64MB'`、
+  `LOCK TABLE users IN ACCESS EXCLUSIVE MODE`。
+- 修复前：解析成功但归 `other-admin` 只报 SR-17 warn；权限/角色变更、扩展代码加载、集群级
+  配置变更和显式表锁都可以无阻断通过审核。
+- 修复：新增 **SR-23**（fail 档，PostgreSQL-only）：`GrantStmt`/`GrantRoleStmt`（GRANT 与
+  REVOKE）、`CreateExtensionStmt`、`AlterSystemStmt`、`LockStmt` → fail；`COPY ... FROM STDIN`、
+  `VACUUM` 等其它行政语句仍只报 SR-17 warn，不把 `other-admin` 整体升级为 fail。规则数
+  22→23，计数文档与 `check_doc_declarations.py` 同步更新。
+
 ## 3. 还在的已知缺口（本轮**未修**，如实登记）
 
-探测日期 2026-12-21；这些是当前行为，不是「已解决」：
+探测日期 2026-12-22；这些是当前行为，不是「已解决」：
 
 | 缺口 | 现在的结果 | 说明 / 为什么这轮没修 |
 | --- | --- | --- |
 | MySQL `ALTER TABLE … DROP COLUMN`、`CREATE INDEX …` | SR-08 warn | 内嵌 MySQL 语法只暴露 action + table，不暴露子句体；`warn` ≠ pass，但高危 DDL 仍需人工确认。 |
 | MySQL `CREATE TABLE t2 AS SELECT * FROM t` / `CREATE TABLE t2 LIKE t` | SR-01 warn（部分解析） | 引擎明说读不出完整 DDL；不是静默 pass。 |
-| PostgreSQL `LOCK TABLE`、`CREATE EXTENSION`、`ALTER SYSTEM`、`GRANT` | SR-17 warn（other-admin） | 解析成功但引擎不声称理解语义；只有 warn，没有 fail。`DO` / `COPY ... PROGRAM` 已由 SR-22 fail 关闭，`MERGE` 已按 DML 归类（恒真 join 触发 SR-04 fail）。 |
-| 路径/规则之外的新 SQL 形态 | 未知 | 语料有 47 条（27 MySQL / 20 PG），是回归钉不是完备性证明。新增规则或解析器升级后应扩充语料。 |
+| 路径/规则之外的新 SQL 形态 | 未知 | 语料有 52 条（27 MySQL / 25 PG），是回归钉不是完备性证明。新增规则或解析器升级后应扩充语料。 |
 
 第三批真实迁移语料（Flyway，MIT）：`V1__initialSchema.sql` 的 books/authors 两张表无 ENGINE →
 SR-11 两条 + SR-20 warn；V2 `ADD COLUMN`、V3 `ADD CONSTRAINT ... FOREIGN KEY` 都因 ALTER

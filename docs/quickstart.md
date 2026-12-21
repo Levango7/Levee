@@ -410,7 +410,7 @@ levee serve --addr :9090 --tls-cert server.crt --tls-key server.key --token s3cr
 
 `levee sqlreview` 把一批 SQL 按 LEVEE 的变更治理规则集逐条打分，输出 pass / warn / fail。
 这是 LEVEE 内置 SQL 审核能力的演示面：解析器为嵌入的 Apache-2.0 组件（归属见根目录 `NOTICE`），
-22 条规则（SR-01..SR-22）的文案全部自撰。
+23 条规则（SR-01..SR-23）的文案全部自撰。
 
 ```命令示例：审核一条高危 DELETE
 levee sqlreview --sql "DELETE FROM t"

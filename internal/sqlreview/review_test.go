@@ -9,7 +9,7 @@ import (
 )
 
 // ruleCases maps every rule ID to a statement that must trigger it. The
-// table is the executable definition of "the engine has twenty rules": a
+// table is the executable definition of "the engine has twenty-three rules": a
 // rule that cannot fire is dead table weight, and this test turns that
 // failure into a red build instead of a silent gap in the audit surface.
 var ruleCases = map[string]string{
@@ -60,10 +60,10 @@ func TestRuleTableIsComplete(t *testing.T) {
 		ids[string(r.id)] = true
 	}
 	// SR-01 is structural (the parse itself), SR-19/SR-20 are batch-level, and
-	// SR-22 is PostgreSQL-only (pg_review.go); they live outside stmtRules on
-	// purpose.
+	// SR-22/SR-23 are PostgreSQL-only (pg_review.go); they live outside
+	// stmtRules on purpose.
 	assert.Equal(t, 18, len(ids), "the statement-level table must hold SR-02..SR-18 and SR-21")
-	assert.Equal(t, 22, len(ids)+4, "the engine must expose twenty-two rule IDs in total")
+	assert.Equal(t, 23, len(ids)+5, "the engine must expose twenty-three rule IDs in total")
 }
 
 func TestTautologyVariants(t *testing.T) {

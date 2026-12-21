@@ -82,6 +82,36 @@ func TestReviewPostgres_OpaqueExecutableStatementsFailClosed(t *testing.T) {
 	assert.NotContains(t, ruleIDs(res), "SR-22")
 }
 
+func TestReviewPostgres_PrivilegedAdminStatementsFailClosed(t *testing.T) {
+	for _, sql := range []string{
+		"LOCK TABLE users IN ACCESS EXCLUSIVE MODE",
+		"CREATE EXTENSION pgcrypto",
+		"CREATE EXTENSION IF NOT EXISTS pgcrypto",
+		"ALTER SYSTEM SET work_mem = '64MB'",
+		"GRANT SELECT ON TABLE users TO reporting",
+		"REVOKE SELECT ON TABLE users FROM reporting",
+		"GRANT app_role TO app_user",
+		"REVOKE app_role FROM app_user",
+	} {
+		res := reviewPG(t, sql)
+		assert.Equal(t, VerdictFail, res.Verdict, sql)
+		assert.Contains(t, ruleIDs(res), "SR-23", sql)
+		assert.NotContains(t, ruleIDs(res), "SR-17", sql,
+			"the specific fail-closed rule replaces the generic admin warning")
+	}
+	// This is a narrow list, not a blanket upgrade of KindOtherAdmin: other
+	// administrative statements keep the SR-17 warning.
+	for _, sql := range []string{
+		"COPY users FROM STDIN",
+		"VACUUM users",
+	} {
+		res := reviewPG(t, sql)
+		assert.Equal(t, VerdictWarn, res.Verdict, sql)
+		assert.Contains(t, ruleIDs(res), "SR-17", sql)
+		assert.NotContains(t, ruleIDs(res), "SR-23", sql)
+	}
+}
+
 func TestReviewPostgres_MySQLOnlyRulesDoNotMisfire(t *testing.T) {
 	res := reviewPG(t, "CREATE TABLE t (id SERIAL PRIMARY KEY); SET search_path TO public")
 	ids := ruleIDs(res)
