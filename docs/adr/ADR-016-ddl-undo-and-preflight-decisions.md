@@ -1,4 +1,4 @@
-# ADR-014：DDL 自动 undo 的语义边界与强制 pre-apply 预检
+# ADR-016：DDL 自动 undo 的语义边界与强制 pre-apply 预检
 
 - 状态：接受（2026-12-21）
 - 关联：`docs/blocked-items.md` D-5 / D-7；`internal/plan/preflight_steps.go`；
