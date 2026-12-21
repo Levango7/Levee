@@ -4,7 +4,7 @@ go 1.26.12
 
 require (
 	github.com/aws/aws-sdk-go-v2/config v1.34.2
-	github.com/aws/aws-sdk-go-v2/service/kms v1.64.1
+	github.com/aws/aws-sdk-go-v2/service/kms v1.65.2
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/emmansun/gmsm v0.45.5
 	github.com/go-jose/go-jose/v4 v4.1.9
