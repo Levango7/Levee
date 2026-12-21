@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 修复（SQL 审核：PostgreSQL 特权/控制面语句 fail-closed）
+
+- 新增 PostgreSQL-only **SR-23**（fail）：`GRANT`/`REVOKE`（对象权限与角色成员）、`CREATE EXTENSION`、`ALTER SYSTEM`、`LOCK TABLE` 此前归 `other-admin` 仅报 SR-17 warn；现在这四类 AST 节点直接 fail，避免特权变更、扩展代码、集群级配置或显式表锁在不阻断的情况下通过审核。`COPY ... FROM STDIN`、`VACUUM` 等其它行政语句保持 SR-17 warn（不把 `other-admin` 整体升级为 fail）。
+- 规则数 22→23；`README` / `docs/cli-reference.md` / `docs/levee-api.md` / `docs/quickstart.md` / `docs/demo-sql-review-chain.md` / `docs/product-positioning.md` 与 `scripts/check_doc_declarations.py` 同步更新。
+- 语料新增 5 条 PG 样例（`LOCK TABLE`、`CREATE EXTENSION`、`ALTER SYSTEM`、表权限 `GRANT`、角色 `GRANT`）→ **52 条（27 MySQL / 25 PostgreSQL）**；`docs/sql-review-counterexamples.md` 增加 P-4，并从已知缺口表移除 PG admin 行。
+- 测试：`internal/sqlreview/pg_review_test.go` 新增 SR-23 fail-closed 与 `COPY FROM STDIN`/`VACUUM` 保持 SR-17 warn 的对照。
+
 ### 测试（ADR 编号唯一性门禁）
 
 - 新增 `scripts/check_adr_numbering.py`（及 `scripts/test_check_adr_numbering.py`）：扫描 `docs/adr/ADR-*.md`，fail-closed 检查①文件名必须为 `ADR-NNN-lowercase-slug.md`、②编号不得重复、③首行 H1 为 `# ADR-NNN: …`/`# ADR-NNN：…`、④文件名与标题编号一致；目录缺失或无 ADR 文件退出 2，发现问题退出 1。退休编号不复用，因此不强制编号连续。

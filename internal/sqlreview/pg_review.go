@@ -179,6 +179,14 @@ func pgStatementRules(node *pg_query.Node, kind StatementKind, index int) []Find
 		add("SR-08", SeverityWarn, "this schema change rewrites an existing object or its access path; review the clause body, lock window and rollback evidence before approval")
 	case *pg_query.Node_RenameStmt:
 		add("SR-09", SeverityWarn, "RENAME changes the name every caller references; confirm downstream queries, views and scheduled jobs before execution")
+	case *pg_query.Node_LockStmt:
+		add("SR-23", SeverityFail, "LOCK TABLE takes an explicit table-level lock that can block readers and writers for the rest of the transaction; this engine does not analyze the lock mode, wait behavior or lifetime. Remove the explicit lock from the change batch or run it in a separately approved maintenance window")
+	case *pg_query.Node_CreateExtensionStmt:
+		add("SR-23", SeverityFail, "CREATE EXTENSION installs server-side code and may execute with database-owner privileges; this engine does not inspect the extension or its version. Install extensions through a reviewed server setup, not an ordinary change batch")
+	case *pg_query.Node_AlterSystemStmt:
+		add("SR-23", SeverityFail, "ALTER SYSTEM changes persistent cluster-wide PostgreSQL settings that affect every database and session; this engine cannot verify the setting or its blast radius. Move it to the reviewed server-configuration workflow")
+	case *pg_query.Node_GrantStmt, *pg_query.Node_GrantRoleStmt:
+		add("SR-23", SeverityFail, "GRANT/REVOKE changes database privileges or role membership; this engine does not classify the grantee, privilege or grant option. Review privilege changes in a dedicated access-control change rather than this batch")
 	default:
 		if kind == KindOtherAdmin {
 			add("SR-17", SeverityWarn, "administrative statement; the engine parsed it but does not claim to classify its semantics — a human must confirm intent and the maintenance window")

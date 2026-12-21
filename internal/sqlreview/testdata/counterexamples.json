@@ -423,6 +423,51 @@
       "must": ["SR-03:fail"],
       "must_not": [],
       "why": "Real production report: twentyhq/twenty PR #13718 (2025-08-07) says the migration's UPDATE without WHERE ran in production and overwrote every workflowRun row. Schema template ${schemaName} resolved to public for review; the missing WHERE is unchanged. Source: https://github.com/twentyhq/twenty/pull/13718"
+    },
+    {
+      "id": "pg-lock-table-fail-closed",
+      "engine": "postgres",
+      "sql": "LOCK TABLE users IN ACCESS EXCLUSIVE MODE",
+      "verdict": "fail",
+      "must": ["SR-23:fail"],
+      "must_not": ["SR-17"],
+      "why": "An explicit table lock can block readers and writers for the rest of the transaction; the engine cannot judge lock mode or lifetime, so the previously SR-17-only gap now fails closed."
+    },
+    {
+      "id": "pg-create-extension-fail-closed",
+      "engine": "postgres",
+      "sql": "CREATE EXTENSION IF NOT EXISTS pgcrypto",
+      "verdict": "fail",
+      "must": ["SR-23:fail"],
+      "must_not": ["SR-17"],
+      "why": "CREATE EXTENSION installs server-side code that may run with database-owner privileges; the engine does not inspect the extension, so this previously SR-17-only gap now fails closed."
+    },
+    {
+      "id": "pg-alter-system-fail-closed",
+      "engine": "postgres",
+      "sql": "ALTER SYSTEM SET work_mem = '64MB'",
+      "verdict": "fail",
+      "must": ["SR-23:fail"],
+      "must_not": ["SR-17"],
+      "why": "ALTER SYSTEM changes persistent cluster-wide PostgreSQL configuration for every database and session; this previously SR-17-only gap now fails closed."
+    },
+    {
+      "id": "pg-grant-table-privilege-fail-closed",
+      "engine": "postgres",
+      "sql": "GRANT SELECT ON TABLE users TO reporting",
+      "verdict": "fail",
+      "must": ["SR-23:fail"],
+      "must_not": ["SR-17"],
+      "why": "GRANT changes table privileges for the named grantee; the engine does not classify the grantee, privilege or grant option, so this previously SR-17-only gap now fails closed."
+    },
+    {
+      "id": "pg-grant-role-fail-closed",
+      "engine": "postgres",
+      "sql": "GRANT app_role TO app_user",
+      "verdict": "fail",
+      "must": ["SR-23:fail"],
+      "must_not": ["SR-17"],
+      "why": "GRANT role membership changes access control beyond table privileges; the engine does not classify the role graph, so this previously SR-17-only gap now fails closed."
     }
   ]
 }
