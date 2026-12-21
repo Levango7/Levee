@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 测试（ADR 编号唯一性门禁）
+
+- 新增 `scripts/check_adr_numbering.py`（及 `scripts/test_check_adr_numbering.py`）：扫描 `docs/adr/ADR-*.md`，fail-closed 检查①文件名必须为 `ADR-NNN-lowercase-slug.md`、②编号不得重复、③首行 H1 为 `# ADR-NNN: …`/`# ADR-NNN：…`、④文件名与标题编号一致；目录缺失或无 ADR 文件退出 2，发现问题退出 1。退休编号不复用，因此不强制编号连续。
+- CI `release-gate` job 新增 `ADR numbering` 步骤并运行门禁；`test_check_adr_numbering` 加入 release-gate 自测点名表，同时自测真实目录通过、合成重复编号/标题不符/非法文件名/空目录/缺失目录均被捕获。
+- 背景：2026-12 月 `ADR-012` 与 `ADR-013` 各撞号一次（`ADR-012` 增量封链 vs pg-undo 列类型、`ADR-013` 审计归档 vs pg-undo 重命名），均由人工发现；当前 ADR-001..016 编号唯一。
+
 ### D-5/D-7 产品决策：DDL undo 语义与自动强制 pre-apply 预检
 
 - 新增 [`docs/adr/ADR-016-ddl-undo-and-preflight-decisions.md`](docs/adr/ADR-016-ddl-undo-and-preflight-decisions.md)：D-5 决策（快照默认只是证据；自动 undo 只用于声明 `strategy: snapshot` 的同 change/target/step before/after 对；缺 after/payload、漂移或生成器不支持即 fail-closed；PG undo 单事务，MySQL DDL 部分失败逐句记账、不宣称原子；不跨 change/target/step 复用）与 D-7 决策（自动 preflight）。`docs/blocked-items.md` D-5/D-7 行已追加决策记录。
