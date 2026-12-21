@@ -48,15 +48,15 @@ jobs:
           go-version-file: go.mod  # the toolchain the module declares: setup-go's alias resolution is stale
           cache: true
       - name: initialize CodeQL
-        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
         with:
           languages: ${{ matrix.language }}
       # autobuild compiles the Go module the same way `go build` would;
       # CodeQL needs a compiled database to run its queries against.
       - name: autobuild
-        uses: github/codeql-action/autobuild@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
+        uses: github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
       - name: analyze
-        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3  # v4.39.6
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
         with:
           # Tag results per language so multi-language matrices later do not
           # overwrite each other in Code Scanning.
