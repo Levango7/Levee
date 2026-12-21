@@ -18,6 +18,15 @@
 - 语料：新增 3 条 MERGE 案例（普通 DML、ON true fail、DDL+MERGE 混合批次）→ **43 条（26 MySQL / 17 PostgreSQL）**。文档 `docs/sql-review-counterexamples.md` 增加 P-3，并把剩余 admin 缺口行收窄到 `LOCK TABLE` / `CREATE EXTENSION` / `ALTER SYSTEM` / `GRANT`。
 - 测试：新增 `internal/sqlreview/pg_merge_test.go`；`internal/plan/preflight_steps_test.go` 增加 MERGE 自动 preflight 的 source/target 覆盖断言。
 
+### 测试（SQL 审核语料 batch 4：公开上游 issue / PR 事故 SQL）
+
+- 语料新增 4 条带来源 URL 的真实报告 SQL（43→**47 条：27 MySQL / 20 PostgreSQL**）：
+  - Sails #5454：生产 PostgreSQL 日志里的无 WHERE `DELETE ... RETURNING *` → SR-02 fail；
+  - golang-migrate #864：驱动对 `schema_migrations` 的无 WHERE DELETE → SR-02 fail；
+  - Mattermost #23036：原 `000105_remove_tokens.up.sql` 的 `DO $$…$$` OAuth 清理块（曾删掉全部 OAuth token/session）→ SR-22 fail；
+  - Twenty #13718：生产上跑过的无 WHERE `UPDATE workflowRun`（schema 模板占位按 `public` 归一）→ SR-03 fail。
+- `docs/sql-review-counterexamples.md` 加第四批来源说明与计数；语料仍是回归钉，不是完备性证明。
+
 ## [v1.27.0-rc.3] - 2026-12-21
 
 > **发布状态：预发布（release candidate）。** 用于受控试点/POC，不是 GA；本版取代有已知 keyed 审计升级缺陷的 `v1.27.0-rc.2`，Helm 默认值已由 rc.1 升至 rc.3。本节共 **9** 个小节，覆盖 `v1.27.0-rc.2..fac1daa8`（14 个提交），并保留 rc.2 的 60 个小节与全部代码。范围与验证见 [`docs/release-notes/v1.27.0-rc.3.md`](docs/release-notes/v1.27.0-rc.3.md)。

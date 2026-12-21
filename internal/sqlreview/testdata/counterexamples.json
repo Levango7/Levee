@@ -387,6 +387,42 @@
       "must": ["SR-19:warn", "SR-17:warn"],
       "must_not": ["SR-04"],
       "why": "A DDL + MERGE batch must count MERGE as DML for SR-19; a selective join must not be mistaken for a tautology."
+    },
+    {
+      "id": "pg-waterline-unqualified-delete-incident",
+      "engine": "postgres",
+      "sql": "DELETE FROM \"team_players__user_teams\" AS \"team_players__user_teams\" RETURNING *",
+      "verdict": "fail",
+      "must": ["SR-02:fail"],
+      "must_not": [],
+      "why": "Real production incident report: balderdashy/sails issue #5454 (2015-01-28) quotes this unqualified DELETE from the PostgreSQL log after Waterline truncated a join table. Source: https://github.com/balderdashy/sails/issues/5454"
+    },
+    {
+      "id": "mysql-golang-migrate-unbounded-delete",
+      "engine": "mysql",
+      "sql": "DELETE FROM `schema_migrations`",
+      "verdict": "fail",
+      "must": ["SR-02:fail"],
+      "must_not": [],
+      "why": "Real upstream issue: golang-migrate/migrate issue #864 (2022-12-30) reports that the migration driver executes DELETE FROM `schema_migrations` for its own table and MySQL safe-updates rejects it. Source: https://github.com/golang-migrate/migrate/issues/864"
+    },
+    {
+      "id": "pg-mattermost-do-oauth-cleanup-incident",
+      "engine": "postgres",
+      "sql": "DO $$\nBEGIN\nWITH oauthDelete AS (\n    DELETE FROM oauthaccessdata o\n    WHERE NOT EXISTS (\n        SELECT p.* FROM preferences p\n        WHERE o.clientid = p.name AND o.userid = p.userid AND p.category = 'oauth_app'\n        and p.name IS NULL\n    )\n    RETURNING o.token\n)\nDELETE FROM sessions s WHERE s.token in (select oauthDelete.token from oauthDelete);\nEND $$;",
+      "verdict": "fail",
+      "must": ["SR-22:fail"],
+      "must_not": [],
+      "why": "Real production regression: mattermost/mattermost-server PR #23036 describes this original 000105_remove_tokens.up.sql DO block (base 388645ea) deleting all OAuth tokens/sessions. The body is opaque to the review engine, so the whole DO block must fail closed with SR-22 even though its inner DELETE has a WHERE. Source: https://github.com/mattermost/mattermost-server/pull/23036"
+    },
+    {
+      "id": "pg-twenty-workflowrun-update-incident",
+      "engine": "postgres",
+      "sql": "UPDATE public.\"workflowRun\" SET state = $1::jsonb",
+      "verdict": "fail",
+      "must": ["SR-03:fail"],
+      "must_not": [],
+      "why": "Real production report: twentyhq/twenty PR #13718 (2025-08-07) says the migration's UPDATE without WHERE ran in production and overwrote every workflowRun row. Schema template ${schemaName} resolved to public for review; the missing WHERE is unchanged. Source: https://github.com/twentyhq/twenty/pull/13718"
     }
   ]
 }
