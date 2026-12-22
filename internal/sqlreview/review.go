@@ -222,7 +222,49 @@ func reviewStatement(text string, index int) StatementReview {
 			})
 		}
 	}
+	if sr.Kind == KindDDL && mysqlAlterHasDropClause(text) {
+		for i := range sr.Findings {
+			if sr.Findings[i].Rule == "SR-08" {
+				sr.Findings[i].Message += "; the token scanner sees an ALTER TABLE ... DROP clause " +
+					"(for example DROP COLUMN/INDEX/KEY/CONSTRAINT/PARTITION; DROP DEFAULT alone is not this), " +
+					"so treat it as a destructive schema change and verify the backup and rollback before approval"
+			}
+		}
+	}
 	return sr
+}
+
+// mysqlAlterHasDropClause augments the SR-08 warning for MySQL ALTER TABLE
+// statements whose clause body the embedded grammar discards. It is advisory
+// only: the finding stays a warning because removing a column through a
+// snapshot-protected in-place change is a supported undo path. The tokenizer
+// lets the reviewer see that the opaque body contains a destructive DROP
+// clause; strings and comments are separate token types, the scan only starts
+// on an ALTER statement, and DROP DEFAULT (a column attribute change) is not
+// treated as a destructive clause.
+func mysqlAlterHasDropClause(text string) bool {
+	tk := sqlparser.NewStringTokenizer(text)
+	first, _ := tk.Scan()
+	for first == sqlparser.COMMENT {
+		first, _ = tk.Scan()
+	}
+	if first != sqlparser.ALTER {
+		return false
+	}
+	for {
+		typ, _ := tk.Scan()
+		if typ == 0 {
+			return false
+		}
+		if typ != sqlparser.DROP {
+			continue
+		}
+		next, _ := tk.Scan()
+		if next == 0 || next == sqlparser.DEFAULT {
+			continue
+		}
+		return true
+	}
 }
 
 // sr01Finding builds the SR-01 fail: the grammar read nothing at all of this

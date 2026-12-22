@@ -66,6 +66,47 @@ func TestRuleTableIsComplete(t *testing.T) {
 	assert.Equal(t, 23, len(ids)+5, "the engine must expose twenty-three rule IDs in total")
 }
 
+func TestReview_MySQLAlterDropWarningDetail(t *testing.T) {
+	for _, sql := range []string{
+		"ALTER TABLE users DROP COLUMN legacy",
+		"ALTER TABLE users DROP legacy",
+		"ALTER TABLE users DROP INDEX idx_users_email",
+		"ALTER TABLE users DROP PRIMARY KEY",
+		"ALTER TABLE users DROP FOREIGN KEY fk_team",
+		"ALTER TABLE users DROP PARTITION p0",
+		"/* leading comment */ ALTER TABLE users DROP COLUMN legacy",
+	} {
+		res, err := Review(sql)
+		require.NoError(t, err, sql)
+		assert.Equal(t, VerdictWarn, res.Verdict, sql)
+		assert.Equal(t, 0, res.FailCount, sql)
+		assert.Contains(t, ruleIDs(res), "SR-08", sql)
+		require.Len(t, res.Findings, 1, sql)
+		assert.Contains(t, res.Findings[0].Message, "token scanner sees an ALTER TABLE ... DROP clause", sql)
+		assert.Contains(t, res.Findings[0].Message, "destructive schema change", sql)
+	}
+
+	// Near misses keep the generic SR-08 warning: DROP literals in strings or
+	// comments, DROP DEFAULT, identifiers named drop_*, and CREATE/DROP INDEX.
+	for _, sql := range []string{
+		"ALTER TABLE users ADD COLUMN note text",
+		"ALTER TABLE users MODIFY COLUMN note text",
+		"ALTER TABLE users ALTER COLUMN note DROP DEFAULT",
+		"ALTER TABLE users ADD COLUMN note text COMMENT 'DROP COLUMN'",
+		"ALTER TABLE users ADD COLUMN note text /* DROP COLUMN */",
+		"ALTER TABLE users ADD COLUMN drop_flag int",
+		"CREATE INDEX idx_users_email ON users(email)",
+		"DROP INDEX idx_users_email ON users",
+	} {
+		res, err := Review(sql)
+		require.NoError(t, err, sql)
+		assert.Equal(t, VerdictWarn, res.Verdict, sql)
+		assert.Contains(t, ruleIDs(res), "SR-08", sql)
+		require.Len(t, res.Findings, 1, sql)
+		assert.NotContains(t, res.Findings[0].Message, "token scanner sees an ALTER TABLE ... DROP clause", sql)
+	}
+}
+
 func TestTautologyVariants(t *testing.T) {
 	for _, sql := range []string{
 		"DELETE FROM t WHERE 1=1",

@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 修复（SQL 审核：MySQL `ALTER TABLE ... DROP` warning 增强，不改 fail）
+
+- MySQL `ALTER TABLE ... DROP` 类子句（DROP COLUMN/INDEX/KEY/PRIMARY/FOREIGN/CONSTRAINT/PARTITION；排除 `DROP DEFAULT`）的 **SR-08 文案**现在由 tokenizer 点名并提示 destructive schema change，要求确认备份与回滚；**严重度保持 warn**，以保留既有 in-place schema snapshot undo 路径（`TestSnapshotterSchemaUndoInPlace` 继续通过）。字符串/注释中的 DROP 字面量不误报；`ADD`/`MODIFY`/`CHANGE` 与 `CREATE INDEX` 的文案不变；规则数仍为 23。
+- 语料 +2 → **54 条（29 MySQL / 25 PostgreSQL）**：新增 DROP COLUMN warn 与 DROP DEFAULT warn 对照；`docs/sql-review-counterexamples.md` 更新已知缺口说明。
+- 测试：`internal/sqlreview/review_test.go` 新增 warning-detail 单测；`internal/wiring` 的 snapshotter undo 回归保持通过。
+
 ### 修复（SQL 审核：PostgreSQL 特权/控制面语句 fail-closed）
 
 - 新增 PostgreSQL-only **SR-23**（fail）：`GRANT`/`REVOKE`（对象权限与角色成员）、`CREATE EXTENSION`、`ALTER SYSTEM`、`LOCK TABLE` 此前归 `other-admin` 仅报 SR-17 warn；现在这四类 AST 节点直接 fail，避免特权变更、扩展代码、集群级配置或显式表锁在不阻断的情况下通过审核。`COPY ... FROM STDIN`、`VACUUM` 等其它行政语句保持 SR-17 warn（不把 `other-admin` 整体升级为 fail）。
