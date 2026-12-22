@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [v1.27.0-rc.4] - 2026-12-23
+
+> **发布状态：未切版。** tag `v1.27.0-rc.4` 尚未推送；Helm chart 的 `appVersion` / `values.image.tag` 仍指向已存在的 `v1.27.0-rc.3`，等 tag 与 GHCR 镜像存在后再随收尾提交升档。本节共 **7** 个小节，覆盖 `v1.27.0-rc.3..7321277c`（20 个提交），并保留 rc.3 的 9 个小节与更早的全部代码。范围与验证见 [`docs/release-notes/v1.27.0-rc.4.md`](docs/release-notes/v1.27.0-rc.4.md)。
+
 ### 修复（SQL 审核：MySQL `CREATE TABLE ... AS SELECT` / `LIKE` 的 SR-01 warning 点名形态）
 
 - MySQL `CREATE TABLE ... AS SELECT`（含省略 AS 的 `CREATE TABLE ... SELECT`）与 `CREATE TABLE ... LIKE` 的 SR-01 部分解析文案现在由 tokenizer 点名形态：前者提示复制查询行、后者提示克隆表定义。**严重度保持 warn、规则数仍为 23、仍不跑前缀规则**；普通 `CREATE TABLE` 不误报，带前置注释或 `IF NOT EXISTS` 仍可识别。
