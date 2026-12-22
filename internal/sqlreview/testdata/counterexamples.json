@@ -486,6 +486,24 @@
       "must": ["SR-08:warn"],
       "must_not": [],
       "why": "DROP DEFAULT is a column-attribute change, not removal of a schema object; the token scanner must not describe it as a destructive DROP clause, while SR-08 keeps its generic warning."
+    },
+    {
+      "id": "mysql-create-table-as-select-warn-detail",
+      "engine": "mysql",
+      "sql": "CREATE TABLE users_copy AS SELECT * FROM users",
+      "verdict": "warn",
+      "must": ["SR-01:warn"],
+      "must_not": [],
+      "why": "The frozen MySQL grammar reads only a partial CREATE TABLE and drops AS SELECT; it stays SR-01 warn (never a silent pass or a prefix-rule pass), and the token scan now names CREATE TABLE ... AS SELECT in that warning's message."
+    },
+    {
+      "id": "mysql-create-table-like-warn-detail",
+      "engine": "mysql",
+      "sql": "CREATE TABLE users_copy LIKE users",
+      "verdict": "warn",
+      "must": ["SR-01:warn"],
+      "must_not": [],
+      "why": "CREATE TABLE ... LIKE is also only partly read by the embedded grammar; it stays SR-01 warn and the token scan now names CREATE TABLE ... LIKE in the warning's message."
     }
   ]
 }

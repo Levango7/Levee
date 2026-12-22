@@ -107,6 +107,37 @@ func TestReview_MySQLAlterDropWarningDetail(t *testing.T) {
 	}
 }
 
+func TestReview_MySQLPartialCreateTableShapeDetail(t *testing.T) {
+	for _, tc := range []struct {
+		sql    string
+		needle string
+	}{
+		{"CREATE TABLE users_copy AS SELECT * FROM users", "CREATE TABLE ... AS SELECT"},
+		{"CREATE TABLE users_copy SELECT * FROM users", "CREATE TABLE ... SELECT"},
+		{"/* leading comment */ CREATE TABLE users_copy LIKE users", "CREATE TABLE ... LIKE"},
+		{"CREATE TABLE IF NOT EXISTS users_copy LIKE users", "CREATE TABLE ... LIKE"},
+	} {
+		res, err := Review(tc.sql)
+		require.NoError(t, err, tc.sql)
+		assert.Equal(t, VerdictWarn, res.Verdict, tc.sql)
+		assert.Equal(t, 0, res.FailCount, tc.sql)
+		assert.Contains(t, ruleIDs(res), "SR-01", tc.sql)
+		require.Len(t, res.Findings, 1, tc.sql)
+		assert.Contains(t, res.Findings[0].Message, tc.needle, tc.sql)
+	}
+
+	// An ordinary CREATE TABLE (including one with a leading comment) parses
+	// fully and must not be dragged into the SR-01 partial-DDL wording.
+	for _, sql := range []string{
+		"CREATE TABLE users_copy (id INT PRIMARY KEY) ENGINE=InnoDB",
+		"/* leading comment */ CREATE TABLE users_copy (id INT PRIMARY KEY) ENGINE=InnoDB",
+	} {
+		res, err := Review(sql)
+		require.NoError(t, err, sql)
+		assert.NotContains(t, ruleIDs(res), "SR-01", sql)
+	}
+}
+
 func TestTautologyVariants(t *testing.T) {
 	for _, sql := range []string{
 		"DELETE FROM t WHERE 1=1",
