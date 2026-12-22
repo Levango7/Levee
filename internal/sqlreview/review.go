@@ -267,6 +267,53 @@ func mysqlAlterHasDropClause(text string) bool {
 	}
 }
 
+// mysqlCreateTableQueryShape recognises the MySQL CREATE TABLE ... AS SELECT
+// (or SELECT without AS) and CREATE TABLE ... LIKE forms. The frozen grammar
+// stops before these clauses and hands back a partial CREATE, so SR-01 warns;
+// naming the shape in the warning keeps the reviewer from having to decode a
+// generic list of possible partial parses. It is diagnostic text only and
+// never changes the verdict.
+func mysqlCreateTableQueryShape(text string) string {
+	tk := sqlparser.NewStringTokenizer(text)
+	var tokens []int
+	for {
+		typ, _ := tk.Scan()
+		if typ == 0 {
+			break
+		}
+		if typ == sqlparser.COMMENT {
+			continue
+		}
+		tokens = append(tokens, typ)
+	}
+	if len(tokens) < 2 || tokens[0] != sqlparser.CREATE {
+		return ""
+	}
+	table := -1
+	for i := 1; i < len(tokens) && i <= 5; i++ {
+		if tokens[i] == sqlparser.TABLE {
+			table = i
+			break
+		}
+	}
+	if table < 0 {
+		return ""
+	}
+	for i := table + 1; i < len(tokens); i++ {
+		switch tokens[i] {
+		case '(':
+			return ""
+		case sqlparser.LIKE:
+			return "LIKE"
+		case sqlparser.SELECT:
+			return "SELECT"
+		case sqlparser.AS:
+			return "AS SELECT"
+		}
+	}
+	return ""
+}
+
 // sr01Finding builds the SR-01 fail: the grammar read nothing at all of this
 // statement, so no rule scored it and nothing may run. The instruction splits
 // two ways, and neither way is a softer gate — an unaudited statement never
@@ -334,6 +381,14 @@ func sr01PartialFinding(text string, index int, strictErr error) Finding {
 		"CREATE TABLE ... LIKE / AS SELECT, FOREIGN KEY clauses and several column types "+
 		"all read this way); confirm the clauses the engine could not see by hand before "+
 		"approving", strictErr)
+	switch mysqlCreateTableQueryShape(text) {
+	case "LIKE":
+		f.Message += "; a token scan recognises this as CREATE TABLE ... LIKE (it clones the source table's definition, not its rows)"
+	case "SELECT":
+		f.Message += "; a token scan recognises this as CREATE TABLE ... SELECT (the AS keyword is optional; it copies rows from the query, not just a schema)"
+	case "AS SELECT":
+		f.Message += "; a token scan recognises this as CREATE TABLE ... AS SELECT (it copies rows from the query, not just a schema)"
+	}
 	return f
 }
 

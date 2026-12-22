@@ -106,8 +106,8 @@ golang-migrate #864、Mattermost #23036、Twenty #13718），每条 `why` 均带
 | 缺口 | 现在的结果 | 说明 / 为什么这轮没修 |
 | --- | --- | --- |
 | MySQL `ALTER TABLE … DROP COLUMN`、`CREATE INDEX …` | SR-08 warn | 内嵌 MySQL 语法只暴露 action + table，不暴露子句体；`ALTER TABLE … DROP`（COLUMN/INDEX/KEY/PRIMARY/FOREIGN/CONSTRAINT/PARTITION，排除 DROP DEFAULT）已由 tokenizer 在 SR-08 文案中点名并提示 destructive，但**仍只 warn、不阻断**（保留既有 in-place schema snapshot undo 路径）；其余高危 DDL 仍需人工确认。 |
-| MySQL `CREATE TABLE t2 AS SELECT * FROM t` / `CREATE TABLE t2 LIKE t` | SR-01 warn（部分解析） | 引擎明说读不出完整 DDL；不是静默 pass。 |
-| 路径/规则之外的新 SQL 形态 | 未知 | 语料有 54 条（29 MySQL / 25 PG），是回归钉不是完备性证明。新增规则或解析器升级后应扩充语料。 |
+| MySQL `CREATE TABLE t2 AS SELECT * FROM t` / `CREATE TABLE t2 LIKE t` | SR-01 warn（部分解析） | 引擎明说读不出完整 DDL；不是静默 pass。tokenizer 现在会在 SR-01 文案中点名 `AS SELECT` / `SELECT`（AS 可省）/ `LIKE` 形态，提示前者复制查询行、后者复制表定义；仍为 warn、不跑前缀规则。 |
+| 路径/规则之外的新 SQL 形态 | 未知 | 语料有 56 条（31 MySQL / 25 PG），是回归钉不是完备性证明。新增规则或解析器升级后应扩充语料。 |
 
 第三批真实迁移语料（Flyway，MIT）：`V1__initialSchema.sql` 的 books/authors 两张表无 ENGINE →
 SR-11 两条 + SR-20 warn；V2 `ADD COLUMN`、V3 `ADD CONSTRAINT ... FOREIGN KEY` 都因 ALTER

@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 修复（SQL 审核：MySQL `CREATE TABLE ... AS SELECT` / `LIKE` 的 SR-01 warning 点名形态）
+
+- MySQL `CREATE TABLE ... AS SELECT`（含省略 AS 的 `CREATE TABLE ... SELECT`）与 `CREATE TABLE ... LIKE` 的 SR-01 部分解析文案现在由 tokenizer 点名形态：前者提示复制查询行、后者提示克隆表定义。**严重度保持 warn、规则数仍为 23、仍不跑前缀规则**；普通 `CREATE TABLE` 不误报，带前置注释或 `IF NOT EXISTS` 仍可识别。
+- 语料 +2 → **56 条（31 MySQL / 25 PostgreSQL）**：新增 AS SELECT warn 与 LIKE warn 对照；`docs/sql-review-counterexamples.md` 更新已知缺口说明；`docs/cli-reference.md` 同步。
+- 测试：`internal/sqlreview/review_test.go` 新增 partial CREATE TABLE shape warning 单测。
+
 ### 修复（SQL 审核：MySQL `ALTER TABLE ... DROP` warning 增强，不改 fail）
 
 - MySQL `ALTER TABLE ... DROP` 类子句（DROP COLUMN/INDEX/KEY/PRIMARY/FOREIGN/CONSTRAINT/PARTITION；排除 `DROP DEFAULT`）的 **SR-08 文案**现在由 tokenizer 点名并提示 destructive schema change，要求确认备份与回滚；**严重度保持 warn**，以保留既有 in-place schema snapshot undo 路径（`TestSnapshotterSchemaUndoInPlace` 继续通过）。字符串/注释中的 DROP 字面量不误报；`ADD`/`MODIFY`/`CHANGE` 与 `CREATE INDEX` 的文案不变；规则数仍为 23。
