@@ -468,6 +468,24 @@
       "must": ["SR-23:fail"],
       "must_not": ["SR-17"],
       "why": "GRANT role membership changes access control beyond table privileges; the engine does not classify the role graph, so this previously SR-17-only gap now fails closed."
+    },
+    {
+      "id": "mysql-alter-drop-column-warn-detail",
+      "engine": "mysql",
+      "sql": "ALTER TABLE users DROP COLUMN legacy",
+      "verdict": "warn",
+      "must": ["SR-08:warn"],
+      "must_not": [],
+      "why": "The embedded MySQL parser discards the DROP COLUMN clause, so SR-08 stays the warning that lets a snapshot-undone in-place schema change proceed; the token scanner now names the DROP clause in that warning's message (asserted by the unit test) rather than blocking the supported undo path."
+    },
+    {
+      "id": "mysql-alter-drop-default-warn",
+      "engine": "mysql",
+      "sql": "ALTER TABLE users ALTER COLUMN email DROP DEFAULT",
+      "verdict": "warn",
+      "must": ["SR-08:warn"],
+      "must_not": [],
+      "why": "DROP DEFAULT is a column-attribute change, not removal of a schema object; the token scanner must not describe it as a destructive DROP clause, while SR-08 keeps its generic warning."
     }
   ]
 }
