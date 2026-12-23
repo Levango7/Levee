@@ -98,3 +98,20 @@
 **可以做的下一步：**用当前 master 做受控试点/POC，并在一个可用环境完成 A-4 的最小安装演练；代码侧不需要为了“能发版”再扩大功能面。
 
 **还不能做的：**直接宣布 v1.27.0 GA、把 Helm 默认值指向未存在的 tag、或用 CI 绿替代真实环境验收。
+
+## 7. GA 就绪裁决（2026-12-24，opencode 线）
+
+对 `v1.27.0-rc.4`（tag `8be58a13` → master tip `3dd8b30e`）做发布就绪验证，结论是**代码与门禁侧已具备 GA 条件**；GA 的发布动作（打 GA tag、翻转 prerelease、写 GA release notes / CHANGELOG）归发布线（zcode），本线不越线代做。
+
+| 项 | 结果 | 证据 |
+| --- | --- | --- |
+| master tip = rc.4 tag | 一致 | `3dd8b30e` = tag `8be58a13` peel；`release.yml` CI success（`51366191215`，23m20s）、CodeQL success |
+| 本地全套文档门禁 | 全绿 | anchors 34/43、links OK、declarations 35 literal+12 count、roadmap OK、changelog OK、release-versions PASS（chart=1.27.0-rc.3、tags=22、notes_checked=22）、delivery web OK、compat matrix OK |
+| 构建/测试 | CI 绿 | 测试/构建/lint/vet/proto/integration/browser/gosec/govulncheck/trivy 全 success（rc.4 push run） |
+| GitHub Release rc.4 | 已发布为预发布 | `draft=false`、`prerelease=true`、资产 7、published `2026-12-23T17:20:20Z` |
+| 开放 PR | 0 | 无在飞评审阻塞 |
+| Repro Probe | 连续 7 天绿 | 12-15～12-21 每日一轮 success；A/C 崩溃无复发 |
+
+**裁决：可以打 `v1.27.0` GA tag。** 前置动作（发布线）：① 把 `docs/release-notes/v1.27.0.md` GA 说明补齐后打 `v1.27.0`；② GitHub Release 置 `prerelease=false`；③ `CHANGELOG.md` 的 `[Unreleased]` 折成 `[v1.27.0]`（这三步归 zcode，本线不动）。
+
+**仍不变的外部边界（按 §5）：** GA 是代码/门禁就绪，**不是**生产环境就绪。A-4/A-5 的信创/云裸机干净安装、D-2 等外部证据未补齐前，不对外宣称“通用商业交付”；试点验收指标通过后再评估。
