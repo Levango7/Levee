@@ -3,7 +3,7 @@
 | 元信息项 | 内容 |
 | --- | --- |
 | 文档标题 | SQL 审核反例语料（Counterexamples） |
-| 文档类型 | 测试语料 / 已知缺口登记 |
+| 文档类型 | 测试语料 / 已知边界与产品决定登记 |
 | 日期 | 2026-12-22 |
 | 语料 | `internal/sqlreview/testdata/counterexamples.json` |
 | 回放 | `go test ./internal/sqlreview -run 'TestCounterexampleCorpus|TestCounterexamplePGCTEDMLImpact' -v` |
@@ -99,9 +99,11 @@ golang-migrate #864、Mattermost #23036、Twenty #13718），每条 `why` 均带
   `VACUUM` 等其它行政语句仍只报 SR-17 warn，不把 `other-admin` 整体升级为 fail。规则数
   22→23，计数文档与 `check_doc_declarations.py` 同步更新。
 
-## 3. 还在的已知缺口（本轮**未修**，如实登记）
+## 3. 已知缺口与产品决定（2026-12-25 拍板：保持 warn，不修）
 
 探测日期 2026-12-22；这些是当前行为，不是「已解决」：
+
+> **2026-12-25 产品决定（[ADR-017](adr/ADR-017-sqlreview-fail-semantics.md)，已接受）**：三项剩余缺口均**保持现状（warn）**——MySQL ALTER / CREATE INDEX 不新增 fail 规则，MySQL CTAS / LIKE 保持 SR-01 warn 部分解析，INSERT 不新增 fail 级规则；**不引入 snapshot 上下文例外**（审核结论保持纯 SQL 决定）。这是有意的严重度边界，不再作为待修项。规则数仍 23、语料仍 56、不改行为；重新评估触发条件见 ADR-017。
 
 | 缺口 | 现在的结果 | 说明 / 为什么这轮没修 |
 | --- | --- | --- |

@@ -1,8 +1,18 @@
 # ADR-017：SQL 审核剩余缺口的严重度边界
 
-- 状态：提议（Proposed，2026-12-24，待产品负责人拍板）
+- 状态：已接受（Accepted，2026-12-25）；D-17.1 / D-17.2 / D-17.3 均取推荐选项 A（保持 warn）
 - 关联：`docs/sql-review-counterexamples.md` §3、issue #633、ADR-011（首销楔子：MySQL/PostgreSQL 核心库高危变更）
 - 涉及：`internal/sqlreview/`、`internal/wiring/snapshotter.go`、`internal/wiring/sqlreview_gate.go`、`internal/plan/review_steps.go`
+
+## 决定（2026-12-25）
+
+owner 于 2026-12-23 的接续会话里确认 **A0 + B0**：INSERT 不新增 fail 级规则；不引入 snapshot 上下文例外（SQL 审核结论保持纯 SQL 决定）。该授权与本 ADR 三项推荐一致，本 ADR 据此定为**已接受**：
+
+- **D-17.1 → A**：MySQL `ALTER TABLE` / `CREATE INDEX` 保持 **SR-08 warn**（不新增 fail 规则）；
+- **D-17.2 → A**：MySQL CTAS / LIKE 保持 **SR-01 warn**（部分解析 + 形态点名）；
+- **D-17.3 → A**：INSERT 保持 **SR-13 warn**，不新增 fail 级规则。
+
+后果：规则数仍 23、语料仍 56；不改任何规则行为、测试或语料。重新评估触发条件见各节。
 
 ## 背景
 
@@ -24,11 +34,11 @@ issue #633 的本地可做项只剩三处已登记缺口；它们的共同点是
 5. **语料回归钉**：`internal/sqlreview/testdata/counterexamples.json` 中 ALTER DROP（:475）、AS SELECT（:493）、LIKE（:502）三条 `why` 明确写着「stays warn」；升 fail 需同步改 verdict 与文档 §3。
 6. **规则实现位置**：SR-08 定义在 `internal/sqlreview/rules.go:97-106`，SR-13 在 `:148-157`；SR-01 部分解析在 `internal/sqlreview/review.go:351-393`，ALTER DROP 文案在 `:225-233`，tokenizer 在 `:245-268`，CTAS/LIKE 形态在 `:270-315`。
 
-## 决策提案（待拍板）
+## 决策（2026-12-25 已拍板）
 
 ### D-17.1 MySQL ALTER / CREATE INDEX：保持 warn，不新增 fail 规则
 
-推荐**选项 A**：
+**决定：选项 A（推荐并采纳；2026-12-25）。**
 
 - **A（推荐）保持现状**：SR-08 warn + PR #654 的 DROP 子句文案提示。理由：升 fail 会同时触发约束 1/2/3，破坏已交付的 MySQL in-place snapshot undo 路径；warn 已进 plan artifact 与审批视图，且文案点名 DROP 子句。不改规则、不改语料、不改测试。
 - **B 上下文感知豁免**：新增「带 `strategy: snapshot` 的步骤允许破坏性 ALTER」的审核入口（plan 期与 snapshotter 两处都要传策略），其余 ALTER DROP 升 fail。需要改 `plan.ReviewSteps` / `wiring.reviewWorkflowSQL` 的输入、plan_hash 语义与 snapshotter 调用点，属独立立项，非本轮范围。
@@ -38,7 +48,7 @@ issue #633 的本地可做项只剩三处已登记缺口；它们的共同点是
 
 ### D-17.2 MySQL CTAS / LIKE：保持 warn
 
-推荐**选项 A**：
+**决定：选项 A（推荐并采纳；2026-12-25）。**
 
 - **A（推荐）保持现状**：SR-01 warn + PR #655 的形态点名。理由：CTAS / LIKE 在真实迁移脚本中是合法初始化写法；plan 期 fail 会误伤；快照路径已因 `Impact.Incomplete` 拒绝（约束 4），不存在「快照误称可恢复」的风险。
 - **B 仅 CTAS 升 fail、LIKE 保持 warn**：语义上更贴近「复制行 vs 克隆定义」，但会阻断 `CREATE TABLE ... AS SELECT` 的初始化/备份写法；需先有真实需求证据。若拍板 B，需新增规则或让 SR-01 在 CTAS 形态下升 fail，并改语料 verdict 与 §3 文档。
@@ -48,6 +58,8 @@ issue #633 的本地可做项只剩三处已登记缺口；它们的共同点是
 
 ### D-17.3 INSERT：不新增 fail 级规则
 
+**决定：选项 A（推荐并采纳；2026-12-25）。**
+
 - **A（推荐）保持 SR-13 warn**（无列名 VALUES 形态；PG 修改型 CTE 的 INSERT 同样 warn）。INSERT 没有 WHERE 式静态判据；fail 规则会误伤 seed / 批量导入。
 - **B 新增 fail 判据**：无证据支撑，否决。
 
@@ -55,8 +67,8 @@ issue #633 的本地可做项只剩三处已登记缺口；它们的共同点是
 
 ## 后果
 
-- 若三项均按推荐拍板：`docs/sql-review-counterexamples.md` §3 的「已知缺口」保持现状并链接本 ADR；issue #633 中「documented SQL-review gaps」可关闭为「已决策：保持 warn」。
-- 若拍板 D-17.1 B：另开 ADR / PR，改动面见上；不在本 ADR 实施。
+- 三项均按推荐拍板（2026-12-25）：`docs/sql-review-counterexamples.md` §3 的「已知缺口」保持现状并链接本 ADR；issue #633 中「documented SQL-review gaps」关闭为「已决策：保持 warn」。
+- 若将来改判 D-17.1 B：另开 ADR / PR，改动面见上；不在本 ADR 实施。
 - 规则数仍 23、语料仍 56，不改任何测试或行为。
 
 ## 被否方案
