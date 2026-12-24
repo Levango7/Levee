@@ -23,7 +23,7 @@
 
 - `v1.27.0-rc.4`（2026-12-24 01:20:20 +08:00 发布）：tag 对象 `8be58a131f…` → 提交 `3dd8b30e`（单父，代码基线 `7321277c` + README 指针提交）；tag push CI run `51366192096` 第 3 次 attempt **success**（`test (macos-latest)` 前两次被 GitHub hosted runner 容量取消，非代码失败）；`release.yml` run `51366192139` 三段 **success**；GitHub Release `isDraft=false`、`isPrerelease=true`、资产 **7** 个；GHCR `manifests/v1.27.0-rc.4` `docker manifest inspect` 可见 `linux/amd64` + `linux/arm64`（对照 tag `v1.27.0-rc.99` `manifest unknown`）；Helm `appVersion`/`values.image.tag` 已升到 `1.27.0-rc.4`/`v1.27.0-rc.4`。
 - rc.4 真实升级演练（发布 tarball，keyed mode）：SQLite v1.26.1 schema v10→v17、PostgreSQL v10→v16，两库旧 3 条裸 HMAC 行逐字未变、新 3 条带 epoch 且 0 未封，新 run（SQLite `run-38c99076d239d0bc` / PG `run-fca4463b788cede0`）均 `rolled_back`、audit `Valid: true`；逐条见 `docs/release-notes/v1.27.0-rc.4.md` 与 `docs/xinchuang-vm-drill.md` §19。
-- rc.4 交付面验收（2026-12-24）：官方 `offline-baremetal-drill` run `51606890919` **success / `acceptance=PASS`**（`v1.26.1` → `v1.27.0-rc.4`）。**rc.4 的 MySQL pilot demo 未在本轮复跑**（本机 Docker 被无关负载占满，compose 挂起后中止；不宣称跑过，见 §19 的诚实边界），待环境恢复后补跑。
+- rc.4 交付面验收（2026-12-24）：官方 `offline-baremetal-drill` run `51606890919` **success / `acceptance=PASS`**（`v1.26.1` → `v1.27.0-rc.4`）。**rc.4 的 MySQL pilot demo 真实失败**：`run-1cda1f96af5e9c06` apply 成功但手动回滚 `rollback_incomplete`——D-7 自动注入的只读 preflight 步骤被 D-2 v2 证据计数误判为补偿缺口；修复随 `v1.27.0-rc.5` 发布并重跑 pilot 验证（见 `docs/xinchuang-vm-drill.md` §19）。**rc.4 因此不满足「回滚干净」的交付面判据，不是可交付候选。**
 
 ## 1. 已经具备的代码门禁证据
 
