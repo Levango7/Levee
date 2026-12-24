@@ -148,6 +148,14 @@ type PlanStep struct {
 	Gate               *dsl.GateSpec
 	Irreversible       bool
 	IrreversibleReason string
+
+	// ReadOnly marks a generated step that only inspects target state
+	// (the D-7 auto-injected <module>.preflight EXPLAIN step). It is
+	// carried into the persisted plan artifact so the rollback engine
+	// can tell "ran but changed nothing" from "ran and changed state":
+	// a read-only step's rollback skip is benign, not a compensation
+	// gap.
+	ReadOnly bool
 }
 
 // Generator transforms a parsed Workflow AST into an executable Plan.
@@ -532,6 +540,7 @@ func (g *Generator) convertSteps(steps []dsl.Step) []PlanStep {
 			Gate:               s.Gate,
 			Irreversible:       verdict.Irreversible,
 			IrreversibleReason: verdict.Reason,
+			ReadOnly:           s.ReadOnly,
 		}
 	}
 	return out

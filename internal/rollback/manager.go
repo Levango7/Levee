@@ -191,6 +191,15 @@ type StepRollbackResult struct {
 	// persisted evidence row.
 	AlreadyCompensated bool
 
+	// ReadOnly marks a skip whose step only inspected target state (the
+	// D-7 auto-injected <module>.preflight EXPLAIN step). The step DID run
+	// forward, but it changed nothing, so there is nothing to compensate:
+	// like NotExecuted and AlreadyCompensated this is benign for the
+	// verdict. It is kept as its OWN flag rather than folded into
+	// NotExecuted because the two skips mean opposite things to an
+	// operator: "this step never ran" vs "this step ran but was read-only".
+	ReadOnly bool
+
 	// SideEffectsUnknown marks a step that was dispatched but failed during
 	// the forward apply, so whether it left a partial side effect is
 	// undetermined. Its declared compensation is still attempted here, but
@@ -506,7 +515,7 @@ func (m *Manager) RollbackWithLedger(ctx context.Context, p *plan.Plan, execFn E
 				//     旧行为), so policy/wiring/dry-run skips keep their
 				//     pre-D-2 benign reading. Gap counting engages only
 				//     once real evidence (a ledger) is supplied.
-				if sr.NotExecuted || sr.AlreadyCompensated || (ledger == nil && sr.Skipped) {
+				if sr.NotExecuted || sr.AlreadyCompensated || sr.ReadOnly || (ledger == nil && sr.Skipped) {
 					continue
 				}
 				result.RequiredCompensations++
@@ -657,6 +666,22 @@ func (m *Manager) rollbackTarget(ctx context.Context, target string, steps []pla
 		}
 
 		unknown := ledger != nil && ledger.SideEffectsUnknown(target, ps.Name)
+
+		// Read-only step: it ran forward but changed nothing, so there is
+		// nothing to compensate. A benign skip with its own reason — it
+		// must NOT be read as a compensation gap just because it has no
+		// rollback spec (this is the D-7 auto-injected <module>.preflight
+		// EXPLAIN step).
+		if ps.ReadOnly {
+			tr.StepResults = append(tr.StepResults, StepRollbackResult{
+				OrigStepName:       ps.Name,
+				Skipped:            true,
+				ReadOnly:           true,
+				SkipReason:         "read-only step: no side effects to compensate",
+				SideEffectsUnknown: unknown,
+			})
+			continue
+		}
 
 		// No RollbackSpec: nothing to undo for this step. Because the step DID
 		// run, this is a compensation gap (not a benign skip): the verdict must

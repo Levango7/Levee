@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 修复（回滚：D-7 自动注入的只读 preflight 步骤不再误判为补偿缺口）
+
+- `v1.27.0-rc.4` 的 MySQL pilot demo 抓到真实回归：手动回滚在 schema undo 与 snapshot restore 都成功的情况下仍报 `rollback_incomplete`（`partial rollback: some undo steps failed`）。根因是 D-7 自动注入的 `<step>__levee_preflight`（`<module>.preflight` EXPLAIN，只读）作为普通 PlanStep 进入计划与回滚账本——它前向成功执行，回滚时因无 rollback spec 被记为 skipped，而 D-2 v2 的证据计数把「前向跑过但无补偿」的 skip 判为补偿缺口。`v1.27.0-rc.3` 没有该步骤故不受影响。
+- 修复：注入的 preflight 步骤携带 `ReadOnly`（`dsl.Step` → `plan.PlanStep` 透传）；回滚引擎对只读步骤记为良性 skip（`read-only step: no side effects to compensate`），与 `NotExecuted`/`AlreadyCompensated` 一样不计入补偿缺口，verdict 不再失败。回归钉：`internal/rollback` 只读步骤良性 skip 与纯只读计划两例、`internal/plan` 注入步骤 `ReadOnly` 断言。
+
 ### 文档（ADR-017：SQL 审核剩余缺口的严重度边界——已接受）
 
 - [`docs/adr/ADR-017-sqlreview-fail-semantics.md`](docs/adr/ADR-017-sqlreview-fail-semantics.md) **已接受（2026-12-25）**：issue #633 剩余的三项 SQL 审核缺口全部按推荐**保持现状**——MySQL ALTER/CREATE INDEX 保持 SR-08 warn、MySQL CTAS/LIKE 保持 SR-01 warn、INSERT 保持 SR-13 warn 且不新增 fail 级规则；**不引入 snapshot 上下文例外**（审核结论仍是纯 SQL 决定）。升 fail 的硬约束（plan 期与 snapshotter 的 fail 阻断、`TestSnapshotterSchemaUndoInPlace` 依赖）与重新评估触发条件留在 ADR。规则数仍 23、语料仍 56，不改行为。
