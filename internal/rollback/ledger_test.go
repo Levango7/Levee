@@ -192,6 +192,111 @@ func TestRollbackWithLedger_UnknownSideEffectsAreInformational(t *testing.T) {
 // gap that keeps Success false even though no command errored (Error nil).
 // Nothing completed → PartialRollback false (the closure maps this to
 // rollback_incomplete).
+// A read-only step that ran forward (the D-7 auto-injected
+// <module>.preflight EXPLAIN step) has no rollback spec by design: it
+// changed nothing, so its rollback skip is benign and must NOT be
+// counted as a compensation gap. Regression pin for the rc.4 MySQL
+// pilot drill, where the injected preflight step made an otherwise
+// clean rollback report rollback_incomplete.
+func TestRollbackWithLedger_ReadOnlyStepWithoutRollbackSpecIsBenign(t *testing.T) {
+	preflight := plan.PlanStep{
+		Name:     "apply-change__levee_preflight",
+		Module:   "mysql",
+		Action:   "preflight",
+		ReadOnly: true,
+	}
+	query := plan.PlanStep{
+		Name:   "apply-change",
+		Module: "mysql",
+		Action: "query",
+		Rollback: &dsl.RollbackSpec{
+			Strategy: "undo-action",
+			Steps: []dsl.Step{{
+				Name:   "undo-change",
+				Module: "mysql",
+				Action: "undo-query",
+			}},
+		},
+	}
+	p := &plan.Plan{
+		ID:           "plan-readonly",
+		WorkflowName: "readonly",
+		Batches: []plan.Batch{{
+			Index:   0,
+			Targets: []string{"h1"},
+			Steps:   []plan.PlanStep{preflight, query},
+		}},
+		TotalTargets: 1,
+	}
+	ledger := NewExecutionLedger()
+	ledger.MarkRan("h1", preflight.Name)
+	ledger.MarkRan("h1", query.Name)
+
+	rec := &d2Recorder{}
+	m := NewManager(WithWhitelistAll())
+	res := m.RollbackWithLedger(context.Background(), p, rec.exec, ledger)
+	require.NotNil(t, res)
+
+	// Only the query step's compensation is dispatched; the read-only
+	// preflight step has nothing to run.
+	assert.Equal(t, []string{"h1/undo-query"}, rec.calls)
+	assert.Equal(t, 1, res.RequiredCompensations)
+	assert.Equal(t, 1, res.CompletedCompensations)
+	assert.NoError(t, res.Error)
+	assert.True(t, res.Success)
+	assert.False(t, res.PartialRollback)
+
+	// The read-only skip is recorded with its own reason and flag,
+	// distinguishable from both "never ran" and "no rollback spec".
+	var ro *StepRollbackResult
+	for i := range res.BatchResults[0].TargetResults[0].StepResults {
+		sr := res.BatchResults[0].TargetResults[0].StepResults[i]
+		if sr.OrigStepName == preflight.Name {
+			ro = &sr
+			break
+		}
+	}
+	require.NotNil(t, ro, "read-only skip must be recorded")
+	assert.True(t, ro.Skipped)
+	assert.True(t, ro.ReadOnly)
+	assert.Equal(t, "read-only step: no side effects to compensate", ro.SkipReason)
+	assert.False(t, ro.NotExecuted)
+}
+
+// A plan whose only step is read-only: nothing to compensate at all,
+// and the rollback still reports a clean success.
+func TestRollbackWithLedger_ReadOnlyOnlyPlanSucceeds(t *testing.T) {
+	preflight := plan.PlanStep{
+		Name:     "inspect__levee_preflight",
+		Module:   "pg",
+		Action:   "preflight",
+		ReadOnly: true,
+	}
+	p := &plan.Plan{
+		ID:           "plan-readonly-only",
+		WorkflowName: "readonly-only",
+		Batches: []plan.Batch{{
+			Index:   0,
+			Targets: []string{"h1"},
+			Steps:   []plan.PlanStep{preflight},
+		}},
+		TotalTargets: 1,
+	}
+	ledger := NewExecutionLedger()
+	ledger.MarkRan("h1", preflight.Name)
+
+	rec := &d2Recorder{}
+	m := NewManager(WithWhitelistAll())
+	res := m.RollbackWithLedger(context.Background(), p, rec.exec, ledger)
+	require.NotNil(t, res)
+
+	assert.Empty(t, rec.calls)
+	assert.Equal(t, 0, res.RequiredCompensations)
+	assert.Equal(t, 0, res.CompletedCompensations)
+	assert.NoError(t, res.Error)
+	assert.True(t, res.Success)
+}
+
 func TestRollbackWithLedger_MissingCompensationIsGap(t *testing.T) {
 	p := newD2Plan([]string{"h1"}, false) // no rollback spec
 	ledger := NewExecutionLedger()

@@ -77,6 +77,7 @@ func injectMandatoryPreflight(steps []dsl.Step) ([]dsl.Step, error) {
 			Action:     "preflight",
 			Args:       args,
 			Idempotent: true,
+			ReadOnly:   true,
 		})
 		out = append(out, step)
 	}

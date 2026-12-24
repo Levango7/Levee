@@ -31,6 +31,7 @@ func TestGenerateInjectsMandatoryPreflightBeforeMySQLQuery(t *testing.T) {
 	assert.Equal(t, "update-orders__levee_preflight", pf.Name)
 	assert.Equal(t, "mysql", pf.Module)
 	assert.Equal(t, "preflight", pf.Action)
+	assert.True(t, pf.ReadOnly, "the injected preflight step is read-only: its rollback skip must be benign")
 	assert.Equal(t, []string{"orders"}, pf.Args["tables"])
 	assert.Equal(t, "app", pf.Args["database"])
 	_, hasPassword := pf.Args["password"]

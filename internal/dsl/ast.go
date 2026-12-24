@@ -211,6 +211,12 @@ type Step struct {
 	Irreversible   bool
 	RequiresReboot bool
 	DependsOn      []string
+
+	// ReadOnly marks a generated step that only inspects target state
+	// (the D-7 auto-injected <module>.preflight EXPLAIN step). A
+	// read-only step changes nothing, so a rollback has nothing to
+	// compensate for it: its skip is benign, not a compensation gap.
+	ReadOnly bool
 }
 
 // RollbackSpec declares the rollback plan. Strategy selects the rollback
