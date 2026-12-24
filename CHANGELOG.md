@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 文档（ADR-017：SQL 审核剩余缺口的严重度边界提案）
+
+- 新增 [`docs/adr/ADR-017-sqlreview-fail-semantics.md`](docs/adr/ADR-017-sqlreview-fail-semantics.md)：把 issue #633 剩余的三项 SQL 审核缺口（MySQL ALTER/CREATE INDEX 的 SR-08 warn、MySQL CTAS/LIKE 的 SR-01 warn、INSERT 无 fail 级规则）整理为待产品负责人拍板的决策提案；记录升 fail 的硬约束（plan 期与 snapshotter 的 fail 阻断、`TestSnapshotterSchemaUndoInPlace` 依赖），推荐保持 warn 并给出重新评估触发条件。规则数仍 23、语料仍 56，不改行为。
+
 ## [v1.27.0-rc.4] - 2026-12-23
 
 > **发布状态：未切版。** tag `v1.27.0-rc.4` 尚未推送；Helm chart 的 `appVersion` / `values.image.tag` 仍指向已存在的 `v1.27.0-rc.3`，等 tag 与 GHCR 镜像存在后再随收尾提交升档。本节共 **7** 个小节，覆盖 `v1.27.0-rc.3..7321277c`（20 个提交），并保留 rc.3 的 9 个小节与更早的全部代码。范围与验证见 [`docs/release-notes/v1.27.0-rc.4.md`](docs/release-notes/v1.27.0-rc.4.md)。
