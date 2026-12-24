@@ -6,7 +6,7 @@
 
 ## [v1.27.0-rc.4] - 2026-12-23
 
-> **发布状态：未切版。** tag `v1.27.0-rc.4` 尚未推送；Helm chart 的 `appVersion` / `values.image.tag` 仍指向已存在的 `v1.27.0-rc.3`，等 tag 与 GHCR 镜像存在后再随收尾提交升档。本节共 **7** 个小节，覆盖 `v1.27.0-rc.3..7321277c`（20 个提交），并保留 rc.3 的 9 个小节与更早的全部代码。范围与验证见 [`docs/release-notes/v1.27.0-rc.4.md`](docs/release-notes/v1.27.0-rc.4.md)。
+> **发布状态：预发布（release candidate）。** 用于受控试点/POC，不是 GA；tag `v1.27.0-rc.4` 已推送，Helm 默认值已由 rc.3 升至 rc.4。本节共 **7** 个小节，覆盖 `v1.27.0-rc.3..7321277c`（20 个提交），并保留 rc.3 的 9 个小节与更早的全部代码。范围与验证见 [`docs/release-notes/v1.27.0-rc.4.md`](docs/release-notes/v1.27.0-rc.4.md)。
 
 ### 修复（SQL 审核：MySQL `CREATE TABLE ... AS SELECT` / `LIKE` 的 SR-01 warning 点名形态）
 

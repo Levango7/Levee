@@ -1,6 +1,6 @@
 # LEVEE v1.27.0-rc 发布候选就绪清单
 
-**状态：当前发布候选为 v1.27.0-rc.3（2026-12-21 发布，预发布，非 GA），取代有已知 keyed 审计升级缺陷的 v1.27.0-rc.2（2026-12-20 发布）；v1.27.0-rc.1（2026-12-05）为历史候选。** 下列 §1/§2 的基线、提交数与开放 PR 数是**写 rc.1 清单时（打 tag 前）的快照**，不是当前 master 的读数；发布后回读见 §1a/§1b。
+**状态：当前发布候选为 v1.27.0-rc.4（2026-12-23 发布，预发布，非 GA），取代 v1.27.0-rc.3（2026-12-21）与其前有已知 keyed 审计升级缺陷的 v1.27.0-rc.2（2026-12-20）；v1.27.0-rc.1（2026-12-05）为历史候选。** 下列 §1/§2 的基线、提交数与开放 PR 数是**写 rc.1 清单时（打 tag 前）的快照**，不是当前 master 的读数；发布后回读见 §1a/§1b/§1c。
 本文件把“代码门禁已绿”和“可以对外交付”分开记账；它不替代 release notes，也不把未验证的外部环境写成已完成。
 
 - 候选代码基线（打 tag 前）：`origin/master` = `899fe2a8`（`fix(plugin): inherit host env in restart test`）
@@ -18,6 +18,12 @@
 - `v1.27.0-rc.3`（2026-12-21 03:58:40 +08:00）：tag 对象 `12471dc56db1` → 提交 `cae9a3cb`（单父，代码基线 `fac1daa8`）；`release.yml` run `50667541993` 三段 success；tag CI run `50667542023` success；资产 7 个；GHCR `manifests/v1.27.0-rc.3` **200**（`linux/amd64` + `linux/arm64`，对照组 `v1.27.99` 404）；Helm `appVersion`/`values.image.tag` 已升到 `1.27.0-rc.3`/`v1.27.0-rc.3`。
 - rc.3 真实升级演练（发布 tarball，keyed mode）：SQLite v1.26.1 schema v10→v17，旧 4 条裸 HMAC 行逐字未变，新审计带 epoch 且 0 未封；PostgreSQL v10→v16 同样旧行保留、0 未封；逐条证据见 `docs/release-notes/v1.27.0-rc.3.md` 与 `docs/xinchuang-vm-drill.md` §17。
 - rc.3 交付面验收（2026-12-21）：官方 `offline-baremetal-drill` run `50693405660` **success**（`v1.26.1` → `v1.27.0-rc.3`，`acceptance=PASS`：旧版/升级后 doctor=ok、healthz/UI=ok、配置与 `levee.env` hash 不变、sentinel 保留）；`deploy/pilot-mysql` 用 rc.3 发布 tarball 跑通 `run-a010505a82accf8b`（apply 后 `rollout_batch_columns=1 rows=2`、rollback 后 `0/2`、`rolled_back`、audit `Valid: true`、`PILOT_MYSQL_DEMO_PASS`；本机 3306 被其他容器占用，演练用临时 compose override 映到 13306，fixture 未改）。
+
+### §1c 2026-12-24 追加：v1.27.0-rc.4 回读
+
+- `v1.27.0-rc.4`（2026-12-24 01:20:20 +08:00 发布）：tag 对象 `8be58a131f…` → 提交 `3dd8b30e`（单父，代码基线 `7321277c` + README 指针提交）；tag push CI run `51366192096` 第 3 次 attempt **success**（`test (macos-latest)` 前两次被 GitHub hosted runner 容量取消，非代码失败）；`release.yml` run `51366192139` 三段 **success**；GitHub Release `isDraft=false`、`isPrerelease=true`、资产 **7** 个；GHCR `manifests/v1.27.0-rc.4` `docker manifest inspect` 可见 `linux/amd64` + `linux/arm64`（对照 tag `v1.27.0-rc.99` `manifest unknown`）；Helm `appVersion`/`values.image.tag` 已升到 `1.27.0-rc.4`/`v1.27.0-rc.4`。
+- rc.4 真实升级演练（发布 tarball，keyed mode）：SQLite v1.26.1 schema v10→v17、PostgreSQL v10→v16，两库旧 3 条裸 HMAC 行逐字未变、新 3 条带 epoch 且 0 未封，新 run（SQLite `run-38c99076d239d0bc` / PG `run-fca4463b788cede0`）均 `rolled_back`、audit `Valid: true`；逐条见 `docs/release-notes/v1.27.0-rc.4.md` 与 `docs/xinchuang-vm-drill.md` §19。
+- rc.4 交付面验收（2026-12-24）：官方 `offline-baremetal-drill` run `51606890919` **success / `acceptance=PASS`**（`v1.26.1` → `v1.27.0-rc.4`）。**rc.4 的 MySQL pilot demo 未在本轮复跑**（本机 Docker 被无关负载占满，compose 挂起后中止；不宣称跑过，见 §19 的诚实边界），待环境恢复后补跑。
 
 ## 1. 已经具备的代码门禁证据
 
