@@ -179,14 +179,25 @@ CREATE DATABASE levee_test;
 CREATE TABLE levee_test.events (id INT PRIMARY KEY, source VARCHAR(64) NOT NULL);
 INSERT INTO levee_test.events VALUES (1, 'old-primary');
 """)
+    def row_count(node: str) -> str:
+        # Tolerate the transient `Unknown database 'levee_test'` (mysql exits 1)
+        # that a fresh replica returns until CREATE DATABASE replicates: a
+        # single failed probe must retry, not abort the whole drill.
+        probe = subprocess.run(
+            ["docker", "exec", "-i", CONTAINERS[node], "mysql", "--no-defaults", "-N", "-B", "-uroot"],
+            shell=False, text=True, input="SELECT count(*) FROM levee_test.events",
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        return probe.stdout.strip() if probe.returncode == 0 else ""
+
     for node in ("db02", "db03"):
-        wait_for("initial row on " + node, lambda node=node: mysql(node, "SELECT count(*) FROM levee_test.events") == "1")
+        wait_for("initial row on " + node, lambda node=node: row_count(node) == "1")
 
     # Build a real relay backlog on the target. The candidate has the row, while
     # the target has retrieved but deliberately not applied it.
     mysql("db03", "STOP SLAVE SQL_THREAD")
     mysql("db01", "INSERT INTO levee_test.events VALUES (2, 'relay-backlog')")
-    wait_for("candidate relay coverage", lambda: mysql("db02", "SELECT count(*) FROM levee_test.events") == "2")
+    wait_for("candidate relay coverage", lambda: row_count("db02") == "2")
     drained = """SELECT GTID_SUBSET(
   (SELECT RECEIVED_TRANSACTION_SET FROM performance_schema.replication_connection_status WHERE CHANNEL_NAME = ''),
   @@GLOBAL.gtid_executed)"""

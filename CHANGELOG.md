@@ -21,6 +21,7 @@
 
 - CI `integration` 腿新增两步真 MySQL 证明：`scripts/replay_mysql_schema.py`（一次性 mysql:8.0 + sshd 容器，`-tags mysqlreplay` 的 schema snapshot/restore）与 `scripts/replay_mysql_replica.py`（三节点 GTID 副本改指向）。此前首销楔子（MySQL）只在开发机手工跑，CI 只有假后端单测。
 - 新增 fuzz 目标 `internal/dsl/fuzz_test.go`（`FuzzParseAndValidate`）与 `internal/sqlreview/fuzz_test.go`（`FuzzReview`、`FuzzReviewPostgres`），并在 ubuntu 测试腿各跑 20s fuzz smoke（种子在 `*_test.go`，不提交语料）；本地 10–12s 实跑无 panic。
+- 修复 `scripts/replay_mysql_replica.py` 的等待探针：副本尚未应用 `CREATE DATABASE` 时 `mysql` 以非零退出（`Unknown database 'levee_test'`），原探针把这次瞬态错误当作脚本失败中止（CI 冷启动首轮实测抓到，本机热 docker 未暴露）；改为探针容错重试。
 
 ### 文档（契约冻结 / GA 裁决复签 / 口径统一 / 漂移订正）
 
