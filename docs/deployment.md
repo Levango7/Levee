@@ -417,6 +417,8 @@ helm test levee                                               # 校验 /healthz
 | 8 | 审计链校验通过 | `levee audit verify` 全绿（audit 全局链 + 每 run 的 trace 链） |
 | 9 | Web UI 可达 | `curl -fsS http://127.0.0.1:8081/` 返回控制台 HTML；`curl -fsS http://127.0.0.1:8080/healthz` 返回 200，不能只验证后端进程存在 |
 | 10 | 审计链摘要口令 | **新部署：必须配 `LEVEE_AUDIT_HMAC_KEY`（≥16 字节，secret 注入）**——unkeyed 链只防意外损坏，不防有意改写（任何能写库的人都能重算整条链，见 §5.6）；**存量部署（此前 unkeyed）：不得临时加**——启用即断历史链（存量记录算不出原摘要，验链器还会把它读成"被篡改"），须先按 §5.6 走归档重开链流程 |
+| 11 | **授权矩阵已配置**（`permissions.yaml`），或明确接受「仅认证」的受控部署 | `levee authz status` 显示策略生效；未配置时启动 WARN 明说「任何已认证调用者可 apply / 改库存 / 读审计」（pentest F-0，见 `docs/pentest-deep-2026-11.md`） |
+| 12 | **TLS 终止**（直连 `--tls-cert/--tls-key`，或前置 ingress/sidecar 终结） | 无 TLS 时 bearer token 明文传输（启动 WARN 点名）；`--insecure` 仅用于隔离实验 |
 
 ## 附录：本地覆盖率联合口径（state sqlite+PG）
 
