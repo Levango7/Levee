@@ -81,6 +81,14 @@ async function send() {
 	const text = input.value.trim()
 	if (!text || !activeSessionID.value || loading.value) return
 	input.value = ''
+	await sendText(text)
+}
+
+// sendText posts one message and adopts the reply. Kept separate from send()
+// because the recommendation bridge sends a fixed word ("执行") from a button
+// rather than from the composer input.
+async function sendText(text: string) {
+	if (!text || !activeSessionID.value || loading.value) return
 	messages.value.push({ id: `local-${Date.now()}`, role: 'user', content: text, timestamp: new Date().toISOString() })
 	await scrollToBottom()
 	try {
@@ -103,6 +111,34 @@ async function send() {
 	} finally {
 		loading.value = false
 	}
+}
+
+function activeSessionState(): string {
+	return (findSession(activeSessionID.value)?.state ?? '').toLowerCase()
+}
+
+// A recommendation is waiting for the operator's decision: the session is in
+// `reviewing` and this message carries the recommendation id (the engine's
+// reviewReply attaches it to a `none` action, the pre-bridge approve message to
+// an `approve` action). Once the backend bridge (internal/conversation
+// change_bridge.go, 2026-09-26) has promoted the recommendation, a message
+// carries change_id instead — so that message links to the new change rather
+// than offering the button again.
+function confirmable(m: ConversationMessageDTO): boolean {
+	if (activeSessionState() !== 'reviewing') return false
+	const payload = m.action?.payload
+	return !!payload?.recommendation_id && !payload?.change_id
+}
+
+function changeIDOf(m: ConversationMessageDTO): string {
+	return m.action?.payload?.change_id ?? ''
+}
+
+// The bridge is the same message the operator would type by hand ("执行" in
+// `reviewing`); it never bypasses the governance chain — the backend creates a
+// draft change only (plan → approval → apply stay manual).
+function confirmRecommendation() {
+	void sendText('执行')
 }
 
 async function closeSession(id: string) {
@@ -221,6 +257,20 @@ refreshSessions()
 							<div class="msg__bubble">
 								{{ m.content }}
 								<span v-if="m.action" class="msg__action lv-mono">{{ m.action.type }}</span>
+								<div v-if="confirmable(m)" class="msg__bridge">
+									<el-button
+										type="primary"
+										size="small"
+										:loading="loading"
+										data-testid="promote-recommendation"
+										@click="confirmRecommendation"
+									>一键生成变更并提交审批</el-button>
+								</div>
+								<div v-else-if="changeIDOf(m)" class="msg__bridge">
+									<router-link :to="`/changes/${changeIDOf(m)}`" class="msg__link" data-testid="promoted-change-link">
+										查看变更 {{ changeIDOf(m) }}
+									</router-link>
+								</div>
 							</div>
 						</div>
 					</div>
@@ -441,6 +491,15 @@ refreshSessions()
 	border-radius: var(--lv-radius-sm);
 	background: rgba(0, 0, 0, 0.06);
 	font-size: var(--lv-text-xs);
+}
+
+.msg__bridge {
+	margin-top: var(--lv-space-2);
+}
+
+.msg__link {
+	font-size: var(--lv-text-sm);
+	text-decoration: underline;
 }
 
 /* ---------------------------------------------------------------- composer */

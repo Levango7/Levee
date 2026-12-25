@@ -55,6 +55,12 @@ type runExec struct {
 	mu      sync.Mutex
 	chans   map[string]channel.Channel
 	outputs map[string]stepOutput
+	// liveTargets caches the resolved target descriptor (with the expanded
+	// credential) built when the host's channel was dialled. Rebuilding it on
+	// every step called the credential KDF (Argon2id) per step for a value the
+	// already-connected channel never re-reads; credentials are run-scoped by
+	// design (design-engine-wiring R3).
+	liveTargets map[string]channel.Target
 }
 
 // newRunExec snapshots the inventory for one execution run. lease may be
@@ -71,11 +77,12 @@ func newRunExec(ctx context.Context, e *Engine, lease ExecutionLease) (*runExec,
 		}
 	}
 	return &runExec{
-		e:       e,
-		targets: byHost,
-		lease:   lease,
-		chans:   make(map[string]channel.Channel),
-		outputs: make(map[string]stepOutput),
+		e:           e,
+		targets:     byHost,
+		lease:       lease,
+		chans:       make(map[string]channel.Channel),
+		outputs:     make(map[string]stepOutput),
+		liveTargets: make(map[string]channel.Target),
 	}, nil
 }
 
@@ -221,11 +228,18 @@ func (r *runExec) bareTarget(host string) (channel.Target, error) {
 func (r *runExec) channelFor(ctx context.Context, host string) (channel.Channel, channel.Target, error) {
 	r.mu.Lock()
 	if ch, ok := r.chans[host]; ok && ch.IsConnected() {
+		if ct, cached := r.liveTargets[host]; cached {
+			r.mu.Unlock()
+			return ch, ct, nil
+		}
 		r.mu.Unlock()
 		ct, err := r.channelTarget(ctx, host)
 		if err != nil {
 			return nil, nil, err
 		}
+		r.mu.Lock()
+		r.liveTargets[host] = ct
+		r.mu.Unlock()
 		return ch, ct, nil
 	}
 	r.mu.Unlock()
@@ -265,6 +279,7 @@ func (r *runExec) channelFor(ctx context.Context, host string) (channel.Channel,
 		_ = stale.Close()
 	}
 	r.chans[host] = fresh
+	r.liveTargets[host] = ct
 	r.mu.Unlock()
 	return fresh, ct, nil
 }

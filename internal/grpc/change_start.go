@@ -96,7 +96,9 @@ func (s *ChangeService) StartChange(ctx context.Context, req *pb.StartChangeRequ
 		Message:     "execution accepted; reconnect with GetChange or WatchChange for the terminal verdict",
 	}
 	executionCtx := context.WithoutCancel(ctx)
+	s.asyncApply.Add(1)
 	go func() {
+		defer s.asyncApply.Done()
 		// Values (actor, tenant and auth metadata) survive WithoutCancel, while a
 		// client disconnect no longer cancels the execution it merely started.
 		_, execErr := s.executeApply(executionCtx, prepared)
@@ -105,6 +107,26 @@ func (s *ChangeService) StartChange(ctx context.Context, req *pb.StartChangeRequ
 		}
 	}()
 	return accepted, nil
+}
+
+// WaitAsyncApply blocks until every background execution started by
+// StartChange has settled, or until ctx ends. GracefulStop calls it after the
+// gRPC drain: without it, a shutdown right after an accepted StartChange exits
+// with the run still `running` and no process left to settle it (single-node
+// SQLite has no takeover loop to converge it afterwards, so the run would sit
+// in `running` forever and block locks/retries).
+func (s *ChangeService) WaitAsyncApply(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() {
+		s.asyncApply.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (s *ChangeService) startClaimedResponse(ctx context.Context, changeID, key, fingerprint string) (*pb.StartChangeResponse, error) {

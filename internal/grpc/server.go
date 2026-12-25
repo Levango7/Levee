@@ -551,6 +551,16 @@ func (s *Server) GracefulStop(ctx context.Context) error {
 
 	select {
 	case <-done:
+		// The gRPC drain only waits for RPC handlers; StartChange returns as
+		// soon as the run is claimed and executes in a background goroutine.
+		// Wait for those accepted executions to settle within the shutdown
+		// deadline too, so shutdown does not orphan a run in `running`.
+		if s.changeService != nil {
+			if werr := s.changeService.WaitAsyncApply(ctx); werr != nil {
+				log.Warn("grpc server graceful stop: accepted executions still running at deadline",
+					"error", werr)
+			}
+		}
 		s.mu.Lock()
 		ln := s.listener
 		s.started = false
