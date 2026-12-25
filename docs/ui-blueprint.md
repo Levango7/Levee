@@ -225,8 +225,9 @@ AI 对话   /conversation   ← 告警→诊断→建议→变更闭环
 告警/提问
   ↓ /conversation 诊断 → 建议 → 生成草稿（合法 LEVEELang）
   ↓ 用户"确认"
-  ↓ 「一键生成变更并提交审批」（后端桥已在 2026-09-26 落地：internal/conversation 草稿→变更桥；
-      Web 侧当前只展示建议动作标签，未接此按钮 —— 见 §6）
+  ↓ 「一键生成变更并提交审批」（后端桥 2026-09-26 落地：internal/conversation 草稿→变更桥；
+      Web 侧 2026-12-26 已接：ConversationView 在 reviewing 态按消息 action 的 recommendation_id
+      显示该按钮，点击发送与原手输等价的「执行」→ change_bridge 建 draft 变更；见 §6）
   ↓ 草稿 → CreateChange → PlanChange → 审批
   ↓ 批准 → ApplyChange → 门禁 → 回滚/完成
 ```
@@ -271,6 +272,6 @@ AI 对话   /conversation   ← 告警→诊断→建议→变更闭环
 | **`/m/approve/:id`、`/m/reject/:id`** | `MobileApprovalView`（481 行） | **蓝图未画**（§1 只列为独立链路） |
 | `/:pathMatch(.*)*` | `NotFoundView` | 未画 |
 
-**验证覆盖（当前真实状态）**：`browser-check` 4 腿（chrome/firefox × ubuntu/windows）覆盖 10 条主路由 + ticket 七段 + 空/失败/403 三档（仅 `/changes`）+ 双密度 + 768/1024/1280/1600 几何；**未覆盖** `/conversation`、`/login`、`/login/callback`、`/m/*`。前端单测 53 spec/401 用例，视图级用例多为源码正则守卫（**无组件 mount 测试**），无 a11y 自动检查、无视觉回归基线。
+**验证覆盖（当前真实状态）**：`browser-check` 4 腿（chrome/firefox × ubuntu/windows）覆盖 10 条主路由 + ticket 七段 + 空/失败/403 三档（仅 `/changes`）+ 双密度 + 768/1024/1280/1600 几何；**未覆盖** `/conversation`、`/login`、`/login/callback`、`/m/*`。前端单测 54 spec/411 用例（含 `ConversationView.spec.ts` 的推荐桥源码守卫），视图级用例多为源码正则守卫（**无组件 mount 测试**），无 a11y 自动检查、无视觉回归基线。
 
-**待办（与 GA 距离相关）**：① 蓝图补 ticket / 登录 / 移动审批三块线框；② Conversation 页接上后端「草稿→变更」桥（或明确只做诊断展示）；③ 关键页补浏览器断言与组件级测试；④ a11y 与视觉基线（可后置）。
+**待办（与 GA 距离相关）**：① 蓝图补 ticket / 登录 / 移动审批三块线框；~~② Conversation 页接上后端「草稿→变更」桥~~（**2026-12-26 已接**：reviewing 态按钮 + 提升后 `/changes/<id>` 链接）；③ 关键页补浏览器断言与组件级测试；④ a11y 与视觉基线（可后置）。
