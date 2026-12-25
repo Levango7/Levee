@@ -81,7 +81,14 @@
 | A-3 移动端推送 | APNs/FCM 凭据 + 原生 App 取 token | 代码已就绪；无真机证据 |
 | A-4 四环境安装演练 | 云账号或信创硬件 | **发布前至少补一个真实环境**；现有信创证据是 VM/WSL，不是裸机 |
 | A-5 租约锁生产浸泡 | 真实多节点部署 4–6 周 | C-1（Raft/租约方案）的输入；不能由单机替代 |
+| A-6 第三方渗透/安全测评 | 有资质机构采购与授权（现仅研发侧自测，不可用于投标） | 不影响 CI 门禁；影响受监管客户的采购与投标表述 |
+| A-7 生产 HA 验收窗口 | 真实生产 HA PostgreSQL + 凭据 + 变更窗口 | 在此前不承诺生产 HA 能力（实验室级官方 runbook 已备） |
+| A-8 国产库 preflight 取证镜像 | 金仓/DM8/openGauss 镜像 tar 或 registry | 国产库预检取证缺证据（代码路径已备） |
+| A-9 设计伙伴试点（0 家） | 2–3 家真实非生产环境 + 审批/审计角色 | `docs/ga-gate.md` 的 `PILOT` 必需项；GA 前必须闭合 |
+| A-10 信创密评/资质 | HSM/TLCP/SM2 等测评与采购 | 信创/等保类采购表述受限于缺项清单 |
 | D-2 运营层资产 | 真人录制/设计 | 签单最大缺口；脚本已交付，录像/品牌资产仍缺 |
+
+> **单一活账本**：上表与 `docs/blocked-items.md` 的 A 节（A-1…A-10）保持同源；新增/关闭阻塞项改 `blocked-items.md` 并同步此表；`docs/ga-gate.md` 的必需项为 `A-4`/`A-5`/`D-2`/`PILOT`。
 
 ## 4. 打 tag 前必须完成的动作（历史清单）
 
@@ -111,7 +118,7 @@
 
 **还不能做的：**直接宣布 v1.27.0 GA、把 Helm 默认值指向未存在的 tag、或用 CI 绿替代真实环境验收。
 
-## 7. GA 就绪裁决（2026-12-24，opencode 线）
+## 7. GA 就绪裁决（2026-12-24，opencode 线；被 §7b 取代）
 
 对 `v1.27.0-rc.4`（tag `8be58a13` → master tip `3dd8b30e`）做发布就绪验证，结论是**代码与门禁侧已具备 GA 条件**；GA 的发布动作（打 GA tag、翻转 prerelease、写 GA release notes / CHANGELOG）归发布线（zcode），本线不越线代做。
 
@@ -124,6 +131,13 @@
 | 开放 PR | 0 | 无在飞评审阻塞 |
 | Repro Probe | 连续 7 天绿 | 12-15～12-21 每日一轮 success；A/C 崩溃无复发 |
 
-**裁决：可以打 `v1.27.0` GA tag。** 前置动作（发布线）：① 把 `docs/release-notes/v1.27.0.md` GA 说明补齐后打 `v1.27.0`；② GitHub Release 置 `prerelease=false`；③ `CHANGELOG.md` 的 `[Unreleased]` 折成 `[v1.27.0]`（这三步归 zcode，本线不动）。
+**原裁决（针对 rc.4，已撤回）：可以打 `v1.27.0` GA tag。** 前置动作（发布线）：① 把 `docs/release-notes/v1.27.0.md` GA 说明补齐后打 `v1.27.0`；② GitHub Release 置 `prerelease=false`；③ `CHANGELOG.md` 的 `[Unreleased]` 折成 `[v1.27.0]`（这三步归 zcode，本线不动）。**撤回理由见 §7b：rc.4 不是可交付候选。**
 
 **仍不变的外部边界（按 §5）：** GA 是代码/门禁就绪，**不是**生产环境就绪。A-4/A-5 的信创/云裸机干净安装、D-2 等外部证据未补齐前，不对外宣称“通用商业交付”；试点验收指标通过后再评估。
+
+### §7b 2026-12-26 复签：以 v1.27.0-rc.5 为准
+
+- **§7 的 rc.4 裁决已撤回**：rc.4 发布后的 MySQL pilot demo 抓到回滚误判（`rollback_incomplete`，见 §1c 与 `docs/release-notes/v1.27.0-rc.4.md`），**rc.4 不是可交付候选**；基于它作出的「可以打 GA tag」不成立。rc.5 已修复并经发布二进制复验（§1d）。
+- **rc.5 代码/门禁侧结论与 §7 相同**：tag push CI `51789610224` success、`release.yml` run `51789610139` 三段 success、post-merge master CI `51811691981`（`84da9c7d`，26/26）success、SQLite/PG 升级演练与 offline drill `51798783391` + MySQL pilot `run-56cfc71e2f1bd5b0` 均通过——**代码与门禁侧具备 GA 条件**；GA 发布动作归发布线。
+- **GA 入口已是可执行命令**：`scripts/check_ga_gate.py` + `docs/ga-gate.md`（PR #667 合入）。它把「仓库侧前置（最新 tag、release notes、CHANGELOG 切版、Helm/README 指向、Release 非 prerelease、7 资产）」与「人签外部证据（A-4/A-5/D-2/PILOT 全部 closed 且带指针与日期）」分开判；当前对本仓**诚实红**（prerelease + 缺外部证据声明）。
+- **外部证据未闭合前不宣称 GA/通用商业交付**：A-4 云/信创裸机干净安装、A-5 多节点 4–6 周浸泡、D-2 运营层资产、设计伙伴试点指标（当前 0 家）——按 `docs/ga-gate.md` 的必需项逐条闭合后，GA 决策才由负责人签署。GA 是代码/门禁就绪，不是生产环境就绪。

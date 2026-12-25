@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 文档（契约冻结 / GA 裁决复签 / 口径统一 / 漂移订正）
+
+- **契约冻结**：`contracts/ai-change/v1` 由 `1.0.0-draft` 冻结为 `1.0.0`，`ADR-010` 状态改为 Accepted；`scripts/check_contract_examples.py` 接入 CI release-gate（安装固定版本 `jsonschema==4.26.0` / `referencing==0.37.0`），新增 `scripts/test_check_contract_examples.py`（正向 + 坏样例/坏摘要 fail-closed）。
+- **GA 结论复签**：`docs/release-candidate-v1.27.0.md` §7 的 rc.4「可以打 GA tag」裁决标为**已撤回**，新增 §7b 以 rc.5 复签（GA 入口＝`scripts/check_ga_gate.py`/`docs/ga-gate.md`；外部证据未闭合前不宣称 GA）；§3 补齐 A-6…A-10 并与 `blocked-items.md` 同源。
+- **阻塞清单**：`blocked-items.md` 新增 A-6 第三方渗透 / A-7 生产 HA 验收窗口 / A-8 国产库 preflight 镜像 / A-9 设计伙伴试点（0 家）/ A-10 信创密评资质；`scope-freeze.md` 登记 12-12 后未留痕提交（登记待复核，不追溯改判）。
+- **口径统一**：`docs/pilot-metrics.md` 新增 §7——本文件 §1–§4 四项为周报唯一算法口径（`check_pilot_metrics.py` 可检），并给出 ADR-011 §2.5 六项与 onboarding §6 八项的字段映射。
+- **漂移订正**：`leveelang-spec.md` 53/22→63/25 RPC；`ADR-011`/`product-positioning.md` SQL 规则数 20/22→23；`product-positioning.md` 更新 AI 实现状态；`gates.md` human gate 由「无 transport」订正为 `serve` 已装 `approval.GateApprover`；`a4-install-drill-checklist.md` 镜像 tag rc.4→rc.5；`ui-blueprint.md` 升 v1.0 并补 §6（已实现路由/蓝图未覆盖页/验证缺口）；`product-roadmap.md` 2026-12-02 身份结论标已被 ADR-011 取代；`project-status-2026-11.md` 标历史快照。
+
 ### 文档（GA 准入门）
 
 - 新增 `docs/ga-gate.md` 与 `scripts/check_ga_gate.py`（及 `scripts/test_check_ga_gate.py`）：把「可以打 v1.27.0 GA」落成一条可重复执行的命令。仓库侧前置条件（最新 tag、release notes、CHANGELOG 已切版、Helm/README 版本指向、GitHub Release 非 draft 且非 prerelease、资产 7）硬失败；外部证据（A-4 真实环境干净安装、A-5 多节点 4–6 周浸泡、D-2 运营层资产、设计伙伴试点指标）以 `--evidence` JSON 声明、每项 `closed` 带证据指针与日期，**缺声明即失败**——机器不替人决定外部事实。当前对本仓输出诚实红（`v1.27.0-rc.5` 仍是 prerelease、外部证据未闭合）。

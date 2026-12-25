@@ -1,6 +1,6 @@
 # A-4 最小安装演练前置检查表（Install Drill Checklist）
 
-状态：Proposed（演练准备材料；随首轮演练回读订正）
+状态：Proposed（演练准备材料；随首轮演练回读订正；2026-12-26 订正：镜像 tag 跟随当前候选 `v1.27.0-rc.5`，A-4 仍未执行）
 
 `docs/release-candidate-v1.27.0.md` §7 GA 就绪裁决留了一个外部缺口：**A-4 四环境安装演练**——现有信创证据是 VM/WSL2 用户态，不是云/裸机干净安装。本文件是演练的**前置检查表**：把"在可用环境完成一次 A-4 最小安装演练"拆成可勾选的步骤。它不替代演练本身，也不构成 A-4 证据；证据以演练记录（本表勾选 + 命令输出留档）为准。
 
@@ -12,7 +12,7 @@ chart 事实全部引自 `deploy/helm/levee/`（values.yaml / templates/）与 `
 | --- | --- | --- |
 | Kubernetes | ≥1.28 单节点（k3s/kind 均可） | 最小演练不要求多节点；A-5 租约锁浸泡才需要真实多节点 |
 | helm | ≥3.14（本地 `helm lint`/`template` 已验证可用） | chart 本身过 CI 的 helm-lint |
-| 镜像 tag | `v1.27.0-rc.4` | **必须是已发布的 git tag 名**——`scripts/check_release_versions.py` 门禁拒绝未发布 tag：release.yml 按 git tag 名发 ghcr 镜像，`helm install` 才拉得到 |
+| 镜像 tag | `v1.27.0-rc.5` | **必须是已发布的 git tag 名**——`scripts/check_release_versions.py` 门禁拒绝未发布 tag：release.yml 按 git tag 名发 ghcr 镜像，`helm install` 才拉得到 |
 | 网络 | 能拉 `ghcr.io/levango7/levee` | 私有环境需预先 mirror（见 §2 陷阱） |
 | 磁盘 | ≥10Gi 可用 | PVC 5Gi + 镜像 + 日志 |
 
@@ -22,7 +22,7 @@ chart 事实全部引自 `deploy/helm/levee/`（values.yaml / templates/）与 `
 
 | 键 | 默认 | 演练建议 | 依据 |
 | --- | --- | --- | --- |
-| `image.tag` | （chart 默认） | `v1.27.0-rc.4` | release-versions 门禁：tag 必须已发布 |
+| `image.tag` | （chart 默认） | `v1.27.0-rc.5` | release-versions 门禁：tag 必须已发布 |
 | `persistence.size` / `storageClass` | `5Gi` / `""` | 裸机/云环境**必须显式 storageClass**（空串吃集群默认，默认不存在则 Pending） | values.yaml `storage` 段 |
 | `auth.mode` | `single` | 保持 `single`；`auth.token` 或 `existingSecret` 二选一 | values.yaml 头注：mode=single + auth.token（或 existingSecret）+ 可选 ingress |
 | `chatops` 两处 `secret` | 占位 | 换随机长串（或留空禁用 chatops） | values.yaml `# secret: "<随机长串>"` |
@@ -38,12 +38,12 @@ chart 事实全部引自 `deploy/helm/levee/`（values.yaml / templates/）与 `
 ```sh
 helm lint deploy/helm/levee -f drill-values.yaml
 helm template levee deploy/helm/levee -f drill-values.yaml \
-  --set image.tag=v1.27.0-rc.4 > rendered.yaml
+  --set image.tag=v1.27.0-rc.5 > rendered.yaml
 grep -c "image: ghcr.io/levango7/levee" rendered.yaml   # 确认 tag 落位
 ```
 
 **陷阱**：
-- `helm template` 不校验镜像存在性——tag 写错只有 `helm install` 后 ImagePullBackOff 才暴露；先 `docker manifest inspect ghcr.io/levango7/levee:v1.27.0-rc.4` 确认镜像在仓库里。
+- `helm template` 不校验镜像存在性——tag 写错只有 `helm install` 后 ImagePullBackOff 才暴露；先 `docker manifest inspect ghcr.io/levango7/levee:v1.27.0-rc.5` 确认镜像在仓库里。
 - `storageClass: ""` 在某些云上是合法值（用默认 StorageClass），在裸机 k3s 上是"未设置"——渲染后 grep `storageClassName` 确认落了什么。
 - `existingSecret` 引用的 Secret 必须在安装**前** `kubectl apply`（chart 不会替你建外部 Secret）。
 

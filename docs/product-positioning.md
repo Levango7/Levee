@@ -128,7 +128,7 @@ AI 进入核心价值链，但不进入信任与执行权力的中心。标准�
 5. **失败语义**：模型不可用或证据不足时停留在建议状态，不创建 Change；既有审批、执行、回滚和审计不依赖模型可用性。
 6. **产品入口**：Change/告警详情是主界面，Conversation/ChatOps 是协作入口；展示必须区分机器事实、模型推断与模型自报置信度。
 
-完整契约、当前实现差距与验收指标见 [`ADR-009`](adr/ADR-009-ai-assisted-change-governance.md)。该 ADR 是目标决策，不把 `ChangeProposal`、`Resolution` 和候选策展流程描述为已经完成的代码。
+完整契约、当前实现差距与验收指标见 [`ADR-009`](adr/ADR-009-ai-assisted-change-governance.md)。该 ADR 是目标决策；截至 v1.27.0-rc.5，`ChangeProposal` 接收（`AcceptAIProposal`/`GetAIProposalAcceptance`、持久 outbox、Resolution 回传）与 `contracts/ai-change/v1` 1.0.0 契约已交付，候选策展/反馈学习按 `internal/recommend/feedback` 的 pending 候选路径落地；仍未宣称完成的是「AI 自动写正式知识」——该边界仍按 ADR-009 §3 禁止。
 
 ## 7. 本文档与 UI/代码的关系
 
@@ -136,4 +136,4 @@ AI 进入核心价值链，但不进入信任与执行权力的中心。标准�
 - **路线图**见 [`product-roadmap.md`](product-roadmap.md)——代码层/可视化层/交互层的下一步清单与依赖。
 - **术语**见 `leveelang-spec.md` 第 0 章（权威），并由 `internal/runstatus` + `internal/docgen` 在 CI 中钉住。
 - **状态词表**归 `internal/runstatus`；UI 与 REST 过滤一律以它为准。
-- **对外第一身份**于 2026-12-12 定位重启：由 v1.4 的「跨资产高危变更治理」改为「面向生产高危变更的执行与回滚控制面」（v1.5）。数据库（MySQL/PG）是首销楔子，跨资产是路线图；治理降为内建约束。决策、ICP、冻结清单与止损判据见 [`ADR-011`](adr/ADR-011-execution-control-plane-positioning.md)。SQL 审核能力本身未变（22 条规则、PG 方言审核、计划期门禁全部保留；2026-12-20 增补 SR-21），变的是对外叙事与下一批投入方向。
+- **对外第一身份**于 2026-12-12 定位重启：由 v1.4 的「跨资产高危变更治理」改为「面向生产高危变更的执行与回滚控制面」（v1.5）。数据库（MySQL/PG）是首销楔子，跨资产是路线图；治理降为内建约束。决策、ICP、冻结清单与止损判据见 [`ADR-011`](adr/ADR-011-execution-control-plane-positioning.md)。SQL 审核能力本身未变（23 条规则、PG 方言审核、计划期门禁全部保留；2026-12-20 增补 SR-21），变的是对外叙事与下一批投入方向。

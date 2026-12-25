@@ -161,3 +161,22 @@ dry-run 排除、链断 0 容忍、not_measured 不许填 0 冒充）。
 - **状态归并**：`rollback_incomplete` 在报告里计 Failed、在回滚成功率里计失败——两处都要说明。
 - **租户隔离**：demo/演练 run 必须过滤，否则把「演示成功率」写成「试点成功率」。
 - **审计归档**：`levee backup` 只覆盖数据库；`<data_dir>/audit-archive/audit-archive.jsonl` 需单独留存（见 `docs/deployment.md` §10），否则跨期复盘会缺证据。
+
+## 7. 与其他文档口径的对照（单一权威声明）
+
+仓库里存在三处与试点有关的指标清单，自 2026-12-26 起按以下映射统一，**不再各造定义**：
+
+- **本文件 §1–§4（四项）是周报数字的唯一口径**：MTTR、采纳率、回滚成功率、证据完整性；机器门禁 `scripts/check_pilot_metrics.py` 只检这四项的记分卡。
+- **`ADR-011` §2.5 的六项验收指标** 是决策层清单，逐项映射到下面字段：
+
+| ADR-011 §2.5 | 落到哪里 |
+| --- | --- |
+| 一次安全变更的端到端时长（发起→完成/回滚） | `design-partner-onboarding` §6 的 `change_duration`（**不是 MTTR**：MTTR 只统计失败且已回滚的 run） |
+| 回滚成功率与回滚证据完整率 | 本文件 §3 回滚成功率 + §4 证据完整性；逐 run 细项见 onboarding 的 `rollback_success` / `rollback_evidence_complete` |
+| 审计导出一次通过率 | onboarding `audit_export_pass` |
+| 被拒绝的未审批执行次数 | onboarding `unapproved_execution_blocked`（execution pin/审批绑定拦截） |
+| 安装到首个成功变更的时长 | onboarding `time_to_first_change` |
+| 试点转付费/续费意向 | onboarding `paid_pilot_intent` |
+
+- **`design-partner-onboarding` §6 的八项**是 ADR-011 六项的字段化记录表（字段名见上表）；`can_explain_three_points` 是复盘访谈的定性项，不入数字口径。
+- 冲突处理：数字对不上时以本文件 §1–§4 的算法为准，并回到 `check_pilot_metrics.py` 的报错项逐条核对；ADR-011 / onboarding 的文字只作决策与字段名引用，不改算法。
