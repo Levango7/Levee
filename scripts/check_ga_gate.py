@@ -114,18 +114,24 @@ def read_readme_version() -> str:
 
 
 def github_release(tag: str) -> dict:
-    out = _run(
-        [
-            "gh",
-            "api",
-            f"repos/Levango7/Levee/releases/tags/{tag}",
-            "--jq",
-            "{draft: .draft, prerelease: .prerelease, assets: (.assets|length)}",
-        ]
-    )
-    if not out:
-        return {}
-    return json.loads(out)
+    """Release facts, retried once (transient API 404s happen in CI)."""
+    for _ in range(2):
+        out = _run(
+            [
+                "gh",
+                "api",
+                f"repos/Levango7/Levee/releases/tags/{tag}",
+                "--jq",
+                "{draft: .draft, prerelease: .prerelease, assets: (.assets|length)}",
+            ]
+        )
+        if out:
+            try:
+                return json.loads(out)
+            except json.JSONDecodeError:
+                pass
+        _run(["sleep", "2"])
+    return {}
 
 
 def validate_evidence(data: object) -> list[str]:
