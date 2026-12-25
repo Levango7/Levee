@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [v1.27.0-rc.5] - 2026-12-25
+
+> **发布状态：未切版。** tag `v1.27.0-rc.5` 尚未推送；Helm chart 的 `appVersion` / `values.image.tag` 仍指向已存在的 `v1.27.0-rc.4`，等 tag 与 GHCR 镜像存在后再随收尾提交升档。本节共 **3** 个小节，覆盖 `v1.27.0-rc.4..68cabbb4`（9 个提交），并保留 rc.4 的 7 个小节与更早的全部代码。范围与验证见 [`docs/release-notes/v1.27.0-rc.5.md`](docs/release-notes/v1.27.0-rc.5.md)。
+
 ### 修复（回滚：D-7 自动注入的只读 preflight 步骤不再误判为补偿缺口）
 
 - `v1.27.0-rc.4` 的 MySQL pilot demo 抓到真实回归：手动回滚在 schema undo 与 snapshot restore 都成功的情况下仍报 `rollback_incomplete`（`partial rollback: some undo steps failed`）。根因是 D-7 自动注入的 `<step>__levee_preflight`（`<module>.preflight` EXPLAIN，只读）作为普通 PlanStep 进入计划与回滚账本——它前向成功执行，回滚时因无 rollback spec 被记为 skipped，而 D-2 v2 的证据计数把「前向跑过但无补偿」的 skip 判为补偿缺口。`v1.27.0-rc.3` 没有该步骤故不受影响。
@@ -12,6 +16,12 @@
 ### 文档（ADR-017：SQL 审核剩余缺口的严重度边界——已接受）
 
 - [`docs/adr/ADR-017-sqlreview-fail-semantics.md`](docs/adr/ADR-017-sqlreview-fail-semantics.md) **已接受（2026-12-25）**：issue #633 剩余的三项 SQL 审核缺口全部按推荐**保持现状**——MySQL ALTER/CREATE INDEX 保持 SR-08 warn、MySQL CTAS/LIKE 保持 SR-01 warn、INSERT 保持 SR-13 warn 且不新增 fail 级规则；**不引入 snapshot 上下文例外**（审核结论仍是纯 SQL 决定）。升 fail 的硬约束（plan 期与 snapshotter 的 fail 阻断、`TestSnapshotterSchemaUndoInPlace` 依赖）与重新评估触发条件留在 ADR。规则数仍 23、语料仍 56，不改行为。
+
+### 文档（rc.4 收尾、试点验收指标与 A-4 最小安装清单）
+
+- `docs/release-notes/v1.27.0-rc.4.md` 回填 rc.4 切版证据（tag/Release/GHCR/升级演练）并**如实记录 rc.4 MySQL pilot 失败与根因**；Helm 默认值由 rc.3 升至 rc.4。
+- `docs/pilot-metrics.md` 定义 v1.27 试点验收指标（MTTR、采纳率、回滚成功率、证据完整性）；`docs/a4-install-drill-checklist.md` 补 A-4 最小安装演练清单。
+- opencode 线对 rc.4 的 GA 就绪裁决（代码/门禁侧具备 GA 条件；GA 发布动作归发布线）已记录在 `docs/release-candidate-v1.27.0.md` §7。
 
 ## [v1.27.0-rc.4] - 2026-12-23
 
