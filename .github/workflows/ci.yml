@@ -359,6 +359,18 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: go test -bench=. -benchtime=1x -run '^$' ./... -timeout 300s
 
+      # Fuzz smoke: the seed corpora already run under ordinary `go test`, but
+      # a short real fuzz window catches panics on generated inputs. The three
+      # parsers that consume operator input (LEVEELang YAML, MySQL SQL,
+      # PostgreSQL SQL) each get 20s; a failure writes a crasher to testdata and
+      # reddens the step. No corpus is committed — seeds live in the *_test.go.
+      - name: fuzz smoke (dsl + sqlreview, 20s each)
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          go test -run '^$' -fuzz '^FuzzParseAndValidate$' -fuzztime 20s ./internal/dsl/
+          go test -run '^$' -fuzz '^FuzzReview$' -fuzztime 20s ./internal/sqlreview/
+          go test -run '^$' -fuzz '^FuzzReviewPostgres$' -fuzztime 20s ./internal/sqlreview/
+
       # ---------------------------------------------------------------------
       # Evidence for the windows crash the ledger tracks (`internal/calendar`,
       # `exit status 0xc0000005`).
@@ -484,6 +496,19 @@ jobs:
       # kept as a separate step anyway so a drill failure is attributable.
       - name: go test (postgres backup restore drill)
         run: go test -race ./internal/backup/... -count=1 -timeout 600s
+
+      # MySQL real-server proofs. The unit matrix has no MySQL server, so the
+      # mysql modules (schema snapshot/restore/undo, replica_switch) used to be
+      # exercised against fakes in CI — the first-sale wedge's own engine only
+      # ran on a developer box. Both scripts bring up disposable mysql:8.0
+      # containers (schema: one sshd+mysqld container; replica: three nodes in
+      # a private bridge network, no DB port published) and run the
+      # -tags mysqlreplay tests. GitHub-hosted ubuntu runners ship Docker and
+      # the scripts are self-cleaning (container/network/keys removed on exit).
+      - name: mysql real-server replay (schema snapshot/restore)
+        run: python3 scripts/replay_mysql_schema.py
+      - name: mysql real-server replay (three-node replica switch)
+        run: python3 scripts/replay_mysql_replica.py
 
   # ---------------------------------------------------------------------------
   # proto: regenerate the Go protobuf bindings with the pinned protoc
