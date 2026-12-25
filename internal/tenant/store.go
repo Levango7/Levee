@@ -51,6 +51,7 @@ var _ state.Store = (*TenantStore)(nil)
 var _ state.ChangeIdempotencyStore = (*TenantStore)(nil)
 var _ state.ProposalAcceptanceStore = (*TenantStore)(nil)
 var _ state.AIProposalManifestStore = (*TenantStore)(nil)
+var _ state.ChangeResolutionOutboxStore = (*TenantStore)(nil)
 
 // NewTenantStore wraps base with tenant enforcement. A nil resolver is treated
 // as disabled (single-tenant), which keeps a partially constructed server from
@@ -572,6 +573,118 @@ func (s *TenantStore) ListAIProposalManifestsForChange(ctx context.Context, tena
 		return nil, ErrCrossTenantAccess
 	}
 	return base.ListAIProposalManifestsForChange(ctx, tid, changeID)
+}
+
+// --- ChangeResolution outbox (LEV-RES-P0-01) ---------------------------------
+//
+// The outbox is an optional store capability, and ChangeService discovers it by
+// type assertion on the serving store. In multi-tenant mode that store is this
+// decorator, so without the forwards below the assertion fails, every terminal
+// AI-proposed change silently falls back to inline delivery and the crash-
+// recovery sweep never sees a row. Get/Mark* stay tenant-scoped and refuse a
+// mismatched tenant argument; PendingChangeResolutions is the one cross-tenant
+// read (the state contract says so: it is the in-process delivery sweep's
+// internal channel, not a tenant API path), so like the lock table it is
+// deliberately platform-scoped.
+
+func (s *TenantStore) changeResolutionOutbox() (state.ChangeResolutionOutboxStore, error) {
+	if err := s.notReady(); err != nil {
+		return nil, err
+	}
+	base, ok := s.base.(state.ChangeResolutionOutboxStore)
+	if !ok {
+		return nil, fmt.Errorf("tenant: base store does not support change resolution outbox")
+	}
+	return base, nil
+}
+
+func (s *TenantStore) EnqueueChangeResolution(ctx context.Context, rec *state.ChangeResolutionOutboxRecord) error {
+	if rec == nil {
+		return fmt.Errorf("tenant: nil change resolution outbox record")
+	}
+	_, tid, err := s.scope(ctx)
+	if err != nil {
+		return err
+	}
+	if rec.TenantID != "" && rec.TenantID != tid {
+		return ErrCrossTenantAccess
+	}
+	rec.TenantID = tid
+	base, err := s.changeResolutionOutbox()
+	if err != nil {
+		return err
+	}
+	return base.EnqueueChangeResolution(ctx, rec)
+}
+
+func (s *TenantStore) GetChangeResolution(ctx context.Context, tenantID, idempotencyKey string) (*state.ChangeResolutionOutboxRecord, error) {
+	_, tid, err := s.scope(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if tenantID != "" && tenantID != tid {
+		return nil, ErrCrossTenantAccess
+	}
+	base, err := s.changeResolutionOutbox()
+	if err != nil {
+		return nil, err
+	}
+	return base.GetChangeResolution(ctx, tid, idempotencyKey)
+}
+
+// PendingChangeResolutions is platform-scoped on purpose (see the section
+// comment): the sweep walks every tenant's due rows without a request tenant.
+func (s *TenantStore) PendingChangeResolutions(ctx context.Context, limit int) ([]*state.ChangeResolutionOutboxRecord, error) {
+	base, err := s.changeResolutionOutbox()
+	if err != nil {
+		return nil, err
+	}
+	return base.PendingChangeResolutions(ctx, limit)
+}
+
+func (s *TenantStore) MarkChangeResolutionDelivered(ctx context.Context, tenantID, idempotencyKey string, at time.Time) (bool, error) {
+	_, tid, err := s.scope(ctx)
+	if err != nil {
+		return false, err
+	}
+	if tenantID != "" && tenantID != tid {
+		return false, ErrCrossTenantAccess
+	}
+	base, err := s.changeResolutionOutbox()
+	if err != nil {
+		return false, err
+	}
+	return base.MarkChangeResolutionDelivered(ctx, tid, idempotencyKey, at)
+}
+
+func (s *TenantStore) MarkChangeResolutionFailed(ctx context.Context, tenantID, idempotencyKey, lastErr string, next time.Time) (bool, error) {
+	_, tid, err := s.scope(ctx)
+	if err != nil {
+		return false, err
+	}
+	if tenantID != "" && tenantID != tid {
+		return false, ErrCrossTenantAccess
+	}
+	base, err := s.changeResolutionOutbox()
+	if err != nil {
+		return false, err
+	}
+	return base.MarkChangeResolutionFailed(ctx, tid, idempotencyKey, lastErr, next)
+}
+
+func (s *TenantStore) MarkChangeResolutionUnsupported(ctx context.Context, tenantID, idempotencyKey string, at time.Time) (bool, error) {
+	_, tid, err := s.scope(ctx)
+	if err != nil {
+		return false, err
+	}
+	if tenantID != "" && tenantID != tid {
+		return false, ErrCrossTenantAccess
+	}
+	base, err := s.changeResolutionOutbox()
+	if err != nil {
+		return false, err
+	}
+	return base.MarkChangeResolutionUnsupported(ctx, tid, idempotencyKey, at)
 }
 
 func (s *TenantStore) DeleteRun(ctx context.Context, id string) error {

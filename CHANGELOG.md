@@ -10,6 +10,13 @@
 - **`StartChange` 的后台执行纳入停机等待（`internal/grpc`）**：`ChangeService` 用 `asyncApply` WaitGroup 跟踪异步 apply，`Server.GracefulStop` 在 gRPC drain 后调用 `WaitAsyncApply(ctx)` 等待其在停机预算内收敛（超时打 WARN），不再出现「已接受执行但进程退出 → run 卡在 running」的孤儿态（单机 SQLite 无接管循环可收敛）。测试 `internal/grpc/change_start_drain_test.go`。
 - **对话页接上「一键生成变更并提交审批」**：`ConversationView.vue` 在会话 `reviewing` 状态且消息 action 带 `recommendation_id` 时展示按钮（发送与原手输等价的「执行」走现有 `sendMessage` 端点，后端 `change_bridge` 创建 draft 变更）；已提升的消息按 `change_id` 渲染为到 `/changes/<id>` 的链接。新增 `web/src/views/ConversationView.spec.ts` 源码守卫；`internal/web/dist` 重建（web 测试 54 文件/411 用例）。
 - **文档**：`cli-reference` 第 20 章订正 `agent start` 的「master 按能力调度任务」假陈述（任务通道未实现、`--master` 被忽略，与本章开头实现边界一致）；`CONTRIBUTING` §5.5 记录仓库设置落地状态（禁用 merge-commit/squash、master `required_linear_history=true`、`v*` tag 保护 ruleset `protect-release-tags`）。
+### 修复（serve 装配：outbox 能力被装饰器吞掉、多租户后台循环缺 tenant ctx）
+
+- `RunEventStore` 与 `TenantStore` 显式转发 `state.ChangeResolutionOutboxStore`（`internal/wiring/runeventstore.go`、`internal/tenant/store.go`）：serving store 永远是这两层装饰器，此前 `ChangeService` 的类型断言恒失败 → 终态 ChangeResolution 永远退回内联直投、`SweepResolutionOutbox` 恒返回 0（#578 的耐久性保证在生产被旁路）。租户语义保持 fail-closed：Enqueue/Get/Mark* 按租户作用域判定，`PendingChangeResolutions` 按接口契约是跨租户 sweep 内部通道（平台级）。
+- `ChangeService.SweepResolutionOutbox` 改经 `state.Underlying(s.store)` 取底层 store（与 takeover/dispatch 等后台循环同规则）：多租户下 sweep 无请求租户，走租户外壳会 fail-closed。
+- 后台循环改用非租户 store（`runEvents`）：approval expiry sweeper、audit retention sweeper、feedback learner 的 auditStore；`announceApprovalExpiry` 写 trace 时从所属 run 补 `TenantID`。此前 `tenant.enabled=true` 时三者每个 tick 都会因 `ErrTenantNotFound` 静默失效。
+- `grpcChangeExecutor`（dispatch worker）按 run 的 `TenantID` 作用域执行 `ApplyChange`/`RetryChange`：worker 无请求租户上下文，多租户下此前直接 `ErrTenantNotFound` 失败。
+- 测试：`internal/wiring/runeventstore_outbox_test.go`（RunEventStore 与 TenantStore+RunEventStore 组合的 outbox 转发 / 跨租户拒绝）、`internal/grpc/resolution_outbox_tenant_test.go`（多租户 wrappers 下 sweep 仍能补投并终态化）。
 
 ### 文档（契约冻结 / GA 裁决复签 / 口径统一 / 漂移订正）
 

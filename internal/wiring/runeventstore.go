@@ -154,6 +154,71 @@ func (s *RunEventStore) ListAIProposalManifestsForChange(ctx context.Context, te
 
 var _ state.AIProposalManifestStore = (*RunEventStore)(nil)
 
+// changeResolutionOutbox forwards the optional durable ChangeResolution outbox
+// capability to the wrapped store. Without these explicit forwards this
+// decorator hides the capability from ChangeService's type assertion: every
+// terminal AI-proposed change silently falls back to inline delivery (losing
+// the durability guarantee #578 built) and SweepResolutionOutbox returns 0 —
+// a gap no unit test using a raw store can see. The serve path always wraps
+// the store in this decorator.
+func (s *RunEventStore) changeResolutionOutbox() (state.ChangeResolutionOutboxStore, error) {
+	base, ok := s.Store.(state.ChangeResolutionOutboxStore)
+	if !ok {
+		return nil, errors.New("wiring: wrapped store does not support change resolution outbox")
+	}
+	return base, nil
+}
+
+func (s *RunEventStore) EnqueueChangeResolution(ctx context.Context, rec *state.ChangeResolutionOutboxRecord) error {
+	base, err := s.changeResolutionOutbox()
+	if err != nil {
+		return err
+	}
+	return base.EnqueueChangeResolution(ctx, rec)
+}
+
+func (s *RunEventStore) GetChangeResolution(ctx context.Context, tenantID, idempotencyKey string) (*state.ChangeResolutionOutboxRecord, error) {
+	base, err := s.changeResolutionOutbox()
+	if err != nil {
+		return nil, err
+	}
+	return base.GetChangeResolution(ctx, tenantID, idempotencyKey)
+}
+
+func (s *RunEventStore) PendingChangeResolutions(ctx context.Context, limit int) ([]*state.ChangeResolutionOutboxRecord, error) {
+	base, err := s.changeResolutionOutbox()
+	if err != nil {
+		return nil, err
+	}
+	return base.PendingChangeResolutions(ctx, limit)
+}
+
+func (s *RunEventStore) MarkChangeResolutionDelivered(ctx context.Context, tenantID, idempotencyKey string, at time.Time) (bool, error) {
+	base, err := s.changeResolutionOutbox()
+	if err != nil {
+		return false, err
+	}
+	return base.MarkChangeResolutionDelivered(ctx, tenantID, idempotencyKey, at)
+}
+
+func (s *RunEventStore) MarkChangeResolutionFailed(ctx context.Context, tenantID, idempotencyKey, lastErr string, next time.Time) (bool, error) {
+	base, err := s.changeResolutionOutbox()
+	if err != nil {
+		return false, err
+	}
+	return base.MarkChangeResolutionFailed(ctx, tenantID, idempotencyKey, lastErr, next)
+}
+
+func (s *RunEventStore) MarkChangeResolutionUnsupported(ctx context.Context, tenantID, idempotencyKey string, at time.Time) (bool, error) {
+	base, err := s.changeResolutionOutbox()
+	if err != nil {
+		return false, err
+	}
+	return base.MarkChangeResolutionUnsupported(ctx, tenantID, idempotencyKey, at)
+}
+
+var _ state.ChangeResolutionOutboxStore = (*RunEventStore)(nil)
+
 // SetSink installs (or replaces) the transition sink. Safe to call at any
 // time; serve sets it during startup, before the listeners open, so no
 // transition can race the installation.

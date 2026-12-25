@@ -10,6 +10,7 @@ import (
 	"github.com/nexus/levee/internal/plan"
 	"github.com/nexus/levee/internal/runstatus"
 	"github.com/nexus/levee/internal/state"
+	"github.com/nexus/levee/internal/tenant"
 )
 
 // grpcChangeExecutor adapts the in-process gRPC ChangeService to the
@@ -44,10 +45,23 @@ func (e *grpcChangeExecutor) Execute(ctx context.Context, runID string) (string,
 	// Cluster v2: check if the run was previously interrupted. If so, resume
 	// via RetryChange (which uses the engine's resumable batch-skipping path)
 	// instead of re-applying the whole plan from scratch.
+	//
+	// Tenant note: the dispatch worker is a background loop with no request
+	// context. When tenant.enabled is on, the serving ChangeService (svc) holds
+	// the tenant-enforcing store, whose Resolver fails closed without a tenant
+	// in ctx — ApplyChange/RetryChange would fail with ErrTenantNotFound before
+	// executing a single step. The worker therefore scopes each execution to the
+	// run's own tenant, read from the raw store it already holds (the same rule
+	// the other background loops follow).
 	if e.store != nil {
 		run, err := e.store.GetRun(ctx, runID)
 		if err != nil {
 			return "", err
+		}
+		if run != nil && run.TenantID != "" {
+			if _, terr := tenant.TenantFromContext(ctx); terr != nil {
+				ctx = tenant.ContextWithTenant(ctx, run.TenantID)
+			}
 		}
 		if run != nil && run.Status == runstatus.StatusInterrupted {
 			var stored plan.Plan
