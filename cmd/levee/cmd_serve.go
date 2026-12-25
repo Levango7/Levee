@@ -294,6 +294,25 @@ func runServe(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer func() { _ = store.Close() }()
+
+	// 启动即校验审计哈希链: CLI 的 levee audit verify 靠人手动触发, 链被
+	// 篡改时没有人跑命令就永远不会被发现。异步执行不挡启动; 只报不拦,
+	// 与 audit.Record 的非致命语义一致(见 audit_chain_check.go)。
+	go func() {
+		sum, cerr := verifyAllAuditChains(ctx, store)
+		switch {
+		case cerr != nil:
+			log.Error("audit chain startup check failed", "error", cerr)
+		case len(sum.Broken) > 0 || len(sum.VerifyErr) > 0:
+			log.Error("audit hash chain TAMPERED or unreadable",
+				"runs", sum.TotalRuns, "verified", sum.Verified,
+				"broken_runs", sum.Broken, "verify_errors", sum.VerifyErr)
+		default:
+			log.Info("audit hash chain intact",
+				"runs", sum.TotalRuns, "verified", sum.Verified,
+				"runs_without_traces", sum.NoTraces)
+		}
+	}()
 	if clusterMgr != nil {
 		defer func() {
 			stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
