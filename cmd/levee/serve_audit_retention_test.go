@@ -32,8 +32,8 @@ func TestServeStartsRetentionSweeper(t *testing.T) {
 	src := serveAssemblySource(t)
 	text := src
 
-	require.Greater(t, strings.Index(text, "audit.NewRetentionSweeper(store,"), -1,
-		"serve must construct the audit retention sweeper")
+	require.Greater(t, strings.Index(text, "audit.NewRetentionSweeper(runEvents,"), -1,
+		"serve must construct the audit retention sweeper over the non-tenant store")
 	require.Greater(t, strings.Index(text, "cfg.Audit.RetentionDays"), -1,
 		"serve must feed audit.retention_days into the sweeper")
 	require.Greater(t, strings.Index(text, "cfg.Audit.RetentionSweepInterval"), -1,

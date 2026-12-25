@@ -482,12 +482,20 @@ func announceApprovalExpiry(ctx context.Context, store state.Store, chatOps *cha
 	if itsm != nil {
 		itsm.OnApprovalExpired(a)
 	}
+	// The sweeper writes through the non-tenant store; carry the owning tenant
+	// so a tenant-scoped trace listing still sees the expiry row. The domain
+	// Approval does not carry TenantID, so read it from the run it belongs to.
+	tenantID := ""
+	if run, err := store.GetRun(ctx, a.RunID); err == nil && run != nil {
+		tenantID = run.TenantID
+	}
 	if err := store.CreateTrace(ctx, &state.Trace{
 		ID:        newID("trc-"),
 		RunID:     a.RunID,
 		Event:     "approval_expired",
 		Actor:     "approval-sweeper",
 		Timestamp: time.Now().UTC(),
+		TenantID:  tenantID,
 	}); err != nil {
 		log.Warn("approval expiry: trace write failed", "approval_id", a.ID, "error", err)
 	}
@@ -750,10 +758,18 @@ func buildServeServices(ctx context.Context, store state.Store, runEvents *wirin
 	// Runs regardless of chatops: expiry is governance, the card is a
 	// courtesy. The interval comes from approval.expiry_sweep_interval
 	// (<= 0 disables the sweep entirely, documented in the config).
-	expirySweeper := approval.NewExpirySweeper(approvalSvc, cfg.Approval.ExpirySweepInterval,
+	//
+	// Tenant note: the sweep is a trusted cross-tenant background loop with no
+	// request tenant. The serving store (store) is tenant-wrapped when
+	// tenant.enabled is on, and its Resolver fails closed without a request
+	// tenant — a sweeper over it fails every tick and expires nothing. Like the
+	// takeover/dispatch loops, background work runs over runEvents (the funnel,
+	// NOT the tenancy wrapper).
+	sweepApprovalSvc := approval.NewService(newApprovalStoreAdapter(runEvents))
+	expirySweeper := approval.NewExpirySweeper(sweepApprovalSvc, cfg.Approval.ExpirySweepInterval,
 		func(ctx context.Context, expired []approval.Approval) {
 			for _, a := range expired {
-				announceApprovalExpiry(ctx, store, chatOpsBridge, jiraBridge, &a)
+				announceApprovalExpiry(ctx, runEvents, chatOpsBridge, jiraBridge, &a)
 			}
 		})
 	go expirySweeper.Run(ctx)
@@ -766,8 +782,10 @@ func buildServeServices(ctx context.Context, store state.Store, runEvents *wirin
 	// and hash-chained, and the tender's M-02 requirement is a
 	// retention FLOOR (>= 6 months) that retaining every row
 	// satisfies. The interval comes from audit.retention_sweep_interval
-	// (<= 0 disables the sweep entirely).
-	retentionSweeper := audit.NewRetentionSweeper(store,
+	// (<= 0 disables the sweep entirely). Same tenant rule as above: the
+	// retention window is a platform policy across every tenant, so it runs
+	// over the non-tenant store.
+	retentionSweeper := audit.NewRetentionSweeper(runEvents,
 		filepath.Join(cfg.Server.DataDir, "audit-archive", "audit-archive.jsonl"),
 		cfg.Audit.RetentionDays, cfg.Audit.RetentionSweepInterval)
 	go retentionSweeper.Run(ctx)
@@ -942,7 +960,7 @@ func buildServeServices(ctx context.Context, store state.Store, runEvents *wirin
 	// ai.llm section is enabled. Split out of this function (whose cyclomatic
 	// complexity sits at the lint budget) — see installServeDiagnosisReasoner.
 	installServeDiagnosisReasoner(diagSvc, cfg)
-	kb, feedbackLearner := buildServeKnowledgeBase(cfg, store, changeSvc)
+	kb, feedbackLearner := buildServeKnowledgeBase(cfg, runEvents, changeSvc)
 	convEngine, convErr := newServeConvEngine(cfg, changeSvc, kb, diagEngine, alertSvc, diagSvc)
 	if convErr != nil {
 		return serveServices{}, convErr

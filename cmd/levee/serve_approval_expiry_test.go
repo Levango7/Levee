@@ -86,10 +86,19 @@ func TestExpirySweeperNotifiesBothMirrors(t *testing.T) {
 		"the expiry announcer must notify the Jira mirror (parity with the room)")
 
 	// And the sweeper must actually go through the announcer: both calls above
-	// are worthless if the callback stops calling it.
+	// are worthless if the callback stops calling it. The sweeper is a trusted
+	// cross-tenant background loop, so it runs over runEvents (the funnel, NOT
+	// the tenant-wrapped serving store) — over the tenant wrapper every tick
+	// would fail closed with ErrTenantNotFound when tenant.enabled is on.
 	require.Greater(t,
-		strings.Index(text, "announceApprovalExpiry(ctx, store, chatOpsBridge, jiraBridge, &a)"), -1,
-		"the expiry sweeper callback must call the announcer")
+		strings.Index(text, "announceApprovalExpiry(ctx, runEvents, chatOpsBridge, jiraBridge, &a)"), -1,
+		"the expiry sweeper callback must call the announcer with the non-tenant store")
+	require.Greater(t,
+		strings.Index(text, "sweepApprovalSvc := approval.NewService(newApprovalStoreAdapter(runEvents))"), -1,
+		"the expiry sweeper must judge over the non-tenant store, not the tenant wrapper")
+	require.Greater(t,
+		strings.Index(text, "approval.NewExpirySweeper(sweepApprovalSvc,"), -1,
+		"the expiry sweeper must use the non-tenant approval service")
 }
 
 // TestApprovalExpirySweeperIntervalDefault pins the config default: the

@@ -127,8 +127,14 @@ func (s *ChangeService) warnResolutionDelivery(run *state.Run, alertID string, r
 // SweepResolutionOutbox 做一次补投扫描：取到期 pending 行逐条投递，返回
 // 离开 pending 状态的行数。这是崩溃恢复路径 —— 前一个进程入队但没投出去
 // 的行（从未尝试或退避到期）由这里补投。供 serve 的后台循环与测试直接调用。
+//
+// 多租户：sweep 是后台循环（无请求租户），而 PendingChangeResolutions 按契约
+// 跨租户返回全部待投行、Mark* 按 (tenant_id, idempotency_key) 命中；serving
+// store 在 tenant.enabled 下是租户外壳（无租户 fail-closed）。所以与其它后台
+// 循环同规则——走 state.Underlying 取底层 store，请求路径（入队）仍经
+// s.store 的租户判定。
 func (s *ChangeService) SweepResolutionOutbox(ctx context.Context) int {
-	outbox, ok := s.store.(state.ChangeResolutionOutboxStore)
+	outbox, ok := state.Underlying(s.store).(state.ChangeResolutionOutboxStore)
 	if !ok || s.opsMesh == nil {
 		return 0
 	}
