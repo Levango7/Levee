@@ -118,7 +118,10 @@ class RealRepositoryGateTest(unittest.TestCase):
         self.assertEqual(code, 1, stderr.getvalue())
         combined = stdout.getvalue() + stderr.getvalue()
         self.assertIn("GA GATE FAILED", combined)
-        self.assertIn("prerelease", combined)
+        # The exact blocker set depends on live GitHub state (the newest
+        # release may or may not be reachable from this runner), so pin the
+        # fail-closed verdict, not the wording.
+        self.assertIn("is not GA-ready", combined)
         self.assertIn("external evidence declaration missing", combined)
 
 
