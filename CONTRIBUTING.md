@@ -326,6 +326,8 @@ tag 指向合并提交 `5139395f`，那是本条生效前的事实）。
 **落地后的核验**：设置生效后确认网页合并按钮只剩 Rebase；每笔落地后仍用 §5.4 已记的机器核——
 `git rev-list --parents -1 origin/master | awk '{print NF-1}'` 应为 `1`。
 
+**落地状态（2026-12-26）**：第 1 条（`allow_merge_commit=false`、`allow_squash_merge=false`、只留 rebase）与第 2 条（master 保护 `required_linear_history=true`，唯一 required context 仍为 `check (all jobs passed)`）已在仓库设置中启用；另加 `v*` tag 保护 ruleset（`protect-release-tags`：deletion / update / non_fast_forward 全禁）。`enforce_admins` 仍为 `false`（管理员仍可直推，规则未变）。
+
 ## 第6章 测试要求
 
 ### 6.1 单元测试

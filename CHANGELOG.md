@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 修复/改进（凭据按 run 缓存、StartChange 停机收口、对话页一键生成变更）
+
+- **凭据解析按 run 缓存（`internal/wiring/exec.go`）**：`channelFor` 在通道已缓存时复用首次拨号时解析的 target 描述符（含展开后的凭据），不再每步重跑 Argon2id KDF（~194 MiB）；与 `design-engine-wiring` R3「凭据按 run 缓存」一致。测试 `internal/wiring/exec_cred_cache_test.go` 断言每 run 只解析一次。
+- **`StartChange` 的后台执行纳入停机等待（`internal/grpc`）**：`ChangeService` 用 `asyncApply` WaitGroup 跟踪异步 apply，`Server.GracefulStop` 在 gRPC drain 后调用 `WaitAsyncApply(ctx)` 等待其在停机预算内收敛（超时打 WARN），不再出现「已接受执行但进程退出 → run 卡在 running」的孤儿态（单机 SQLite 无接管循环可收敛）。测试 `internal/grpc/change_start_drain_test.go`。
+- **对话页接上「一键生成变更并提交审批」**：`ConversationView.vue` 在会话 `reviewing` 状态且消息 action 带 `recommendation_id` 时展示按钮（发送与原手输等价的「执行」走现有 `sendMessage` 端点，后端 `change_bridge` 创建 draft 变更）；已提升的消息按 `change_id` 渲染为到 `/changes/<id>` 的链接。新增 `web/src/views/ConversationView.spec.ts` 源码守卫；`internal/web/dist` 重建（web 测试 54 文件/411 用例）。
+- **文档**：`cli-reference` 第 20 章订正 `agent start` 的「master 按能力调度任务」假陈述（任务通道未实现、`--master` 被忽略，与本章开头实现边界一致）；`CONTRIBUTING` §5.5 记录仓库设置落地状态（禁用 merge-commit/squash、master `required_linear_history=true`、`v*` tag 保护 ruleset `protect-release-tags`）。
+
 ### 文档（契约冻结 / GA 裁决复签 / 口径统一 / 漂移订正）
 
 - **契约冻结**：`contracts/ai-change/v1` 由 `1.0.0-draft` 冻结为 `1.0.0`，`ADR-010` 状态改为 Accepted；`scripts/check_contract_examples.py` 接入 CI release-gate（安装固定版本 `jsonschema==4.26.0` / `referencing==0.37.0`），新增 `scripts/test_check_contract_examples.py`（正向 + 坏样例/坏摘要 fail-closed）。

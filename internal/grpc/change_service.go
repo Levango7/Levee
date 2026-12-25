@@ -87,6 +87,12 @@ type ChangeService struct {
 	// report failures under noise and read as if each run had failed.
 	opsMeshResolutionOnce sync.Once
 
+	// asyncApply tracks background executions started by StartChange. The RPC
+	// returns as soon as the run is claimed, so graceful shutdown must wait for
+	// these goroutines to settle instead of exiting with an accepted run stuck
+	// in `running` (single-node SQLite has no takeover loop to converge it).
+	asyncApply sync.WaitGroup
+
 	// authz decides change-scoped governance actions against the deployment's
 	// permission matrix and role tree. Nil means the deployment declared no
 	// policy: admission then rests on authentication alone, which the serving

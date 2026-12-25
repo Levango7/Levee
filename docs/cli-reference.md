@@ -2453,9 +2453,9 @@ levee agent start [--addr <addr>] [--master <master-addr>] [--caps <caps>] [--id
 
 **说明**
 
-- Agent 启动后向 master 注册自身地址与能力，并按 `--heartbeat` 间隔周期发送心跳
-- master 节点根据 Agent 能力（`caps`）调度匹配的任务到该 Agent
-- Agent 进程退出时自动向 master 注销
+- Agent 启动后在**进程内**注册表登记自身地址与能力，并按 `--heartbeat` 间隔周期发送心跳；`--master` 地址当前被忽略（不拨号），见本章开头「实现边界」
+- **任务调度通道尚未实现**：master 不会把任务调度到 Agent——proto 没有 master→agent 任务流 RPC，`--caps` 当前不驱动任何派发（跨节点派发走 `internal/dispatch`，且模块名不参与筛选，见第 19 章 `--node-capabilities` 说明）
+- Agent 进程退出时从进程内注册表注销（跨进程可见性走 `agent list --remote` 读 daemon 注册表）
 
 **示例**
 
