@@ -145,6 +145,13 @@ levee list --status rolled_back --json | jq -r '.data[].id' |
 
 每期附：`pilot-report.html`、`levee --version`、窗口起止（UTC）、租户过滤条件。
 
+机器可检形态：周报数据落成一份 JSON 记分卡后，用
+`python scripts/check_pilot_metrics.py --input <scorecard.json>` 过机器门禁
+（退出码 0/1/2，与 `check_partner_intake.py` 一致）。合法形态与字段口径见
+`docs/pilot/pilot-metrics.example.json`；该 example 已接入 CI release-gate。
+记分卡不替代人工复核——它只钉「口径陷阱」（外部分母、失败未回滚单独计数、
+dry-run 排除、链断 0 容忍、not_measured 不许填 0 冒充）。
+
 ## 6. 口径陷阱清单（先看再算）
 
 - **分母外置**：采纳率的分母永远不在 LEVEE 里，不要用「LEVEE 内 run 数」当分母。
