@@ -1,0 +1,43 @@
+{
+  "schema": "levee-pilot-metrics/v1",
+  "levee_version": "1.27.0-rc.5",
+  "window": {
+    "since": "2026-12-01",
+    "until": "2026-12-31",
+    "tz": "UTC"
+  },
+  "tenant_filter": {
+    "tenant": "partner-example",
+    "excludes_demo": true
+  },
+  "adoption": {
+    "numerator": 12,
+    "external_denominator": 20,
+    "external_source": "工单/发布系统台账（外部）",
+    "ratio": 0.6
+  },
+  "mttr": {
+    "measured_runs": 5,
+    "failed_not_rolled_back": 1,
+    "minutes_mean": 4.2,
+    "failure_start_source": "工单故障开始时间（外部）"
+  },
+  "rollback": {
+    "attempts": 7,
+    "rolled_back": 6,
+    "rolled_back_partial": 1,
+    "rollback_incomplete": 0,
+    "dry_runs_excluded": true,
+    "partial_or_incomplete_reasons": [
+      "run-<id>：部分 undo 步骤因目标上已存在的约束失败，人工确认后完成补偿"
+    ]
+  },
+  "evidence": {
+    "terminal_runs": 18,
+    "complete": 18,
+    "broken_chains": 0,
+    "missing_approval_visibility": 0,
+    "missing_rollback_record": 0
+  },
+  "not_measured": []
+}

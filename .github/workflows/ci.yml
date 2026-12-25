@@ -61,7 +61,7 @@ jobs:
           failures=""
           python -m unittest discover -s scripts -p 'test_*.py' -v 2>&1 | tee /tmp/py.log \
             || failures="unittest"
-          for suite in test_require_ci_release test_check_release_versions test_ci_aggregate test_release_workflow_budget test_changelog_structure test_release_gate_step test_landing_shape_step test_check_codeql_action_lockstep test_doc_anchors test_roadmap_status test_blocked_items test_ci_browser_shots test_check_doc_declarations test_ci_docgen_gate test_ci_build_matrix test_check_adr_numbering; do
+          for suite in test_require_ci_release test_check_release_versions test_ci_aggregate test_release_workflow_budget test_changelog_structure test_release_gate_step test_landing_shape_step test_check_codeql_action_lockstep test_doc_anchors test_roadmap_status test_blocked_items test_ci_browser_shots test_check_doc_declarations test_ci_docgen_gate test_ci_build_matrix test_check_adr_numbering test_check_pilot_metrics; do
             grep -q "$suite" /tmp/py.log \
               || { echo "::error::discovery collected nothing for $suite (renamed or deleted?)"; failures="$failures missing:$suite"; }
           done
@@ -90,6 +90,13 @@ jobs:
         # a filename/title number mismatch; gaps stay legal because retired
         # numbers must not be reused.
         run: python scripts/check_adr_numbering.py
+      - name: pilot metrics scorecard shape (docs/pilot-metrics.md)
+        # The pilot scorecard is prose-defined today: a weekly report can
+        # use a LEVEE-internal adoption denominator, fold failed-but-not-
+        # rolled-back runs into MTTR, or fill a missing cell with 0. The
+        # committed example proves the shape; the checker is the gate a
+        # real partner scorecard is run against before it is signed.
+        run: python scripts/check_pilot_metrics.py --input docs/pilot/pilot-metrics.example.json
       - name: landing shape (master stays linear)
         # CONTRIBUTING.md §5.4: PRs land with `gh pr merge --rebase`, so a commit
         # on master must have exactly one parent. Only the push-to-master case can

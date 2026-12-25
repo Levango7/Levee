@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 测试（试点指标记分卡机器门禁）
+
+- 新增 `scripts/check_pilot_metrics.py`（及 `scripts/test_check_pilot_metrics.py`）：把 `docs/pilot-metrics.md` 的四项指标定义与口径陷阱落成机器门禁——窗口/UTC 与租户隔离、外部分母（缺失或非正即拒）、MTTR 只统计失败且已回滚的 run 且注明故障开始来源、回滚尝试数必须等于完整+部分+未完成之和且 dry-run 排除、部分/未完成逐条列原因、证据完整性**链断 0 容忍**且审批可见与回滚记录匹配、`not_measured` 不许同时带数字（禁止填 0 冒充）。退出码 0/1/2，与 `check_partner_intake.py` 一致。
+- 提交 `docs/pilot/pilot-metrics.example.json` 作为合法形态样本并接入 CI release-gate；`test_check_pilot_metrics` 加入 release-gate 自测点名表。
+
 ## [v1.27.0-rc.5] - 2026-12-25
 
 > **发布状态：预发布（release candidate）。** 用于受控试点/POC，不是 GA；tag `v1.27.0-rc.5` 已推送，Helm 默认值已由 rc.4 升至 rc.5。本节共 **3** 个小节，覆盖 `v1.27.0-rc.4..68cabbb4`（9 个提交），并保留 rc.4 的 7 个小节与更早的全部代码。范围与验证见 [`docs/release-notes/v1.27.0-rc.5.md`](docs/release-notes/v1.27.0-rc.5.md)。
