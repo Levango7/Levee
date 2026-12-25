@@ -17,6 +17,10 @@
 - 后台循环改用非租户 store（`runEvents`）：approval expiry sweeper、audit retention sweeper、feedback learner 的 auditStore；`announceApprovalExpiry` 写 trace 时从所属 run 补 `TenantID`。此前 `tenant.enabled=true` 时三者每个 tick 都会因 `ErrTenantNotFound` 静默失效。
 - `grpcChangeExecutor`（dispatch worker）按 run 的 `TenantID` 作用域执行 `ApplyChange`/`RetryChange`：worker 无请求租户上下文，多租户下此前直接 `ErrTenantNotFound` 失败。
 - 测试：`internal/wiring/runeventstore_outbox_test.go`（RunEventStore 与 TenantStore+RunEventStore 组合的 outbox 转发 / 跨租户拒绝）、`internal/grpc/resolution_outbox_tenant_test.go`（多租户 wrappers 下 sweep 仍能补投并终态化）。
+### 测试（MySQL 真库进 CI + 解析器 fuzz 门）
+
+- CI `integration` 腿新增两步真 MySQL 证明：`scripts/replay_mysql_schema.py`（一次性 mysql:8.0 + sshd 容器，`-tags mysqlreplay` 的 schema snapshot/restore）与 `scripts/replay_mysql_replica.py`（三节点 GTID 副本改指向）。此前首销楔子（MySQL）只在开发机手工跑，CI 只有假后端单测。
+- 新增 fuzz 目标 `internal/dsl/fuzz_test.go`（`FuzzParseAndValidate`）与 `internal/sqlreview/fuzz_test.go`（`FuzzReview`、`FuzzReviewPostgres`），并在 ubuntu 测试腿各跑 20s fuzz smoke（种子在 `*_test.go`，不提交语料）；本地 10–12s 实跑无 panic。
 
 ### 文档（契约冻结 / GA 裁决复签 / 口径统一 / 漂移订正）
 
