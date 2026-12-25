@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 文档（GA 准入门）
+
+- 新增 `docs/ga-gate.md` 与 `scripts/check_ga_gate.py`（及 `scripts/test_check_ga_gate.py`）：把「可以打 v1.27.0 GA」落成一条可重复执行的命令。仓库侧前置条件（最新 tag、release notes、CHANGELOG 已切版、Helm/README 版本指向、GitHub Release 非 draft 且非 prerelease、资产 7）硬失败；外部证据（A-4 真实环境干净安装、A-5 多节点 4–6 周浸泡、D-2 运营层资产、设计伙伴试点指标）以 `--evidence` JSON 声明、每项 `closed` 带证据指针与日期，**缺声明即失败**——机器不替人决定外部事实。当前对本仓输出诚实红（`v1.27.0-rc.5` 仍是 prerelease、外部证据未闭合）。
+
 ### 测试（试点指标记分卡机器门禁）
 
 - 新增 `scripts/check_pilot_metrics.py`（及 `scripts/test_check_pilot_metrics.py`）：把 `docs/pilot-metrics.md` 的四项指标定义与口径陷阱落成机器门禁——窗口/UTC 与租户隔离、外部分母（缺失或非正即拒）、MTTR 只统计失败且已回滚的 run 且注明故障开始来源、回滚尝试数必须等于完整+部分+未完成之和且 dry-run 排除、部分/未完成逐条列原因、证据完整性**链断 0 容忍**且审批可见与回滚记录匹配、`not_measured` 不许同时带数字（禁止填 0 冒充）。退出码 0/1/2，与 `check_partner_intake.py` 一致。
