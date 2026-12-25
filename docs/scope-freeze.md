@@ -68,6 +68,11 @@ python3 scripts/check_scope_freeze.py --base origin/master --labels "scope-freez
 `internal/grpc` 新增服务都在它的视野之外。它不是替代 review 的闸门，而是把「默认悄悄扩展」
 的成本提高一档。
 
+**已登记的未留痕提交（2026-12-26 复核）**：2026-12-12 之后有若干提交落在本表路径索引或跨面
+（如 Resolution 持久 outbox 的 `internal/grpc`/`internal/state` 侧 #578、TLS 热加载），**没有**
+对应的 `scope-freeze-approved` 记录。检查器未报红只说明它们不在路径黑名单里，**不等于已批准**；
+是否属于 ADR-011 §2.4 允许的维护/安全/硬化或已批准例外，需 reviewer 事后逐条确认并留痕。
+
 ## 4. PR 提交者的动作
 
 1. 本地跑一次 `python3 scripts/check_scope_freeze.py --base origin/master`（或看 CI 的 scope freeze 步骤）。

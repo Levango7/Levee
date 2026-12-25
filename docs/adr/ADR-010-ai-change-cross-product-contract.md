@@ -3,7 +3,7 @@
 | 元信息项 | 内容 |
 | --- | --- |
 | 日期 | 2026-11-30 |
-| 状态 | 提议（Proposed，待 LEVEE / OpsMesh 两仓评审后转为 Accepted） |
+| 状态 | **已接受（Accepted，2026-12-26）**——LEVEE / OpsMesh 两仓评审完成；LEVEE 侧 P0-1/P0-3 实现（提案接收、持久 outbox、Resolution 回传）已交付，契约 `1.0.0` 冻结 |
 | 关系 | 落实 [`ADR-009`](ADR-009-ai-assisted-change-governance.md) 与 OpsMesh `docs/ai-product-decision.md` 的跨产品部分 |
 | 契约正本 | [`contracts/ai-change/v1`](../../contracts/ai-change/v1/README.md) |
 | 实施计划 | [`docs/plans/ai-change-p0-p1-2026-11.md`](../plans/ai-change-p0-p1-2026-11.md) |

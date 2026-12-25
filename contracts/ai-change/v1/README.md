@@ -2,9 +2,9 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 契约版本 | `1.0.0-draft` |
+| 契约版本 | `1.0.0`（2026-12-26 冻结） |
 | JSON `schema_version` | `ai-change/v1` |
-| 状态 | Proposed，随 ADR-010 两仓评审；P0 合并后冻结为 1.0.0 |
+| 状态 | **Frozen**（1.0.0）：ADR-010 已接受、两仓评审完成；LEVEE 侧 P0 接收链（提案接收 / 持久 outbox / Resolution 回传）已交付。后续变更须递增版本号，不得原地修改本目录 schema |
 | 正本 | 本目录 |
 | 决策 | [`ADR-010`](../../../docs/adr/ADR-010-ai-change-cross-product-contract.md) |
 
@@ -29,7 +29,7 @@
 
 本目录同时提供 `ChangeProposal` Go 类型与可执行校验：`ParseChangeProposal`、`ParseChangeProposalForLEVEE`、`ComputeProposalDigest`。`proposal_digest` 不进入对象本身，而是对完整 Proposal 做 RFC 8785/JCS 后计算 SHA-256；官方样例固定为 `a8c4f6db5dd3fc42b75ac8919553945d28e3397e1b8bae6e2b306432e03ce22e`。
 
-实现额外覆盖 revision、目标唯一性/环境、Proposal 与证据过期、路由、重复 JSON 键和连接串凭据/私钥。OpsMesh builder 的真实 `workflow_draft` 另由 LEVEE DSL 解析器验证，避免外层合法而内层不可编译。P0-3 的接收端点、outbox 与高危提交链不因此提前宣称完成。
+实现额外覆盖 revision、目标唯一性/环境、Proposal 与证据过期、路由、重复 JSON 键和连接串凭据/私钥。OpsMesh builder 的真实 `workflow_draft` 另由 LEVEE DSL 解析器验证，避免外层合法而内层不可编译。P0-3 的接收端点、outbox 与高危提交链已后续交付（`AcceptAIProposal`/`GetAIProposalAcceptance`、`ai_proposal_acceptances`/`ai_change_outbox` 表，见 `CHANGELOG.md`）；合法样例与摘要由 `scripts/check_contract_examples.py`（CI release-gate）机器校验。
 
 ## 2. 传输与身份
 

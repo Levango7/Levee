@@ -72,15 +72,16 @@ gates. A plan declaring `slo` without `PrometheusURL`, or `human` without an
 `Approver`, is refused at plan time with an explicit error naming the missing
 configuration.
 
-> **No approver transport ships today.** `verify.HumanApprover` has exactly one
-> production-shaped consumer path (`engine.GateRuntime.Approver`) and **zero**
-> implementations in the repo outside tests — chat-ops round-trip, ticket-system
-> callback and terminal prompt are all unwritten. So in a stock `levee serve`,
-> `WithGateApprover` is never installed and any workflow declaring a `human`
-> check is refused at plan time. Wiring one is a product decision (which
-> transport, how the answer arrives, what happens on transport failure), tracked
-> in `docs/product-roadmap.md`; installing it there is all a deployment needs —
-> there is no second switch to remember.
+> **A human-gate transport now ships in `levee serve`.** `cmd/levee/serve_build.go`
+> installs `wiring.WithGateApprover(approval.NewGateApprover(approvalSvc))`
+> whenever the approval service exists. `approval.GateApprover` opens (or
+> re-attaches to) a gate approval record keyed by `(run, gate)`, polls it every
+> 2s until decided, and the operator answers with
+> `levee gate approve|reject <run> <gate>` (its record is isolated from the
+> change approval chain; a rejection is carried on the record status, not as an
+> error — see `internal/approval/gate_approver.go`). Hosts that do not install
+> an approver (tests, custom wiring) still fail closed at plan time with the
+> missing-configuration error above.
 
 > **`position` decides when a check runs, and all three declaration sites are
 > executed.** A declaration's position keyword (`pre_apply` / `post_batch` /

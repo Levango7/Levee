@@ -39,6 +39,11 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: '3.12'
+      - name: install Python deps for the contract gate
+        # check_contract_examples.py resolves cross-file $refs with jsonschema +
+        # referencing (pinned to the versions the gate was validated with).
+        # Installed before the self-tests so its suite can import them too.
+        run: python -m pip install --quiet --disable-pip-version-check 'jsonschema==4.26.0' 'referencing==0.37.0'
       - name: release script self-tests
         # Discovery rather than a hard-coded file list: a suite added later is
         # picked up without anyone remembering to edit this step. An empty
@@ -61,7 +66,7 @@ jobs:
           failures=""
           python -m unittest discover -s scripts -p 'test_*.py' -v 2>&1 | tee /tmp/py.log \
             || failures="unittest"
-          for suite in test_require_ci_release test_check_release_versions test_ci_aggregate test_release_workflow_budget test_changelog_structure test_release_gate_step test_landing_shape_step test_check_codeql_action_lockstep test_doc_anchors test_roadmap_status test_blocked_items test_ci_browser_shots test_check_doc_declarations test_ci_docgen_gate test_ci_build_matrix test_check_adr_numbering test_check_pilot_metrics; do
+          for suite in test_require_ci_release test_check_release_versions test_ci_aggregate test_release_workflow_budget test_changelog_structure test_release_gate_step test_landing_shape_step test_check_codeql_action_lockstep test_doc_anchors test_roadmap_status test_blocked_items test_ci_browser_shots test_check_doc_declarations test_ci_docgen_gate test_ci_build_matrix test_check_adr_numbering test_check_pilot_metrics test_check_contract_examples; do
             grep -q "$suite" /tmp/py.log \
               || { echo "::error::discovery collected nothing for $suite (renamed or deleted?)"; failures="$failures missing:$suite"; }
           done
@@ -97,6 +102,12 @@ jobs:
         # committed example proves the shape; the checker is the gate a
         # real partner scorecard is run against before it is signed.
         run: python scripts/check_pilot_metrics.py --input docs/pilot/pilot-metrics.example.json
+      - name: contract examples (ai-change/v1 schemas + documented digests)
+        # The contract directory is the only thing between LEVEE and OpsMesh on
+        # AI-authored changes, and no Go code imports its JSON schemas — until
+        # this step nothing executed them. The checker resolves the cross-file
+        # $refs and recomputes the documented digests (deps installed above).
+        run: python scripts/check_contract_examples.py
       - name: landing shape (master stays linear)
         # CONTRIBUTING.md §5.4: PRs land with `gh pr merge --rebase`, so a commit
         # on master must have exactly one parent. Only the push-to-master case can

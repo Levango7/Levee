@@ -3,8 +3,8 @@
 | --- | --- |
 | 文档标题 | LEVEE UI 蓝图 |
 | 文档类型 | 产品设计/交互规范 |
-| 版本 | v0.1 |
-| 日期 | 2026-09-25 |
+| 版本 | v1.0（v0.1 2026-09-25；2026-12-26 增补 §6 实现后补记：已实现路由清单、蓝图未覆盖页、验证缺口） |
+| 日期 | 2026-09-25（§6 2026-12-26） |
 | 上游文档 | [`product-positioning.md`](product-positioning.md) |
 | 适用范围 | Web UI（`web/`）、CLI TUI、chatops 卡片 |
 
@@ -225,7 +225,8 @@ AI 对话   /conversation   ← 告警→诊断→建议→变更闭环
 告警/提问
   ↓ /conversation 诊断 → 建议 → 生成草稿（合法 LEVEELang）
   ↓ 用户"确认"
-  ↓ 「一键生成变更并提交审批」    ← 当前缺失，roadmap P1
+  ↓ 「一键生成变更并提交审批」（后端桥已在 2026-09-26 落地：internal/conversation 草稿→变更桥；
+      Web 侧当前只展示建议动作标签，未接此按钮 —— 见 §6）
   ↓ 草稿 → CreateChange → PlanChange → 审批
   ↓ 批准 → ApplyChange → 门禁 → 回滚/完成
 ```
@@ -256,3 +257,20 @@ AI 对话   /conversation   ← 告警→诊断→建议→变更闭环
   - **订正**：本行原文写“表格行高 36px”，与实测不符（56px，即 14px 字号 × 1.55 行高 + 9px 上下单元格内边距 + 边框）。规范与实现不一致时以实测为准，并写明差在哪里。
 - 所有列表必须有"空状态"文案（不能只是空白）——此前 ``pending_approval`` 死键让待审批页长期表现为空白。
 - 键盘可达：Tab 顺序 = 徽章 → 筛选 → 表格 → 操作按钮；Enter/Space 激活。
+
+## 6. 实现后补记（2026-12-26）
+
+§1–§4 是 2026-09-25 的设计蓝图（8 个线框）；此后实现已超出蓝图。以 `web/src/router/index.ts` 为准，当前路由与蓝图对应关系：
+
+| 路由 | 视图 | 蓝图是否覆盖 |
+| --- | --- | --- |
+| `/changes`、`/changes/:id` | `ChangesView`、`ChangeDetailView` | 覆盖（§2.1/§2.2） |
+| `/approval`、`/monitor`、`/monitor/:changeId`、`/cluster`、`/conversation`、`/templates`、`/targets`、`/audit`、`/alerts`、`/system` | 同名视图 | 覆盖（§2.3–§2.8 及 §1 导航；**/monitor/:changeId 为蓝图外的深链变体**） |
+| **`/changes/:id/ticket`** | `TicketView`（首销核心：发布单 7 分段 / 逐 tab 内容） | **蓝图未画**（实现 506 行；browser-check `[1e]` 断言七段内容） |
+| **`/login`、`/login/callback`** | `LoginView`、`LoginCallbackView` | **蓝图未画**（§1 只列为独立链路） |
+| **`/m/approve/:id`、`/m/reject/:id`** | `MobileApprovalView`（481 行） | **蓝图未画**（§1 只列为独立链路） |
+| `/:pathMatch(.*)*` | `NotFoundView` | 未画 |
+
+**验证覆盖（当前真实状态）**：`browser-check` 4 腿（chrome/firefox × ubuntu/windows）覆盖 10 条主路由 + ticket 七段 + 空/失败/403 三档（仅 `/changes`）+ 双密度 + 768/1024/1280/1600 几何；**未覆盖** `/conversation`、`/login`、`/login/callback`、`/m/*`。前端单测 53 spec/401 用例，视图级用例多为源码正则守卫（**无组件 mount 测试**），无 a11y 自动检查、无视觉回归基线。
+
+**待办（与 GA 距离相关）**：① 蓝图补 ticket / 登录 / 移动审批三块线框；② Conversation 页接上后端「草稿→变更」桥（或明确只做诊断展示）；③ 关键页补浏览器断言与组件级测试；④ a11y 与视觉基线（可后置）。
