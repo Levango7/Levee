@@ -1,6 +1,6 @@
 # LEVEE v1.27.0-rc 发布候选就绪清单
 
-**状态：当前发布候选为 v1.27.0-rc.4（2026-12-23 发布，预发布，非 GA），取代 v1.27.0-rc.3（2026-12-21）与其前有已知 keyed 审计升级缺陷的 v1.27.0-rc.2（2026-12-20）；v1.27.0-rc.1（2026-12-05）为历史候选。** 下列 §1/§2 的基线、提交数与开放 PR 数是**写 rc.1 清单时（打 tag 前）的快照**，不是当前 master 的读数；发布后回读见 §1a/§1b/§1c。
+**状态：当前发布候选为 v1.27.0-rc.5（2026-12-25 发布，预发布，非 GA），取代 v1.27.0-rc.4（2026-12-23）与其前 v1.27.0-rc.3（2026-12-21）及有已知 keyed 审计升级缺陷的 v1.27.0-rc.2（2026-12-20）；v1.27.0-rc.1（2026-12-05）为历史候选。** 下列 §1/§2 的基线、提交数与开放 PR 数是**写 rc.1 清单时（打 tag 前）的快照**，不是当前 master 的读数；发布后回读见 §1a/§1b/§1c/§1d。
 本文件把“代码门禁已绿”和“可以对外交付”分开记账；它不替代 release notes，也不把未验证的外部环境写成已完成。
 
 - 候选代码基线（打 tag 前）：`origin/master` = `899fe2a8`（`fix(plugin): inherit host env in restart test`）
@@ -24,6 +24,12 @@
 - `v1.27.0-rc.4`（2026-12-24 01:20:20 +08:00 发布）：tag 对象 `8be58a131f…` → 提交 `3dd8b30e`（单父，代码基线 `7321277c` + README 指针提交）；tag push CI run `51366192096` 第 3 次 attempt **success**（`test (macos-latest)` 前两次被 GitHub hosted runner 容量取消，非代码失败）；`release.yml` run `51366192139` 三段 **success**；GitHub Release `isDraft=false`、`isPrerelease=true`、资产 **7** 个；GHCR `manifests/v1.27.0-rc.4` `docker manifest inspect` 可见 `linux/amd64` + `linux/arm64`（对照 tag `v1.27.0-rc.99` `manifest unknown`）；Helm `appVersion`/`values.image.tag` 已升到 `1.27.0-rc.4`/`v1.27.0-rc.4`。
 - rc.4 真实升级演练（发布 tarball，keyed mode）：SQLite v1.26.1 schema v10→v17、PostgreSQL v10→v16，两库旧 3 条裸 HMAC 行逐字未变、新 3 条带 epoch 且 0 未封，新 run（SQLite `run-38c99076d239d0bc` / PG `run-fca4463b788cede0`）均 `rolled_back`、audit `Valid: true`；逐条见 `docs/release-notes/v1.27.0-rc.4.md` 与 `docs/xinchuang-vm-drill.md` §19。
 - rc.4 交付面验收（2026-12-24）：官方 `offline-baremetal-drill` run `51606890919` **success / `acceptance=PASS`**（`v1.26.1` → `v1.27.0-rc.4`）。**rc.4 的 MySQL pilot demo 真实失败**：`run-1cda1f96af5e9c06` apply 成功但手动回滚 `rollback_incomplete`——D-7 自动注入的只读 preflight 步骤被 D-2 v2 证据计数误判为补偿缺口；修复随 `v1.27.0-rc.5` 发布并重跑 pilot 验证（见 `docs/xinchuang-vm-drill.md` §19）。**rc.4 因此不满足「回滚干净」的交付面判据，不是可交付候选。**
+
+### §1d 2026-12-25 追加：v1.27.0-rc.5 回读
+
+- `v1.27.0-rc.5`（2026-12-25 22:09:32 +08:00 发布）：tag 对象 `597d485c6a47…` → 提交 `f2447c6b`（单父，代码基线 `68cabbb4` + README 指针提交；release notes prep 为 PR #664）；tag push CI run `51789610224` 第 3 次 attempt **success**（`test (macos-latest)` 前两次被 GitHub hosted runner 容量取消，非代码失败）；`release.yml` run `51789610139` 三段 **success**（首轮 ci-gate 在 CI 首 attempt 判红后失败，CI 重跑成功后重放整条 run）；GitHub Release `isDraft=false`、`isPrerelease=true`、资产 **7** 个；GHCR `manifests/v1.27.0-rc.5` `docker manifest inspect` 可见 `linux/amd64` + `linux/arm64`（对照 tag `v1.27.0-rc.99` `manifest unknown`）；Helm `appVersion`/`values.image.tag` 已升到 `1.27.0-rc.5`/`v1.27.0-rc.5`。
+- rc.5 真实升级演练（发布 tarball，keyed mode）：SQLite v1.26.1 schema v10→v17、PostgreSQL v10→v16，两库旧 3 条裸 HMAC 行逐字未变、新 3 条带 epoch 且 0 未封，新 run（SQLite `run-3d8d775d80a34642` / PG `run-0465e75d432f3bca`）均 `completed → rolled_back`、audit `Valid: true`；逐条见 `docs/release-notes/v1.27.0-rc.5.md` 与 `docs/xinchuang-vm-drill.md` §20。
+- rc.5 交付面验收（2026-12-25）：官方 `offline-baremetal-drill` run `51798783391` **success / `acceptance=PASS`**（`v1.26.1` → `v1.27.0-rc.5`）；`deploy/pilot-mysql` 用 rc.5 发布 tarball 跑通 `run-56cfc71e2f1bd5b0`（apply 后 `rollout_batch_columns=1 rows=2`、rollback 后 `0/2`、`rolled_back`、audit `Valid: true`、`PILOT_MYSQL_DEMO_PASS`）——即 rc.4 抓到的回滚误判回归已修复并经发布二进制复验。
 
 ## 1. 已经具备的代码门禁证据
 
