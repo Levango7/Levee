@@ -6,7 +6,7 @@
 
 ## [v1.27.0-rc.5] - 2026-12-25
 
-> **发布状态：未切版。** tag `v1.27.0-rc.5` 尚未推送；Helm chart 的 `appVersion` / `values.image.tag` 仍指向已存在的 `v1.27.0-rc.4`，等 tag 与 GHCR 镜像存在后再随收尾提交升档。本节共 **3** 个小节，覆盖 `v1.27.0-rc.4..68cabbb4`（9 个提交），并保留 rc.4 的 7 个小节与更早的全部代码。范围与验证见 [`docs/release-notes/v1.27.0-rc.5.md`](docs/release-notes/v1.27.0-rc.5.md)。
+> **发布状态：预发布（release candidate）。** 用于受控试点/POC，不是 GA；tag `v1.27.0-rc.5` 已推送，Helm 默认值已由 rc.4 升至 rc.5。本节共 **3** 个小节，覆盖 `v1.27.0-rc.4..68cabbb4`（9 个提交），并保留 rc.4 的 7 个小节与更早的全部代码。范围与验证见 [`docs/release-notes/v1.27.0-rc.5.md`](docs/release-notes/v1.27.0-rc.5.md)。
 
 ### 修复（回滚：D-7 自动注入的只读 preflight 步骤不再误判为补偿缺口）
 
