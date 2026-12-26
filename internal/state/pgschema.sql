@@ -456,6 +456,30 @@ CREATE TABLE IF NOT EXISTS ai_proposal_manifests (
 
 CREATE INDEX IF NOT EXISTS idx_ai_manifests_change ON ai_proposal_manifests (tenant_id, change_id);
 
+-- R5 depth: block manifest revision regression (twin of the SQLite trigger
+-- ai_manifest_revision_no_regression in schema.sql; rationale lives there).
+-- Once revision N exists for a proposal, inserting a lower revision must
+-- fail; same-revision replay stays idempotent via the PK conflict.
+CREATE OR REPLACE FUNCTION levee_ai_manifest_no_revision_regression() RETURNS TRIGGER AS $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM ai_proposal_manifests p
+        WHERE p.tenant_id = NEW.tenant_id
+          AND p.proposal_id = NEW.proposal_id
+          AND p.revision > NEW.revision
+    ) THEN
+        RAISE EXCEPTION 'ai_proposal_manifests: revision regression blocked';
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS ai_manifest_revision_no_regression ON ai_proposal_manifests;
+CREATE TRIGGER ai_manifest_revision_no_regression
+    BEFORE INSERT ON ai_proposal_manifests
+    FOR EACH ROW
+    EXECUTE FUNCTION levee_ai_manifest_no_revision_regression();
+
 -- ai_change_outbox (v15): ChangeResolution delivery outbox (LEV-RES-P0-01).
 -- Column order matches the SQLite schema.sql / v15 migration step exactly
 -- (shape-compare tests guard fresh-vs-upgraded parity).
