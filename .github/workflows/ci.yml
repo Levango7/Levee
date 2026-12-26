@@ -1093,10 +1093,16 @@ jobs:
         # so if it was added after the first run, re-trigger via
         # `gh workflow run ci.yml --ref <branch>` (or an empty commit).
         if: github.event_name == 'pull_request'
+        # Pin --head to the PR's real head commit, NOT the checkout (which is
+        # a merge preview). The preview absorbs new master commits after the
+        # PR's base snapshot, so a three-dot diff from the snapshot would
+        # wrongly include already-reviewed master changes in every labelless
+        # PR — freezing the whole pipeline whenever master moves.
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
-        run: python3 scripts/check_scope_freeze.py --base "$BASE_SHA" --labels "$PR_LABELS"
+        run: python3 scripts/check_scope_freeze.py --base "$BASE_SHA" --head "$HEAD_SHA" --labels "$PR_LABELS"
       - name: install helm
         env:
           HELM_VERSION: v3.18.4
