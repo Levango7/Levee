@@ -25,11 +25,11 @@ concurrency:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # analyze: CodeQL semantic code analysis for the Go codebase. Detects
-  # security-relevant data flows (injection, taint tracking, path queries)
-  # beyond what gosec's AST checks catch. Results surface in the repository
-  # Security tab (Code Scanning). Runs on every push/PR plus the weekly
-  # scheduled scan.
+  # analyze: CodeQL semantic code analysis for the Go backend and the
+  # TypeScript/Vue web console. Detects security-relevant data flows
+  # (injection, taint tracking, path queries) beyond what gosec's AST checks
+  # catch. Results surface in the repository Security tab (Code Scanning).
+  # Runs on every push/PR plus the weekly scheduled scan.
   # ---------------------------------------------------------------------------
   analyze:
     name: analyze (${{ matrix.language }})
@@ -37,13 +37,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [go]
+        language: [go, javascript-typescript]
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
       # Setup Go explicitly so autobuild runs against the pinned toolchain
       # used by the CI job matrix, not the runner's default version.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        if: matrix.language == 'go'
         with:
           go-version-file: go.mod  # the toolchain the module declares: setup-go's alias resolution is stale
           cache: true
@@ -51,9 +52,12 @@ jobs:
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
         with:
           languages: ${{ matrix.language }}
+          config-file: .github/codeql/codeql-config.yml
       # autobuild compiles the Go module the same way `go build` would;
       # CodeQL needs a compiled database to run its queries against.
+      # JavaScript/TypeScript is analyzed from source (build-mode none).
       - name: autobuild
+        if: matrix.language == 'go'
         uses: github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7
       - name: analyze
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c  # v4.39.7

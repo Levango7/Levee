@@ -1,0 +1,7 @@
+name: CodeQL configuration
+
+# internal/web/dist is generated (minified) output rebuilt from web/src by
+# `make web` and checked byte-fresh in CI; the source of truth for JavaScript
+# and TypeScript analysis is web/src.
+paths-ignore:
+  - internal/web/dist

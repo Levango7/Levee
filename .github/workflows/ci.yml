@@ -217,6 +217,13 @@ jobs:
           NPM_CONFIG_REGISTRY: ${{ vars.NPM_REGISTRY || 'https://registry.npmjs.org' }}
           NPM_CONFIG_REPLACE_REGISTRY_HOST: always
         run: npm ci
+      - name: dependency audit (npm audit, moderate+)
+        # Gate on published advisories for the locked dependency tree. The
+        # lockfile pins tarballs to npmmirror, which returns 404 for the
+        # advisories API, so the audit must query npmjs directly.
+        env:
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org
+        run: npm audit --audit-level=moderate
       - name: unit tests
         run: npm run test
       - name: mock ↔ wire contract
