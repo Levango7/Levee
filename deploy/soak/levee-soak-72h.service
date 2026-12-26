@@ -1,0 +1,34 @@
+# LEVEE 72h audit-chain soak — durable systemd unit (WSL2 / Linux).
+#
+# Drives tests/soak against one SQLite file for a 72h wall-clock budget:
+#   -budget 72h  : total budget anchored in state.json (survives restarts)
+#   -resume      : after a restart, continue the remaining budget over the
+#                  existing database instead of seeding a new one
+#   -rate 10     : 10 writes/sec total -> ~2.6M rows / ~2.6GB over 72h
+#   -state       : progress JSON refreshed every 30s (watch the run live)
+#   -out         : final JSON summary (archive it as the soak evidence)
+#
+# Install:
+#   sudo cp deploy/soak/levee-soak-72h.service /etc/systemd/system/
+#   sudo mkdir -p /root/levee-soak && sudo cp <soak binary> /root/levee-soak/soak
+#   sudo systemctl daemon-reload && sudo systemctl enable --now levee-soak-72h
+#   systemctl status levee-soak-72h ; cat /root/levee-soak/state.json
+#
+# Restart=on-failure: a crash / OOM / SIGKILL restarts the process and it
+# resumes the remaining budget from state.json. A clean finish (budget spent)
+# sets done=true in state.json and exits 0, so the unit stays stopped.
+[Unit]
+Description=LEVEE 72h audit-chain soak (tests/soak durable mode)
+After=local-fs.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/levee-soak
+ExecStart=/root/levee-soak/soak -db /root/levee-soak/soak-72h.db -resume -budget 72h -rate 10 -writers 2 -preload 10000 -verify-interval 15m -state /root/levee-soak/state.json -out /root/levee-soak/summary.json -progress-interval 30s
+Restart=on-failure
+RestartSec=10
+StandardOutput=append:/root/levee-soak/soak.log
+StandardError=append:/root/levee-soak/soak.log
+
+[Install]
+WantedBy=multi-user.target

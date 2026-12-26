@@ -8,10 +8,19 @@
 // grows and writers contend?" — a question the unit benchmarks cannot answer
 // because they are single-goroutine and short.
 //
+// Long runs (72h) use the durable flags: -budget is a total wall-clock budget
+// recorded in -state so a restarted process resumes the remaining time instead
+// of starting over; -resume skips preloading when the database already exists;
+// -rate caps the global writes/sec so disk growth is bounded; the state file is
+// rewritten every -progress-interval so an observer can watch a multi-day run.
+//
 // Usage:
 //
 //	go run ./tests/soak -duration 60s -writers 4 -preload 10000
 //	go run ./tests/soak -duration 0 -writers 8 -preload 100000 -out soak.json
+//	go run ./tests/soak -db /root/levee-soak/soak.db -resume -budget 72h -rate 10 \
+//	    -writers 2 -preload 10000 -verify-interval 15m -state /root/levee-soak/state.json \
+//	    -out /root/levee-soak/summary.json -progress-interval 30s
 //
 // What it does NOT measure: engine planning/apply latency, target channels,
 // approval paths, PG round-trips, or memory ceiling. See tests/soak/README.md.
@@ -20,6 +29,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -36,26 +46,63 @@ import (
 	"github.com/nexus/levee/internal/state"
 )
 
+// stateSchema versions the progress/state JSON written to -state.
+const stateSchema = "levee-soak-state/v1"
+
+type config struct {
+	duration      time.Duration
+	writers       int
+	preload       int
+	verifyEvery   time.Duration
+	dbPath        string
+	keepDB        bool
+	outPath       string
+	pgDSN         string
+	rate          float64
+	budget        time.Duration
+	resume        bool
+	statePath     string
+	progressEvery time.Duration
+}
+
 func main() {
-	duration := flag.Duration("duration", 60*time.Second, "write-load duration; 0 means run until Ctrl+C")
-	writers := flag.Int("writers", 4, "concurrent audit.Record writers")
-	preload := flag.Int("preload", 5000, "rows seeded and sealed before the write load starts")
-	verifyEvery := flag.Duration("verify-interval", 10*time.Second, "full audit.Verify cadence; 0 disables interim checks")
-	dbPathFlag := flag.String("db", "", "SQLite path (default: a temp dir removed on exit unless -keep-db)")
-	keepDB := flag.Bool("keep-db", false, "keep the temporary SQLite database")
-	outPath := flag.String("out", "", "optional path for the JSON summary")
-	pgDSN := flag.String("pg-dsn", os.Getenv("LEVEE_PG_TEST_DSN"), "PostgreSQL DSN to use instead of SQLite (default $LEVEE_PG_TEST_DSN; empty = SQLite); writes stay in that database")
+	var cfg config
+	flag.DurationVar(&cfg.duration, "duration", 60*time.Second, "write-load duration; 0 means run until Ctrl+C")
+	flag.IntVar(&cfg.writers, "writers", 4, "concurrent audit.Record writers")
+	flag.IntVar(&cfg.preload, "preload", 5000, "rows seeded and sealed before the write load starts")
+	flag.DurationVar(&cfg.verifyEvery, "verify-interval", 10*time.Second, "full audit.Verify cadence; 0 disables interim checks")
+	flag.StringVar(&cfg.dbPath, "db", "", "SQLite path (default: a temp dir removed on exit unless -keep-db)")
+	flag.BoolVar(&cfg.keepDB, "keep-db", false, "keep the temporary SQLite database")
+	flag.StringVar(&cfg.outPath, "out", "", "optional path for the JSON summary")
+	flag.StringVar(&cfg.pgDSN, "pg-dsn", os.Getenv("LEVEE_PG_TEST_DSN"), "PostgreSQL DSN to use instead of SQLite (default $LEVEE_PG_TEST_DSN; empty = SQLite); writes stay in that database")
+	flag.Float64Var(&cfg.rate, "rate", 0, "global writes/sec cap shared by all writers (0 = unlimited)")
+	flag.DurationVar(&cfg.budget, "budget", 0, "total wall-clock budget across resumes, tracked via -state (0 = disabled; use -duration)")
+	flag.BoolVar(&cfg.resume, "resume", false, "continue an existing SQLite database instead of seeding it (no preload when the db file exists)")
+	flag.StringVar(&cfg.statePath, "state", "", "progress/state JSON path; required for -budget resume semantics")
+	flag.DurationVar(&cfg.progressEvery, "progress-interval", 30*time.Second, "how often the -state file is refreshed; 0 disables periodic writes")
 	flag.Parse()
 
-	if *writers < 1 {
+	if cfg.writers < 1 {
 		fmt.Fprintln(os.Stderr, "soak: -writers must be >= 1")
 		os.Exit(2)
 	}
-	if *preload < 0 {
+	if cfg.preload < 0 {
 		fmt.Fprintln(os.Stderr, "soak: -preload must be >= 0")
 		os.Exit(2)
 	}
-	if err := run(*duration, *writers, *preload, *verifyEvery, *dbPathFlag, *keepDB, *outPath, *pgDSN); err != nil {
+	if cfg.rate < 0 {
+		fmt.Fprintln(os.Stderr, "soak: -rate must be >= 0")
+		os.Exit(2)
+	}
+	if cfg.budget > 0 && cfg.statePath == "" {
+		fmt.Fprintln(os.Stderr, "soak: -budget requires -state (the budget's start time must survive restarts)")
+		os.Exit(2)
+	}
+	if cfg.progressEvery < 0 {
+		fmt.Fprintln(os.Stderr, "soak: -progress-interval must be >= 0")
+		os.Exit(2)
+	}
+	if err := run(cfg); err != nil {
 		fmt.Fprintln(os.Stderr, "soak:", err)
 		os.Exit(1)
 	}
@@ -99,32 +146,151 @@ type summary struct {
 	ErrorSamples []string    `json:"error_samples,omitempty"`
 }
 
-func run(duration time.Duration, writers, preload int, verifyEvery time.Duration, dbPath string, keepDB bool, outPath, pgDSN string) error { //nolint:gocyclo // orchestration flow: setup, load, verify, summary and exit policy in one place for a single-run CLI
+// soakState is the progress/state JSON (written atomically to -state). It is
+// read back on -resume to keep the original started_at (the budget anchor) and
+// the cumulative verify counters.
+type soakState struct {
+	Schema          string    `json:"schema"`
+	StartedAt       time.Time `json:"started_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+	BudgetSeconds   float64   `json:"budget_seconds"`
+	ElapsedSeconds  float64   `json:"elapsed_seconds"`
+	Done            bool      `json:"done"`
+	PID             int       `json:"pid"`
+	WritesThisRun   int64     `json:"writes_this_run"`
+	ErrorsThisRun   int64     `json:"errors_this_run"`
+	VerifyChecks    int       `json:"verify_checks"`
+	VerifyInvalid   int       `json:"verify_invalid"`
+	VerifyErrors    int       `json:"verify_errors"`
+	LastVerifyValid bool      `json:"last_verify_valid"`
+	LastVerifyMs    float64   `json:"last_verify_ms"`
+	VerifiedCount   int       `json:"verified_count"`
+	DBSizeBytes     int64     `json:"db_size_bytes"`
+}
+
+// remainingWindow turns a total budget and the original start time into the
+// time left for this process. ok is false when no budget is configured.
+func remainingWindow(budget time.Duration, started, now time.Time) (time.Duration, bool) {
+	if budget <= 0 {
+		return 0, false
+	}
+	rem := budget - now.Sub(started)
+	if rem < 0 {
+		rem = 0
+	}
+	return rem, true
+}
+
+// loadStartedAt reads the original start time + previous counters from -state.
+// A missing file is not an error (fresh run); a corrupt file IS an error —
+// guessing a new start time would silently reset a budget that is supposed to
+// span restarts.
+func loadStartedAt(statePath string) (time.Time, soakState, error) {
+	if statePath == "" {
+		return time.Time{}, soakState{}, nil
+	}
+	raw, err := os.ReadFile(statePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return time.Time{}, soakState{}, nil
+	}
+	if err != nil {
+		return time.Time{}, soakState{}, fmt.Errorf("read state %s: %w", statePath, err)
+	}
+	var st soakState
+	if err := json.Unmarshal(raw, &st); err != nil {
+		return time.Time{}, soakState{}, fmt.Errorf("parse state %s: %w", statePath, err)
+	}
+	if st.StartedAt.IsZero() {
+		return time.Time{}, soakState{}, fmt.Errorf("state %s has no started_at", statePath)
+	}
+	return st.StartedAt, st, nil
+}
+
+// writeJSONAtomic writes v as indented JSON via a same-directory rename, so a
+// crash mid-write leaves the previous state file intact.
+func writeJSONAtomic(path string, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// soakID names one audit row. The process-start tag makes IDs unique across
+// resumed runs (seq restarts at 0 each process).
+func soakID(runTag int64, writer, seq int) string {
+	return fmt.Sprintf("soak-%d-%02d-%08d", runTag, writer, seq)
+}
+
+// rateInterval is the shared-ticker period for a global writes/sec cap.
+func rateInterval(rate float64) time.Duration {
+	if rate <= 0 {
+		return 0
+	}
+	d := time.Duration(float64(time.Second) / rate)
+	if d < time.Nanosecond {
+		d = time.Nanosecond
+	}
+	return d
+}
+
+// preloadRows decides whether this process seeds rows: a resumed run over an
+// existing database must not seed again (duplicate seed IDs).
+func preloadRows(resume, dbExists bool, preload int) int {
+	if resume && dbExists {
+		return 0
+	}
+	return preload
+}
+
+func run(cfg config) error { //nolint:gocyclo // orchestration flow: setup, load, verify, summary and exit policy in one place for a single-run CLI
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	now := time.Now().UTC()
+	prevStarted, prevState, err := loadStartedAt(cfg.statePath)
+	if err != nil {
+		return err
+	}
+	started := now
+	if cfg.resume && !prevStarted.IsZero() {
+		started = prevStarted
+	} else if !cfg.resume {
+		// A fresh (non-resumed) run must not inherit a previous run's
+		// cumulative counters from a leftover state file.
+		prevState = soakState{}
+	}
+
 	var store state.Store
 	engine := "sqlite"
-	if pgDSN != "" {
+	dbExists := false
+	if cfg.pgDSN != "" {
 		engine = "postgres"
-		pg, err := state.NewPGStore(context.Background(), pgDSN, state.PGPoolConfig{MaxOpenConns: writers + 4, MaxIdleConns: 4})
+		pg, err := state.NewPGStore(context.Background(), cfg.pgDSN, state.PGPoolConfig{MaxOpenConns: cfg.writers + 4, MaxIdleConns: 4})
 		if err != nil {
 			return fmt.Errorf("open postgres store: %w", err)
 		}
 		store = pg
 	} else {
-		if dbPath == "" {
+		if cfg.dbPath == "" {
 			dir, err := os.MkdirTemp("", "levee-soak-*")
 			if err != nil {
 				return fmt.Errorf("create temp dir: %w", err)
 			}
-			dbPath = filepath.Join(dir, "soak.db")
-			if !keepDB {
+			cfg.dbPath = filepath.Join(dir, "soak.db")
+			if !cfg.keepDB {
 				// The SQLiteStore will close before this runs.
 				defer func() { _ = os.RemoveAll(dir) }()
 			}
+		} else if st, statErr := os.Stat(cfg.dbPath); statErr == nil && st.Size() > 0 {
+			dbExists = true
 		}
-		sqlite, err := state.NewSQLiteStore(context.Background(), dbPath)
+		sqlite, err := state.NewSQLiteStore(context.Background(), cfg.dbPath)
 		if err != nil {
 			return fmt.Errorf("open sqlite store: %w", err)
 		}
@@ -140,7 +306,8 @@ func run(duration time.Duration, writers, preload int, verifyEvery time.Duration
 	// Seed with an OLD base timestamp so every live write sorts at the tail.
 	// Direct CreateAudit + one full Seal is the cheap way to build the
 	// starting chain; the measured load uses the production Record path.
-	started := time.Now().UTC()
+	// A resumed run over an existing db skips seeding.
+	preload := preloadRows(cfg.resume, dbExists || (cfg.pgDSN != "" && cfg.resume), cfg.preload)
 	if preload > 0 {
 		seedStart := time.Now()
 		base := started.Add(-24 * time.Hour)
@@ -162,19 +329,35 @@ func run(duration time.Duration, writers, preload int, verifyEvery time.Duration
 		fmt.Printf("preload: %d rows, sealed %d in %s\n", preload, n, time.Since(seedStart).Round(time.Millisecond))
 	}
 	if res, err := builder.Verify(context.Background()); err != nil || !res.Valid {
-		return fmt.Errorf("preload verify failed: err=%v valid=%v failures=%d", err, res != nil && res.Valid, len(res.Failures))
+		return fmt.Errorf("initial verify failed: err=%v valid=%v failures=%d", err, res != nil && res.Valid, len(res.Failures))
 	}
 
 	// -duration is the write-load window, not the whole setup: on PostgreSQL
 	// the 2000-row preload alone took ~13s, which previously left only ~6s of
-	// the advertised 20s for the measured load.
-	if duration > 0 {
+	// the advertised 20s for the measured load. With -budget the window is
+	// whatever is left of the total budget since the original started_at.
+	window, hasBudget := remainingWindow(cfg.budget, started, time.Now().UTC())
+	budgetExhaustedAtStart := false
+	if hasBudget {
+		fmt.Printf("soak: budget=%s elapsed=%s remaining=%s\n", cfg.budget, time.Since(started).Round(time.Second), window.Round(time.Second))
+		if window <= 0 {
+			budgetExhaustedAtStart = true
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithCancel(ctx)
+			cancel()
+			defer cancel()
+		} else {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, window)
+			defer cancel()
+		}
+	} else if cfg.duration > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, duration)
+		ctx, cancel = context.WithTimeout(ctx, cfg.duration)
 		defer cancel()
 	}
 
-	latencies := make([][]time.Duration, writers)
+	latencies := make([][]time.Duration, cfg.writers)
 	var totalOps, errorCount atomic.Int64
 	// Writers take the read side per Record; periodic Verify takes the write
 	// side. Verify walks the chain over many statements, so without quiescing
@@ -196,15 +379,29 @@ func run(duration time.Duration, writers, preload int, verifyEvery time.Duration
 	// --- write load ---------------------------------------------------------
 	sealFailuresBefore := metrics.Default.AuditSealFailures()
 	loadStart := time.Now()
+	runTag := time.Now().UnixNano()
+	var rateC <-chan time.Time
+	if interval := rateInterval(cfg.rate); interval > 0 {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		rateC = ticker.C
+	}
 	var wg sync.WaitGroup
-	for w := 0; w < writers; w++ {
+	for w := 0; w < cfg.writers; w++ {
 		wg.Add(1)
 		go func(w int) {
 			defer wg.Done()
 			seq := 0
 			for ctx.Err() == nil {
+				if rateC != nil {
+					select {
+					case <-ctx.Done():
+						return
+					case <-rateC:
+					}
+				}
 				seq++
-				id := fmt.Sprintf("soak-%02d-%08d", w, seq)
+				id := soakID(runTag, w, seq)
 				t0 := time.Now()
 				writeGate.RLock()
 				err := audit.Record(context.Background(), store, &state.Audit{
@@ -232,14 +429,17 @@ func run(duration time.Duration, writers, preload int, verifyEvery time.Duration
 	var vmu sync.Mutex
 	var verifyDurations []time.Duration
 	var verifyInvalid, verifyErrors int
+	var lastVerifyValid bool
+	var lastVerifyMs float64
+	lastVerifiedCount := prevState.VerifiedCount
 	verifyDone := make(chan struct{})
 	go func() {
 		defer close(verifyDone)
-		if verifyEvery <= 0 {
+		if cfg.verifyEvery <= 0 {
 			<-ctx.Done()
 			return
 		}
-		ticker := time.NewTicker(verifyEvery)
+		ticker := time.NewTicker(cfg.verifyEvery)
 		defer ticker.Stop()
 		for {
 			select {
@@ -253,6 +453,11 @@ func run(duration time.Duration, writers, preload int, verifyEvery time.Duration
 				d := time.Since(t0)
 				vmu.Lock()
 				verifyDurations = append(verifyDurations, d)
+				lastVerifyMs = ms(d)
+				lastVerifyValid = err == nil && res != nil && res.Valid
+				if res != nil {
+					lastVerifiedCount = res.Count
+				}
 				if err != nil {
 					verifyErrors++
 				} else if !res.Valid {
@@ -263,9 +468,70 @@ func run(duration time.Duration, writers, preload int, verifyEvery time.Duration
 		}
 	}()
 
+	// --- progress/state file -------------------------------------------------
+	// A 72h run is observed through this file: the state is rewritten every
+	// progress interval while the run is live, and once more at the end.
+	stateStop := make(chan struct{})
+	var stateWg sync.WaitGroup
+	writeState := func(done bool) {
+		if cfg.statePath == "" {
+			return
+		}
+		vmu.Lock()
+		checks := prevState.VerifyChecks + len(verifyDurations)
+		invalid := prevState.VerifyInvalid + verifyInvalid
+		vErrors := prevState.VerifyErrors + verifyErrors
+		lv := lastVerifyValid
+		lm := lastVerifyMs
+		verifiedCount := lastVerifiedCount
+		vmu.Unlock()
+		if verifiedCount < prevState.VerifiedCount {
+			verifiedCount = prevState.VerifiedCount
+		}
+		st := soakState{
+			Schema:          stateSchema,
+			StartedAt:       started,
+			UpdatedAt:       time.Now().UTC(),
+			BudgetSeconds:   cfg.budget.Seconds(),
+			ElapsedSeconds:  time.Since(started).Seconds(),
+			Done:            done,
+			PID:             os.Getpid(),
+			WritesThisRun:   totalOps.Load(),
+			ErrorsThisRun:   errorCount.Load(),
+			VerifyChecks:    checks,
+			VerifyInvalid:   invalid,
+			VerifyErrors:    vErrors,
+			LastVerifyValid: lv,
+			LastVerifyMs:    lm,
+			VerifiedCount:   verifiedCount,
+			DBSizeBytes:     databaseBytes(store, engine, cfg.dbPath),
+		}
+		if err := writeJSONAtomic(cfg.statePath, st); err != nil {
+			fmt.Fprintf(os.Stderr, "soak: write state %s: %v\n", cfg.statePath, err)
+		}
+	}
+	if cfg.statePath != "" && cfg.progressEvery > 0 {
+		stateWg.Add(1)
+		go func() {
+			defer stateWg.Done()
+			ticker := time.NewTicker(cfg.progressEvery)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stateStop:
+					return
+				case <-ticker.C:
+					writeState(false)
+				}
+			}
+		}()
+	}
+
 	wg.Wait()
 	<-verifyDone
 	loadElapsed := time.Since(loadStart)
+	close(stateStop)
+	stateWg.Wait()
 
 	// --- final verification and summary --------------------------------------
 	t0 := time.Now()
@@ -280,6 +546,11 @@ func run(duration time.Duration, writers, preload int, verifyEvery time.Duration
 		verifyInvalid++
 	}
 	verifyDurations = append(verifyDurations, finalDur)
+	lastVerifyMs = ms(finalDur)
+	lastVerifyValid = finalErr == nil && final != nil && final.Valid
+	if final != nil {
+		lastVerifiedCount = final.Count
+	}
 	vmu.Unlock()
 
 	all := make([]time.Duration, 0, totalOps.Load())
@@ -314,22 +585,27 @@ func run(duration time.Duration, writers, preload int, verifyEvery time.Duration
 	s := summary{
 		StartedAt:    started.Format(time.RFC3339),
 		DurationSec:  loadElapsed.Seconds(),
-		Writers:      writers,
+		Writers:      cfg.writers,
 		Preload:      preload,
 		Engine:       engine,
 		Write:        ws,
 		Verify:       vs,
 		SealFailures: metrics.Default.AuditSealFailures() - sealFailuresBefore,
-		DBSizeBytes:  databaseBytes(store, engine, dbPath),
+		DBSizeBytes:  databaseBytes(store, engine, cfg.dbPath),
 		ErrorSamples: errSamples,
 	}
 	js, _ := json.MarshalIndent(s, "", "  ")
 	fmt.Println(string(js))
-	if outPath != "" {
-		if err := os.WriteFile(outPath, append(js, '\n'), 0o600); err != nil {
+	if cfg.outPath != "" {
+		if err := os.WriteFile(cfg.outPath, append(js, '\n'), 0o600); err != nil {
 			return fmt.Errorf("write summary: %w", err)
 		}
 	}
+	// The budget is spent when this process's window hit its deadline — or
+	// when it started already exhausted. A signal-cancelled run leaves
+	// done=false so the next -resume continues the remaining budget.
+	budgetDone := budgetExhaustedAtStart || (hasBudget && ctx.Err() == context.DeadlineExceeded)
+	writeState(budgetDone)
 	if finalErr != nil {
 		return fmt.Errorf("final verify: %w", finalErr)
 	}
