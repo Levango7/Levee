@@ -45,7 +45,10 @@ func newManifestFixture(tenant, proposal string, revision int) *AIProposalManife
 		Approvers:         []string{"alice", "bob"},
 		TargetHosts:       []string{"web-1", "web-2"},
 		ExcludeInitiator:  true,
-		ManifestExpiresAt: time.Now().UTC().Add(time.Hour),
+		// 固定而非 time.Now(): manifestConflict 会比较 ManifestExpiresAt
+		// (ai_proposal_manifest.go:170), 若每次 fixture 新造时间戳, 同
+		// revision 重放会因纳秒差被误判 Conflict —— CI 里就因此抖过。
+		ManifestExpiresAt: time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC),
 		CredentialRefs:    []string{"cred-1"},
 	}
 }
