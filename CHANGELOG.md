@@ -11,6 +11,7 @@
 - 新增 `web/src/views/NotFoundView.mount.spec.ts`（1 例）：404 文案 + 两按钮真实调用 `router.push('/')` / `router.back()`。
 - 验证：`npm run test` **61 文件 / 449 用例**（原 59/444，+2 文件 +5）；`npm run build`（vue-tsc+vite）通过且 `internal/web/dist` **0 行差异**（未改产品源码）。
 - 边界：其余视图（ChangesView / ApprovalView / ChangeDetail / Audit / Cluster / System 等）仍为源码守卫，未做 mount（依赖多、mock 面大）。
+
 ### soak 工具 durable 长跑模式（-budget/-resume/-rate/-state；72h 实跑经 systemd 落地）
 
 - **`tests/soak` 新增持久长跑能力**（原 `-duration 0` 进程一死/一重启就归零）：
@@ -20,7 +21,7 @@
   - 信号语义：SIGTERM/SIGINT 走优雅收尾（final verify + 写 state `done=false`），下次 `-resume` 续剩余预算；只有预算到点才 `done=true`。
 - **单测**（`tests/soak/main_test.go` 增 5 组）：`remainingWindow`（无预算/剩余/夹零）、`loadStartedAt`（缺文件=新鲜、损坏/无 started_at 必报错拒绝猜锚点）、`writeJSONAtomic`（无 tmp 残留、可覆盖）、`soakID`（跨 run 唯一）、`rateInterval`、`preloadRows`；`go test ./tests/soak` OK（含原 percentile/statsOf 两例）。
 - **本地冒烟（Windows，同一二进制双测）**：5s budget / rate 20 → 96 写（19.86/s）、5 次校验全 valid、`final_count` 296；同命令再跑（预算已尽）→ 0 写、fail-safe 验证 296 行 valid、`done=true`、`verify_checks` 累计 6；SIGTERM 3s 中断后 `-resume` → 剩余 8s、166 写、`final_count` 277 valid、`elapsed_seconds` 12.0、`done=true`。
-- **`deploy/soak/levee-soak-72h.service`**：systemd unit（`Restart=on-failure`，`-budget 72h -rate 10 -writers 2 -preload 10000 -verify-interval 15m -state/-out /root/levee-soak/…`，`StandardOutput/Error=append:soak.log`）；`tests/soak/README.md` 增「72h durable 长跑」一节。
+- **`deploy/soak/levee-soak-72h.service`**：systemd unit（`Restart=on-failure`，`-budget 72h -rate 10 -writers 2 -preload 10000 -verify-interval 15m -state/-out /root/levee-soak/…`，`StandardOutput/Error=append:soak.log`；`OnSuccess=levee-soak-72h-archive.service`）；配套 `levee-soak-72h-archive.service` + `levee-soak-archive.sh` 在干净完成时把 summary/state/log 归档到 `/root/levee-soak/archive/<UTC stamp>/` 与 Windows 可见的 `F:\Nexus\levee-soak-evidence\`；`tests/soak/README.md` 增「72h durable 长跑」一节。
 - **72h 实跑**：2026-12-26 在 WSL2 Ubuntu-24.04 以该 unit 启动（`/root/levee-soak/{soak, soak-72h.db, state.json, summary.json, soak.log}`）；完成后按 README 约定把 `summary.json` 归档为 `docs/soak/soak-72h-<date>.json`。
 
 ### 前端测试（叶子组件真实 mount 测试 + axe-core 可及性门；不引入 @vue/test-utils）

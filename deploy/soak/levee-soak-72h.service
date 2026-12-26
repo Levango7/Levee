@@ -10,16 +10,21 @@
 #
 # Install:
 #   sudo cp deploy/soak/levee-soak-72h.service /etc/systemd/system/
+#   sudo cp deploy/soak/levee-soak-72h-archive.service /etc/systemd/system/
+#   sudo cp deploy/soak/levee-soak-archive.sh /usr/local/bin/levee-soak-archive && sudo chmod 755 /usr/local/bin/levee-soak-archive
 #   sudo mkdir -p /root/levee-soak && sudo cp <soak binary> /root/levee-soak/soak
 #   sudo systemctl daemon-reload && sudo systemctl enable --now levee-soak-72h
 #   systemctl status levee-soak-72h ; cat /root/levee-soak/state.json
 #
 # Restart=on-failure: a crash / OOM / SIGKILL restarts the process and it
 # resumes the remaining budget from state.json. A clean finish (budget spent)
-# sets done=true in state.json and exits 0, so the unit stays stopped.
+# sets done=true in state.json and exits 0, so the unit stays stopped — and
+# OnSuccess= runs the archive one-shot (summary/state/log copied to
+# /root/levee-soak/archive/<stamp>/ and F:\Nexus\levee-soak-evidence\).
 [Unit]
 Description=LEVEE 72h audit-chain soak (tests/soak durable mode)
 After=local-fs.target
+OnSuccess=levee-soak-72h-archive.service
 
 [Service]
 Type=simple
