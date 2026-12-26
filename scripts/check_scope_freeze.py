@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 
@@ -78,6 +79,21 @@ FROZEN_AREAS = [
 ]
 
 
+# Paths inside a frozen area that are test / fixture material rather than the
+# frozen product surface. docs/scope-freeze.md §2 already says tests need no
+# extra approval; without these exemptions every mount spec or visual-baseline
+# refresh under web/ demanded the owner label, hollowing the freeze out.
+AREA_EXEMPT_PATTERNS = {
+    "console-redesign": (
+        re.compile(r"^web/src/test/"),
+        re.compile(r"^web/.*\.(spec|test)\.(ts|tsx|js|mjs)$"),
+        re.compile(r"^web/visual-baseline/"),
+        re.compile(r"^web/scripts/"),
+        re.compile(r"^web/\.browser-shots/"),
+    ),
+}
+
+
 def _normalise(path: str) -> str:
     p = path.strip().replace("\\", "/")
     while p.startswith("./"):
@@ -86,10 +102,16 @@ def _normalise(path: str) -> str:
 
 
 def classify(path: str) -> str | None:
-    """Return the frozen-area id for a repository-relative path, or None."""
+    """Return the frozen-area id for a repository-relative path, or None.
+
+    Test/fixture-only paths under a frozen area (AREA_EXEMPT_PATTERNS) do not
+    change the frozen product surface and are classified as not frozen.
+    """
     p = _normalise(path)
     for area_id, _title, prefixes in FROZEN_AREAS:
         if any(p.startswith(prefix) for prefix in prefixes):
+            if any(pattern.search(p) for pattern in AREA_EXEMPT_PATTERNS.get(area_id, ())):
+                return None
             return area_id
     return None
 

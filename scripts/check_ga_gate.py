@@ -22,20 +22,29 @@ for a GA decision:
 - External evidence is declared in a JSON file (--evidence) that a
   human signs: every required item (A-4 real-environment install,
   A-5 multi-node soak, D-2 ops assets, design-partner pilots with
-  recorded metrics) must be `closed` with a non-empty evidence
-  pointer and date. A missing/declared-open item fails closed —
-  the machine refuses to decide external facts, and it refuses to
-  guess when the declaration is absent.
+  recorded metrics) must be `closed` with an evidence pointer that
+  exists (a URL or a repository-relative path) and an ISO date. The
+  JSON alone is not enough: a detached Ed25519 signature over the
+  exact file bytes (default <evidence>.sig) must verify against the
+  committed public key (default docs/ga-evidence-pubkey.ed25519). The
+  private key belongs to the GA decision owner and is never stored in
+  the repo — an agent that shares the GitHub token cannot forge a
+  closing declaration by itself. A missing/declared-open item, a
+  missing key or a bad signature fails closed — the machine refuses
+  to decide external facts, and it refuses to guess when the
+  declaration is absent.
 
 Exit codes: 0 = repo-side green AND all external items closed;
 1 = blockers; 2 = unreadable inputs.
 
 Usage:
-    python scripts/check_ga_gate.py [--evidence PATH]
+    python scripts/check_ga_gate.py [--evidence PATH] [--evidence-sig PATH] [--pubkey PATH]
 """
 from __future__ import annotations
 
 import argparse
+import base64
+import datetime
 import json
 import re
 import subprocess
@@ -53,6 +62,15 @@ PLATFORM_ARCHIVES = (
     "windows_arm64.zip",
 )
 RELEASE = "https://github.com/Levango7/Levee/releases/tag"
+# Trust anchor for the external-evidence declaration: the raw 32-byte Ed25519
+# public key (base64 one-liner) of the GA decision owner. The matching private
+# key never enters the repository (see scripts/ga_evidence_signing.py).
+GA_EVIDENCE_PUBKEY = REPO / "docs" / "ga-evidence-pubkey.ed25519"
+EVIDENCE_SIG_SUFFIX = ".sig"
+# Shape check for an evidence pointer: a URL (https/http) or a repo-relative
+# path. Anything else fails closed instead of being waved through as "some
+# string".
+_URL_RE = re.compile(r"^https?://\S+$")
 
 
 def _run(args: list[str]) -> str:
@@ -173,6 +191,74 @@ def release_asset_problems(tag: str, asset_names: list[str]) -> list[str]:
     return problems
 
 
+def evidence_pointer_problem(item_id: str, pointer: str) -> str | None:
+    """Validate one item's evidence pointer.
+
+    The pointer is what a reviewer follows to check the claim, so the machine
+    at least requires that it resolves to something: an http(s) URL, or a
+    repository-relative path (optionally with a glob) that exists. A pointer
+    into the future ("docs/soak-report.md" before the report exists) is the
+    self-assertion this gate exists to stop.
+    """
+    text = pointer.strip()
+    if not text:
+        return f"external evidence {item_id} has no evidence pointer"
+    token = text.split()[0]
+    if _URL_RE.match(token):
+        return None
+    rel = token.split("§", 1)[0].rstrip(".,;:")
+    if not rel or rel.startswith("/") or ".." in Path(rel).parts:
+        return f"external evidence {item_id} pointer must be a repo-relative path or URL: {pointer!r}"
+    if any(ch in rel for ch in "*?["):
+        if not list(REPO.glob(rel)):
+            return f"external evidence {item_id} pointer glob matches nothing: {rel!r}"
+        return None
+    if not (REPO / rel).exists():
+        return f"external evidence {item_id} pointer does not exist in repo: {rel!r}"
+    return None
+
+
+def verify_evidence_signature(evidence_path: Path, sig_path: Path, pubkey_path: Path) -> list[str]:
+    """Verify the detached Ed25519 signature over the exact evidence bytes.
+
+    Fail-closed on every failure mode (missing key, missing signature, bad
+    base64, signature/key mismatch). The committed public key is the trust
+    anchor: an agent that shares the GitHub token can edit the JSON to claim
+    every item is closed, but it cannot produce a signature the key accepts.
+    """
+    if not pubkey_path.is_file():
+        return [
+            f"GA evidence public key missing: {pubkey_path} "
+            "(the GA decision owner generates a key offline and commits the public half; see docs/ga-gate.md)"
+        ]
+    if not sig_path.is_file():
+        return [f"GA evidence signature missing: {sig_path} (sign with scripts/ga_evidence_signing.py sign)"]
+    try:
+        raw = base64.b64decode(pubkey_path.read_text(encoding="utf-8").strip(), validate=True)
+    except (OSError, ValueError) as exc:
+        return [f"GA evidence public key unreadable: {pubkey_path}: {exc}"]
+    if len(raw) != 32:
+        return [f"GA evidence public key must be 32 raw Ed25519 bytes (base64), got {len(raw)} bytes"]
+    try:
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    except ImportError:
+        return ["cannot verify GA evidence signature: Python package 'cryptography' is not installed"]
+    key = Ed25519PublicKey.from_public_bytes(raw)
+    try:
+        sig = base64.b64decode(sig_path.read_text(encoding="utf-8").strip(), validate=True)
+    except (OSError, ValueError) as exc:
+        return [f"GA evidence signature unreadable: {sig_path}: {exc}"]
+    try:
+        key.verify(sig, evidence_path.read_bytes())
+    except InvalidSignature:
+        return [
+            "GA evidence signature does not verify against the committed public key "
+            "(the evidence JSON was modified, or it was signed with a different key)"
+        ]
+    return []
+
+
 def validate_evidence(data: object) -> list[str]:
     """Validate the human-signed external-evidence declaration."""
     blockers: list[str] = []
@@ -203,16 +289,38 @@ def validate_evidence(data: object) -> list[str]:
             continue
         if item.get("status") != "closed":
             blockers.append(f"external evidence {required} is not closed (status={item.get('status')!r})")
-        if not isinstance(item.get("evidence"), str) or not item["evidence"].strip():
+        pointer = item.get("evidence")
+        if not isinstance(pointer, str) or not pointer.strip():
             blockers.append(f"external evidence {required} has no evidence pointer")
-        if not isinstance(item.get("closed_at"), str) or not item["closed_at"].strip():
+        else:
+            problem = evidence_pointer_problem(required, pointer)
+            if problem:
+                blockers.append(problem)
+        closed_at = item.get("closed_at")
+        if not isinstance(closed_at, str) or not closed_at.strip():
             blockers.append(f"external evidence {required} has no closed_at date")
+        else:
+            try:
+                datetime.date.fromisoformat(closed_at.strip())
+            except ValueError:
+                blockers.append(
+                    f"external evidence {required} closed_at is not an ISO date (YYYY-MM-DD): {closed_at!r}"
+                )
     return blockers
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="LEVEE GA entry gate.")
     parser.add_argument("--evidence", help="path to the signed external-evidence JSON")
+    parser.add_argument(
+        "--evidence-sig",
+        help="detached Ed25519 signature over the evidence file bytes (default: <evidence>.sig)",
+    )
+    parser.add_argument(
+        "--pubkey",
+        default=str(GA_EVIDENCE_PUBKEY),
+        help="committed Ed25519 public key, base64 of the raw 32 bytes (default: docs/ga-evidence-pubkey.ed25519)",
+    )
     args = parser.parse_args(argv)
 
     blockers: list[str] = []
@@ -273,6 +381,12 @@ def main(argv: list[str] | None = None) -> int:
         else:
             blockers.extend(validate_evidence(evidence))
             evidence_owner = evidence.get("ga_decision_owner", "")
+            sig_path = (
+                Path(args.evidence_sig)
+                if args.evidence_sig
+                else evidence_path.with_name(evidence_path.name + EVIDENCE_SIG_SUFFIX)
+            )
+            blockers.extend(verify_evidence_signature(evidence_path, sig_path, Path(args.pubkey)))
 
     if blockers:
         for message in blockers:

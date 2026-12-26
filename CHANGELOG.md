@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 门禁加固（GA 外部证据 Ed25519 签名 + 证据指针存在性；scope-freeze 测试/夹具豁免）
+
+- **GA 外部证据必须由负责人离线 Ed25519 私钥签名**（`scripts/check_ga_gate.py` + 新 `scripts/ga_evidence_signing.py`）：`--evidence` 默认读 `<evidence>.sig`（可选 `--evidence-sig`），用仓库提交的公钥 `docs/ga-evidence-pubkey.ed25519`（base64 原始 32 字节，可选 `--pubkey`）验签文件原始字节；公钥缺失/签名缺失/格式错/验签不过全部 fail-closed 并写明原因。`ga_evidence_signing.py` 提供 `keygen`（拒绝覆盖、`GA_EVIDENCE_KEY_PASSWORD` 可加密私钥）、`sign`、`verify` 三个子命令。理由：所有 agent 共用同一个 GitHub token，未签名 JSON 谁都能写成全 closed——签名私钥只由 GA 决策负责人离线保管，不进仓库。
+- **证据指针与日期不再只验非空**：`validate_evidence` 现要求每项 `evidence` 的首 token 为 `https://`/`http://` URL，或仓库内真实存在的相对路径（可带 `§` 节号/glob），拒绝 `..` 越界与「未来文件」（如 `docs/soak-report.md` 尚不存在）；`closed_at` 必须是 `YYYY-MM-DD`。
+- **scope-freeze 测试/夹具豁免**（`scripts/check_scope_freeze.py` 新增 `AREA_EXEMPT_PATTERNS`，与 `docs/scope-freeze.md` §2「测验/文档不需要额外批准」对齐）：`console-redesign` 的 `web/` 前缀下 `web/src/test/`、`web/**/*.spec.ts|test.ts` 等、`web/visual-baseline/`、`web/scripts/`、`web/.browser-shots/` 不再要求 `scope-freeze-approved` 标签（此前 #674/#676/#678 这类依赖/测试 PR 都要打标签，标签被稀释）；`web/src/views/*.vue`、`web/src/components/*.vue`、`web/src/main.ts`、`web/package*.json`、`web/vite.config.ts`、`internal/web/**` 仍冻结。
+- **测试**：`test_check_ga_gate.py` 20 → 33 例（指针存在/URL/glob/越界/ISO 日期；签名往返、篡改、缺签名、缺公钥、错密钥、坏公钥、keygen 不覆盖、verify 子命令）；`test_scope_freeze.py` 13 → 15 例（测试/夹具豁免且产品路径仍冻结）；ci.yml release-gate pip 增 `cryptography==50.0.1`、点名表增 `test_check_ga_gate` `test_scope_freeze`。
+- **文档**：`docs/ga-gate.md` 增「签名（脱离共享 token 的人签）」与指针规则；`docs/scope-freeze.md` 增测试/夹具豁免说明。
+- **边界**：公钥是信任锚——能改仓库的人仍能换公钥（但那是可审计提交）；私钥必须负责人离线保管，不要交给 agent。仓库当前尚未提交 `docs/ga-evidence-pubkey.ed25519`，GA 门对带 `--evidence` 的运行会多一条公钥缺失 blocker（属预期，等负责人 keygen 后提交公钥）。
+
 ### 前端测试（视图级 mount 测试：ConversationView 全交互 + NotFoundView 路由动作）
 
 - `web/src/test/mount.ts` 的 `mount()` 增可选第 4 参 `install(app)`：视图级测试用它装真实插件（`ElementPlus`、全局 icon 集、memory router），与 `main.ts` 装配一致（既有叶子组件测试不受影响）。

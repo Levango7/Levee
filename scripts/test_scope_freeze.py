@@ -56,6 +56,40 @@ class ClassifyTests(unittest.TestCase):
         ):
             self.assertIsNone(scope.classify(path), path)
 
+    def test_web_test_and_fixture_paths_are_not_frozen(self):
+        # docs/scope-freeze.md §2 promises tests need no extra approval; mount
+        # specs, the jsdom harness, the browser/visual check scripts and the
+        # visual baseline fixtures do not change what the console renders.
+        for path in (
+            "web/src/test/mount.ts",
+            "web/src/test/mount.spec.ts",
+            "web/src/views/ConversationView.mount.spec.ts",
+            "web/src/components/StatusTag.spec.ts",
+            "web/visual-baseline/changes.png",
+            "web/visual-baseline/manifest.json",
+            "web/scripts/visual-baseline.mjs",
+            "web/scripts/browser-check.mjs",
+            "web/.browser-shots/visual/changes.png",
+        ):
+            self.assertIsNone(scope.classify(path), path)
+
+    def test_web_product_paths_stay_frozen(self):
+        # The exemption must not leak into actual console surface: views,
+        # components, app bootstrap, package manifests and the embedded dist
+        # still need the owner's acknowledgement.
+        for path in (
+            "web/src/views/ConversationView.vue",
+            "web/src/components/StatusTag.vue",
+            "web/src/main.ts",
+            "web/src/styles/index.css",
+            "web/package.json",
+            "web/package-lock.json",
+            "web/vite.config.ts",
+            "internal/web/dist/assets/index-abc.js",
+            "internal/web/server.go",
+        ):
+            self.assertEqual(scope.classify(path), "console-redesign", path)
+
     def test_prefix_must_be_a_directory_boundary(self):
         # "internal/clusterx/" is not "internal/cluster/".
         self.assertIsNone(scope.classify("internal/clusterx/node.go"))

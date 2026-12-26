@@ -41,9 +41,10 @@ jobs:
           python-version: '3.12'
       - name: install Python deps for the contract gate
         # check_contract_examples.py resolves cross-file $refs with jsonschema +
-        # referencing (pinned to the versions the gate was validated with).
-        # Installed before the self-tests so its suite can import them too.
-        run: python -m pip install --quiet --disable-pip-version-check 'jsonschema==4.26.0' 'referencing==0.37.0'
+        # referencing (pinned to the versions the gate was validated with);
+        # check_ga_gate.py verifies the Ed25519 external-evidence signature with
+        # cryptography. Installed before the self-tests so their suites import them.
+        run: python -m pip install --quiet --disable-pip-version-check 'jsonschema==4.26.0' 'referencing==0.37.0' 'cryptography==50.0.1'
       - name: release script self-tests
         # Discovery rather than a hard-coded file list: a suite added later is
         # picked up without anyone remembering to edit this step. An empty
@@ -66,7 +67,7 @@ jobs:
           failures=""
           python -m unittest discover -s scripts -p 'test_*.py' -v 2>&1 | tee /tmp/py.log \
             || failures="unittest"
-          for suite in test_require_ci_release test_check_release_versions test_ci_aggregate test_release_workflow_budget test_changelog_structure test_release_gate_step test_landing_shape_step test_check_codeql_action_lockstep test_doc_anchors test_roadmap_status test_blocked_items test_ci_browser_shots test_check_doc_declarations test_ci_docgen_gate test_ci_build_matrix test_check_adr_numbering test_check_pilot_metrics test_check_contract_examples test_release_environment_gate test_visual_baseline_gate; do
+          for suite in test_require_ci_release test_check_release_versions test_ci_aggregate test_release_workflow_budget test_changelog_structure test_release_gate_step test_landing_shape_step test_check_codeql_action_lockstep test_doc_anchors test_roadmap_status test_blocked_items test_ci_browser_shots test_check_doc_declarations test_ci_docgen_gate test_ci_build_matrix test_check_adr_numbering test_check_pilot_metrics test_check_contract_examples test_release_environment_gate test_visual_baseline_gate test_check_ga_gate test_scope_freeze; do
             grep -q "$suite" /tmp/py.log \
               || { echo "::error::discovery collected nothing for $suite (renamed or deleted?)"; failures="$failures missing:$suite"; }
           done
