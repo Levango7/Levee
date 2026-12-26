@@ -66,7 +66,7 @@ jobs:
           failures=""
           python -m unittest discover -s scripts -p 'test_*.py' -v 2>&1 | tee /tmp/py.log \
             || failures="unittest"
-          for suite in test_require_ci_release test_check_release_versions test_ci_aggregate test_release_workflow_budget test_changelog_structure test_release_gate_step test_landing_shape_step test_check_codeql_action_lockstep test_doc_anchors test_roadmap_status test_blocked_items test_ci_browser_shots test_check_doc_declarations test_ci_docgen_gate test_ci_build_matrix test_check_adr_numbering test_check_pilot_metrics test_check_contract_examples test_release_environment_gate; do
+          for suite in test_require_ci_release test_check_release_versions test_ci_aggregate test_release_workflow_budget test_changelog_structure test_release_gate_step test_landing_shape_step test_check_codeql_action_lockstep test_doc_anchors test_roadmap_status test_blocked_items test_ci_browser_shots test_check_doc_declarations test_ci_docgen_gate test_ci_build_matrix test_check_adr_numbering test_check_pilot_metrics test_check_contract_examples test_release_environment_gate test_visual_baseline_gate; do
             grep -q "$suite" /tmp/py.log \
               || { echo "::error::discovery collected nothing for $suite (renamed or deleted?)"; failures="$failures missing:$suite"; }
           done
@@ -975,6 +975,18 @@ jobs:
           done
           echo "::error::puppeteer-core install failed after 3 attempts"
           exit 1
+      # Pixel-regression baseline gate: only the chrome-on-ubuntu leg runs it,
+      # against a pinned Chrome for Testing build (the runner's own Chrome
+      # version floats weekly; a pixel baseline belongs to one exact binary and
+      # OS font stack). The other three legs keep assertion-only browser-check.
+      - name: install pinned Chrome for visual baseline
+        if: matrix.browser == 'chrome' && matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-linux64.zip" -o /tmp/chrome-for-testing.zip
+          unzip -q /tmp/chrome-for-testing.zip -d /tmp/chrome-for-testing
+          /tmp/chrome-for-testing/chrome-linux64/chrome --version
       # Services, wait, and the check run in ONE shell step on purpose. GitHub
       # Actions runs each step in its own shell, and a `&`-backgrounded child
       # dies with it: on ubuntu it happened to survive long enough (Linux
@@ -1028,6 +1040,13 @@ jobs:
             exit 1
           fi
           BROWSER_CHECK_REQUIRE=1 BASE_URL=http://127.0.0.1:5173             MOCK_URL=http://127.0.0.1:4599 SHOT_DIR=.browser-shots             BROWSER_CHECK_BROWSER=${{ matrix.browser }}             node scripts/browser-check.mjs --shots
+          # Same shell step, so the mock + dev server are still alive. On the
+          # canonical leg this is a pixel gate against web/visual-baseline/
+          # (missing baselines are captured into SHOT_DIR/visual/ and uploaded
+          # by the always() artifact step below, which is how they are seeded).
+          if [ "${{ matrix.browser }}" = "chrome" ] && [ "${{ matrix.os }}" = "ubuntu-latest" ]; then
+            CHROME_PATH=/tmp/chrome-for-testing/chrome-linux64/chrome VISUAL_BASELINE_REQUIRE=1 node scripts/visual-baseline.mjs
+          fi
         env:
           VITE_API_TARGET: 'http://127.0.0.1:4599'
       # The screenshots (including the one the settle timeout takes of the page
