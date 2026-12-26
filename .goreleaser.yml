@@ -33,6 +33,35 @@ archives:
 checksum:
   name_template: checksums.txt
 
+# Supply-chain evidence attached to every release:
+# - one SPDX JSON SBOM per platform archive (syft, installed in release.yml);
+# - keyless cosign signature bundle over checksums.txt (GitHub OIDC, no key
+#   material stored in the repo; verify with:
+#     cosign verify-blob --bundle checksums.txt.sigstore.json \
+#       --certificate-identity-regexp 'https://github.com/Levango7/Levee/' \
+#       --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+#       checksums.txt
+sboms:
+  - id: archive
+    artifacts: archive
+    # Drop goreleaser's default `--enrich all`: enrichment fetches extra
+    # metadata over the network, and the SBOM is complete (package + file
+    # inventory) without it — keeps release SBOM generation offline/deterministic.
+    args:
+      - "$artifact"
+      - "--output"
+      - "spdx-json=$document"
+
+signs:
+  - cmd: cosign
+    signature: "${artifact}.sigstore.json"
+    args:
+      - "sign-blob"
+      - "--bundle=${signature}"
+      - "${artifact}"
+      - "--yes"
+    artifacts: checksum
+
 changelog:
   sort: asc
   filters:

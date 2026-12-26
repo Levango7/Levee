@@ -8,7 +8,9 @@
 - **仓库侧前置条件**（机器可判，硬失败）：最新 tag 存在、release notes 存在、
   CHANGELOG 已切版（不再标「未切版」）、Helm `appVersion`/`values.image.tag` 与
   README「当前版本」都指向该 tag、GitHub Release 存在且 **不是 draft、不是
-  prerelease**、资产数 7。
+  prerelease**、资产齐套（6 个平台包 + `checksums.txt` + `checksums.txt.sigstore.json`
+  + `levee-chart_<version>.tgz` + 每个平台包一份 `*.sbom.json`）。
+  资产按**名字**核（不再数个数）：供应链制品每加一类个数就变，名字集合才是判据。
 - **外部证据**（机器不判，人签）：A-4 真实环境干净安装、A-5 多节点租约锁 4–6 周
   浸泡、D-2 运营层资产、设计伙伴试点指标（MTTR / 采纳率 / 回滚成功率 / 证据完整性）。
   这些以一份 `--evidence` JSON 声明，每项 `closed` 且带证据指针与日期；**缺声明即
@@ -27,9 +29,22 @@ python scripts/check_ga_gate.py --evidence <signed-ga-evidence.json>
 
 ```
 ::error::GitHub Release for v1.27.0-rc.5 is a prerelease — GA must flip prerelease=false
+::error::GitHub Release for v1.27.0-rc.5 missing asset checksums.txt.sigstore.json
+::error::GitHub Release for v1.27.0-rc.5 missing asset levee-chart_1.27.0-rc.5.tgz
+::error::GitHub Release for v1.27.0-rc.5 carries 0 SBOM file(s), expected at least 6 (*.sbom.json)
 ::error::external evidence declaration missing (pass --evidence; a GA call is a human decision,
          the machine refuses to decide external facts)
-GA GATE FAILED: 2 blocker(s) — v1.27.0-rc.5 is not GA-ready
+GA GATE FAILED: 5 blocker(s) — v1.27.0-rc.5 is not GA-ready
+```
+
+rc.5 是加供应链制品（SBOM / Sigstore 签名 / chart 包）之前的发布，所以资产名字面
+确实缺三样——这不是误报；下一个 tag 起 `release.yml` 会自动补齐。验签与验 SBOM：
+
+```bash
+cosign verify-blob --bundle checksums.txt.sigstore.json \
+  --certificate-identity-regexp 'https://github.com/Levango7/Levee/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  checksums.txt
 ```
 
 ## 证据声明形态

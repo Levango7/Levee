@@ -103,6 +103,52 @@ class EvidenceValidationTest(unittest.TestCase):
         self.assertTrue(any("A-5" in message for message in blockers))
 
 
+class ReleaseAssetSetTest(unittest.TestCase):
+    """The GA release must carry supply-chain evidence, checked by name."""
+
+    TAG = "v1.27.0"
+
+    def _complete(self) -> list[str]:
+        version = self.TAG.lstrip("v")
+        archives = [f"levee_{version}_{platform}" for platform in check_ga_gate.PLATFORM_ARCHIVES]
+        names = archives + [
+            "checksums.txt",
+            "checksums.txt.sigstore.json",
+            f"levee-chart_{version}.tgz",
+        ]
+        names += [f"{archive}.sbom.json" for archive in archives]
+        return names
+
+    def test_complete_asset_set_passes(self) -> None:
+        self.assertEqual(check_ga_gate.release_asset_problems(self.TAG, self._complete()), [])
+
+    def test_missing_platform_archive_fails(self) -> None:
+        names = [name for name in self._complete() if not name.endswith("windows_arm64.zip")]
+        problems = check_ga_gate.release_asset_problems(self.TAG, names)
+        self.assertTrue(any("windows_arm64.zip" in message for message in problems), problems)
+
+    def test_missing_sigstore_bundle_fails(self) -> None:
+        names = [name for name in self._complete() if name != "checksums.txt.sigstore.json"]
+        problems = check_ga_gate.release_asset_problems(self.TAG, names)
+        self.assertTrue(any("checksums.txt.sigstore.json" in message for message in problems), problems)
+
+    def test_missing_chart_fails(self) -> None:
+        names = [name for name in self._complete() if not name.startswith("levee-chart_")]
+        problems = check_ga_gate.release_asset_problems(self.TAG, names)
+        self.assertTrue(any("levee-chart_1.27.0.tgz" in message for message in problems), problems)
+
+    def test_too_few_sboms_fails(self) -> None:
+        names = [name for name in self._complete() if not name.endswith(".sbom.json")]
+        names += ["levee_1.27.0_linux_amd64.tar.gz.sbom.json"]
+        problems = check_ga_gate.release_asset_problems(self.TAG, names)
+        self.assertTrue(any("SBOM" in message for message in problems), problems)
+
+    def test_release_assets_are_version_scoped(self) -> None:
+        names = self._complete()
+        problems = check_ga_gate.release_asset_problems("v1.27.0-rc.6", names)
+        self.assertTrue(any("levee_1.27.0-rc.6_linux_amd64.tar.gz" in message for message in problems))
+
+
 class RealRepositoryGateTest(unittest.TestCase):
     """The real repo must NOT pass the GA gate today.
 
