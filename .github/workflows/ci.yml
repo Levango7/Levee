@@ -987,6 +987,13 @@ jobs:
           curl -fsSL --retry 3 "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-linux64.zip" -o /tmp/chrome-for-testing.zip
           unzip -q /tmp/chrome-for-testing.zip -d /tmp/chrome-for-testing
           /tmp/chrome-for-testing/chrome-linux64/chrome --version
+          # The ubuntu runner ships no CJK fonts; without these the console's
+          # Chinese copy renders as tofu boxes (observed on the first baseline
+          # capture) — the pixel gate would be comparing empty glyph boxes.
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq fonts-noto-cjk
+          fc-cache -f >/dev/null 2>&1 || true
+          fc-match "Noto Sans CJK SC" | head -1
       # Services, wait, and the check run in ONE shell step on purpose. GitHub
       # Actions runs each step in its own shell, and a `&`-backgrounded child
       # dies with it: on ubuntu it happened to survive long enough (Linux

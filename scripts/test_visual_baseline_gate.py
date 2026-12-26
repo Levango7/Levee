@@ -52,6 +52,11 @@ class VisualBaselineGateTest(unittest.TestCase):
             r"chrome-for-testing-public/(\d+\.\d+\.\d+\.\d+)/linux64/chrome-linux64\.zip",
             "the Chrome for Testing URL must pin an exact version, not a floating channel",
         )
+        self.assertIn(
+            "fonts-noto-cjk",
+            block,
+            "the ubuntu runner has no CJK fonts; without them the console's Chinese copy renders as tofu boxes in every baseline",
+        )
 
     def test_visual_gate_runs_on_the_canonical_leg_only(self) -> None:
         self.assertIn(
