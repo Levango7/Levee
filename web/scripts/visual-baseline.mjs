@@ -50,7 +50,11 @@ const BASE = process.env.BASE_URL || 'http://127.0.0.1:5173'
 const MOCK = process.env.MOCK_URL || 'http://127.0.0.1:4599'
 const UPDATE = process.argv.includes('--update')
 const REQUIRED = process.env.VISUAL_BASELINE_REQUIRE === '1'
-const MAX_DIFF_PIXELS = Number(process.env.VISUAL_MAX_DIFF_PIXELS || '100')
+// 1500px (~0.12% of 1440x900) absorbs headless-Chrome anti-aliasing jitter
+// between two runs of the same pinned binary (observed 0–570px across the six
+// screens) while still catching layout shifts or copy changes, which move
+// thousands of pixels.
+const MAX_DIFF_PIXELS = Number(process.env.VISUAL_MAX_DIFF_PIXELS || '1500')
 const SETTLE_DEADLINE_MS = Number(process.env.VISUAL_SETTLE_MS || '30000')
 const VIEWPORT = { width: 1440, height: 900 }
 
