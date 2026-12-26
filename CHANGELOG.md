@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 前端测试（叶子组件真实 mount 测试 + axe-core 可及性门；不引入 @vue/test-utils）
+
+- **新增 `web/src/test/mount.ts`**：用 Vue 自带 `createApp` + `h` 把组件挂进真实 jsdom 容器（`mount(component, props, slots)`），并提供 `axeViolations(container)`（axe-core 4.14.1，`color-contrast` 关闭因 jsdom 无布局；其余 DOM/ARIA 规则全开）。**不引入 `@vue/test-utils`**：2.6.0 拖入 js-beautify / glob / minimatch，触发 #674 新加的 `npm audit --audit-level=moderate` 门（5 条 moderate）；`axe-core` 零依赖，审计 0 vulnerabilities。
+- **4 个叶子组件 mount 测试**（`web/src/components/*.mount.spec.ts`，彼此独立的真实渲染断言，不再是源码文本守卫）：`StatusTag`（15 个状态逐一断言 label 来自 `STATUS_LABEL` 与此前写在注释里的 5-tone 分类、running 打 `lv-dot--live`、plain/pill、未知状态落 idle 且显示原词）、`HashCell`（中段省略 head8…tail6、title 带全值、空值「—」与未封链 title）、`MetricCard`（非交互 div / 交互 button type=button + click 才 emit select + selected class、footnote 恒渲染）、`StateBlock`（三档 role=status + 各自标题、error 重试按钮 emit retry、empty 仅 actionLabel/slot 才给动作、forbidden 引述原因且无重试）。
+- **可及性门带负对照**：`web/src/test/mount.spec.ts` 断言 axe 对无名称 `<button>` 必报 `button-name`，保证「空 violations = 干净」不是空转；四个叶子组件的 axe 断言对 `color-contrast` 之外规则零违规。
+- **验证**：`npm run test` **59 文件 / 444 用例**（原 54/411，+5 文件 +33）；`test:mock-wire` 225/225；`npm run build`（vue-tsc + vite）通过且 `internal/web/dist` 重建后 **0 行差异**（测试依赖不进生产包）；`npm audit`（npmjs）0 vulnerabilities。
+- **未做**：像素级视觉基线（需要提交跨平台 Chrome 渲染基线图 + 新依赖，且与 console-redesign 冻结面冲突），本轮只落 mount + axe；既有 browser-check 的断言式几何检查继续管布局。
+
 ### 依赖与 CI 门（前端三条 advisory 清零 + npm audit 门 + CodeQL 加 JS/TS）
 
 - **前端依赖升到已修版本（`web/package.json` / `web/package-lock.json`）**：`axios` 1.21.0 → **1.22.0**（moderate，allowAbsoluteUrls 绕过重定向）、`parse5` 8.0.1 → **8.1.1**（high，低代理对 DoS，经 jsdom 传递）、`vite` 8.3.5 → **8.3.7**（critical，开发服务器被暴露时 RCE；rolldown 随 vite 8.3.7 到 1.2.19）。`npm audit --registry=https://registry.npmjs.org` 三条全消（0 vulnerabilities）；lockfile 新增条目的 resolved 归一为既有 npmmirror 主机约定，`npm ci`（默认镜像）干净通过。
