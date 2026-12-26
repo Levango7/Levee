@@ -50,7 +50,10 @@ soak -db /root/levee-soak/soak-72h.db -resume -budget 72h -rate 10 -writers 2 -p
   -progress-interval 30s
 ```
 
-（systemd unit 示例见 `deploy/soak/levee-soak-72h.service`；换机器/重跑时把 state 与 db 路径换到新目录即可，
+（systemd unit 示例见 `deploy/soak/levee-soak-72h.service` 与配套的 `OnSuccess=` 归档单元
+`levee-soak-72h-archive.service` + `levee-soak-archive.sh`：预算耗尽的干净退出会触发一次性归档，
+把 `summary.json` / `state.json` / `soak.log` 复制到 `/root/levee-soak/archive/<UTC stamp>/` 与
+Windows 可见的 `F:\Nexus\levee-soak-evidence\`；换机器/重跑时把 state 与 db 路径换到新目录即可，
 `-budget` 不可与无 `-state` 组合——参数校验会 exit 2。）
 
 ## 测什么

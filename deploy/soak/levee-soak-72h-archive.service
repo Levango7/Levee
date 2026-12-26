@@ -1,0 +1,17 @@
+# Triggered by OnSuccess= of levee-soak-72h.service (systemd >= 249).
+# The soak unit exits 0 only when the 72h budget is spent and the final
+# full-chain Verify is valid; this unit copies summary.json + state.json +
+# soak.log to /root/levee-soak/archive/<stamp>/ and to F:\Nexus\levee-soak-evidence\.
+#
+# Install:
+#   sudo cp deploy/soak/levee-soak-archive.sh /usr/local/bin/levee-soak-archive
+#   sudo chmod 755 /usr/local/bin/levee-soak-archive
+#   sudo cp deploy/soak/levee-soak-72h-archive.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+[Unit]
+Description=Archive LEVEE 72h soak evidence (summary + state + log)
+After=levee-soak-72h.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/levee-soak-archive
