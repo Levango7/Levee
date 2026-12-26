@@ -1,0 +1,42 @@
+{
+  "generated_at": "2026-12-27T00:15:00Z",
+  "chrome_version": "Chrome/159.0.8154.112",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "timezone": "UTC",
+  "fixed_now": "2026-01-15T09:30:00Z",
+  "targets": [
+    {
+      "name": "changes",
+      "path": "/changes",
+      "wait_for": ".el-table__row"
+    },
+    {
+      "name": "change-detail",
+      "path": "/changes/run-1000",
+      "wait_for": ".detail"
+    },
+    {
+      "name": "approval",
+      "path": "/approval",
+      "wait_for": ".el-table__row"
+    },
+    {
+      "name": "audit",
+      "path": "/audit",
+      "wait_for": ".levee-page"
+    },
+    {
+      "name": "cluster",
+      "path": "/cluster",
+      "wait_for": ".levee-page"
+    },
+    {
+      "name": "conversation",
+      "path": "/conversation",
+      "wait_for": ".sessions"
+    }
+  ]
+}
