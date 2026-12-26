@@ -326,7 +326,7 @@ tag 指向合并提交 `5139395f`，那是本条生效前的事实）。
 **落地后的核验**：设置生效后确认网页合并按钮只剩 Rebase；每笔落地后仍用 §5.4 已记的机器核——
 `git rev-list --parents -1 origin/master | awk '{print NF-1}'` 应为 `1`。
 
-**落地状态（2026-12-26）**：第 1 条（`allow_merge_commit=false`、`allow_squash_merge=false`、只留 rebase）与第 2 条（master 保护 `required_linear_history=true`，唯一 required context 仍为 `check (all jobs passed)`）已在仓库设置中启用；另加 `v*` tag 保护 ruleset（`protect-release-tags`：deletion / update / non_fast_forward 全禁）。`enforce_admins` 仍为 `false`（管理员仍可直推，规则未变）。
+**落地状态（2026-12-26）**：第 1 条（`allow_merge_commit=false`、`allow_squash_merge=false`、只留 rebase）与第 2 条（master 保护 `required_linear_history=true`，唯一 required context 仍为 `check (all jobs passed)`）已在仓库设置中启用；另加 `v*` tag 保护 ruleset（`protect-release-tags`：deletion / update / non_fast_forward 全禁）。**发布另加 environment 门**：`release` environment（required reviewer = `Levango7`，`prevent_self_review=false`；deployment branch policy 只放行 type=tag、name=`v*`）已创建，`release.yml` 的 `goreleaser` job 声明 `environment: release`，`chart` 与 `image` 都 `needs: goreleaser`——切 tag 后 goreleaser 停在 Waiting，须人在 Actions UI 点批准才继续发布/签名/推镜像（`scripts/test_release_environment_gate.py` 钉住 workflow 侧）。`enforce_admins` 仍为 `false`（管理员仍可直推，规则未变）；environment 的 `can_admins_bypass` 为 GitHub 默认 `true`。
 
 ## 第6章 测试要求
 
