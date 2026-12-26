@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### 前端测试（视图级 mount 测试：ConversationView 全交互 + NotFoundView 路由动作）
+
+- `web/src/test/mount.ts` 的 `mount()` 增可选第 4 参 `install(app)`：视图级测试用它装真实插件（`ElementPlus`、全局 icon 集、memory router），与 `main.ts` 装配一致（既有叶子组件测试不受影响）。
+- 新增 `web/src/views/ConversationView.mount.spec.ts`（4 例，真实渲染而非源码文本守卫）：`vi.mock('@/api')` 的 conversationApi + ElementPlus/icons/memory router；覆盖① 以解码后的 operator 拉会话、列表渲染状态标签/消息数、点开会话显示消息；② `reviewing` 态且消息带 `recommendation_id` 才出「一键生成变更并提交审批」按钮，点击经 `sendMessage` 发「执行」，刷新成 `done` 后按钮消失、`<router-link>` 指向 `/changes/chg-42`；③ 会话列表失败进 error tier StateBlock 并显示服务端消息，点「重试」二次拉取成功恢复列表；④ 空状态点「新建」→ `newSession` + 打开会话出现 composer。
+- 新增 `web/src/views/NotFoundView.mount.spec.ts`（1 例）：404 文案 + 两按钮真实调用 `router.push('/')` / `router.back()`。
+- 验证：`npm run test` **61 文件 / 449 用例**（原 59/444，+2 文件 +5）；`npm run build`（vue-tsc+vite）通过且 `internal/web/dist` **0 行差异**（未改产品源码）。
+- 边界：其余视图（ChangesView / ApprovalView / ChangeDetail / Audit / Cluster / System 等）仍为源码守卫，未做 mount（依赖多、mock 面大）。
+
 ### 前端测试（叶子组件真实 mount 测试 + axe-core 可及性门；不引入 @vue/test-utils）
 
 - **新增 `web/src/test/mount.ts`**：用 Vue 自带 `createApp` + `h` 把组件挂进真实 jsdom 容器（`mount(component, props, slots)`），并提供 `axeViolations(container)`（axe-core 4.14.1，`color-contrast` 关闭因 jsdom 无布局；其余 DOM/ARIA 规则全开）。**不引入 `@vue/test-utils`**：2.6.0 拖入 js-beautify / glob / minimatch，触发 #674 新加的 `npm audit --audit-level=moderate` 门（5 条 moderate）；`axe-core` 零依赖，审计 0 vulnerabilities。
