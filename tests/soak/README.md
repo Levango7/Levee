@@ -22,7 +22,36 @@ LEVEE_PG_TEST_DSN='postgres://levee:levee-ci@127.0.0.1:5432/levee_soak?sslmode=d
 ```
 
 参数：`-duration`（0 = 直到 Ctrl+C）、`-writers`、`-preload`、`-verify-interval`（0 关闭周期校验）、
-`-db`、`-keep-db`、`-out`、`-pg-dsn`（非空即走 PostgreSQL，忽略 `-db`/`-keep-db`）。
+`-db`、`-keep-db`、`-out`、`-pg-dsn`（非空即走 PostgreSQL，忽略 `-db`/`-keep-db`）；
+持久长跑用 `-budget`（跨重启的总墙钟预算，需配 `-state`）、`-resume`（已有库时跳过 preload 续写）、
+`-rate`（全局写速上限，写/sec，0=不限）、`-state`（进度/状态 JSON，原子写）、`-progress-interval`（默认 30s）。
+
+## 72h durable 长跑（-budget / -resume / -rate / -state）
+
+72 小时不能赌「一个进程永远不重启」：机器会睡、会被重启、进程会被 OOM。durable 模式把
+「总预算锚点 + 累计校验计数」放进 `-state` 文件，进程每次启动时读回原始 `started_at` 算剩余窗口：
+
+- `-budget 72h -state state.json`：把预算锚点记在 state 里；本次进程只跑 `剩余 = budget - since(started_at)`。
+  预算耗尽时**不再写**，只做一次 final verify 并把 `done=true` 写进 state 后正常退出。
+- `-resume -db soak.db`：库已存在时跳过 preload（否则 `soak-seed-*` 主键冲突），先对现有链做一次全链
+  Verify；写者 ID 带本次进程启动 tag（`soak-<runTag>-<w>-<seq>`），seq 从 0 重计也不会撞 ID。
+- `-rate 10`：全局共享 ticker 限速（所有写者合计），把 72h 的库增长封在可控范围
+  （10 写/sec × 72h ≈ 260 万行 ≈ 2.6 GB）。`-rate 0` 行为与旧版一致（不限速）。
+- `-state`：每 `-progress-interval` 重写一次进度（原子 rename），字段：`started_at` / `elapsed_seconds` /
+  `done` / `writes_this_run` / `errors_this_run` / `verify_checks`（跨 resume 累计）/ `verify_invalid` /
+  `verify_errors` / `last_verify_valid` / `last_verify_ms` / `verified_count` / `db_size_bytes`。
+  收到 SIGTERM/SIGINT 时走同样的优雅收尾（`done=false`，下次 `-resume` 继续剩余预算）。
+
+推荐 72h 调用（systemd `Restart=on-failure` 下重启即续跑；机器休眠则墙钟照走、醒来续跑）：
+
+```bash
+soak -db /root/levee-soak/soak-72h.db -resume -budget 72h -rate 10 -writers 2 -preload 10000 \
+  -verify-interval 15m -state /root/levee-soak/state.json -out /root/levee-soak/summary.json \
+  -progress-interval 30s
+```
+
+（systemd unit 示例见 `deploy/soak/levee-soak-72h.service`；换机器/重跑时把 state 与 db 路径换到新目录即可，
+`-budget` 不可与无 `-state` 组合——参数校验会 exit 2。）
 
 ## 测什么
 
@@ -68,7 +97,10 @@ LEVEE_PG_TEST_DSN='postgres://levee:levee-ci@127.0.0.1:5432/levee_soak?sslmode=d
   5 次校验全 valid；`final_count` 1618、`final_unsealed` 0、`seal_failures` 0；DB 9,961,999 字节。
   单机容器数据，不是生产容量。`-duration` 现在只算写负载窗口（此前把预加载算进去：PG 预加载
   2000 行约 13 秒，旧口径下 20s 只给写负载剩 ~6 秒）。
-- **没有**完成 72 小时长跑；这仍需要在安静/专用的机器上进行并把 JSON 摘要作为证据归档。
+- **72 小时长跑（2026-12-26 起，WSL2，durable 模式）**：`-budget 72h -rate 10 -writers 2 -preload 10000
+  -verify-interval 15m` 在 WSL2 Ubuntu-24.04 上以 systemd 服务运行（`deploy/soak/levee-soak-72h.service`），
+  状态/摘要落 `/root/levee-soak/state.json` 与 `/root/levee-soak/summary.json`。本轮完成后把
+  `summary.json` 归档为 `docs/soak/soak-72h-<date>.json`；运行中的实时进度看 `state.json`。
   当前 WSL 噪声下加锁后的单写者 benchmark 绝对值也不宜引用（见 ADR-012）。
 
 ## 与其它测试的关系
