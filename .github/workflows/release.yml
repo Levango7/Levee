@@ -45,6 +45,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # Keyless cosign signing: the job exchanges this workflow's OIDC token
+      # for a short-lived Sigstore certificate — no signing key lives in the repo.
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
@@ -55,6 +58,15 @@ jobs:
           go-version-file: go.mod  # the toolchain the module declares: setup-go's alias resolution is stale
           cache: true
 
+      # .goreleaser.yml drives both tools:
+      # - syft emits one SPDX JSON SBOM per platform archive (sboms:);
+      # - cosign signs checksums.txt with a keyless Sigstore bundle (signs:).
+      # A missing tool fails the release job on purpose — no silent degradation.
+      - name: install syft (SBOMs)
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
+      - name: install cosign (keyless checksum signature)
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
+
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de  # v7
         with:
           distribution: goreleaser
@@ -62,6 +74,48 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Helm chart packaged as a release asset. A SEPARATE job that runs after
+  # goreleaser (the GitHub Release already exists) so a chart packaging
+  # failure never blocks the binaries/archives; the run still goes red and
+  # the tag's release simply lacks the chart until fixed.
+  #
+  # Chart.yaml keeps its own chart version (0.1.0) and carries the release in
+  # appVersion; the asset filename embeds the release tag so users can tell
+  # which release a chart belongs to: levee-chart_<version>.tgz.
+  chart:
+    timeout-minutes: 15
+    name: helm chart artifact
+    needs: goreleaser
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+
+      - name: install helm
+        env:
+          HELM_VERSION: v3.18.4
+          HELM_SHA256: f8180838c23d7c7d797b208861fecb591d9ce1690d8704ed1e4cb8e2add966c1
+        run: |
+          curl -fsSL "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz" -o /tmp/helm.tgz
+          echo "${HELM_SHA256}  /tmp/helm.tgz" | sha256sum -c -
+          tar -xzf /tmp/helm.tgz -C /tmp
+          sudo install /tmp/linux-amd64/helm /usr/local/bin/helm
+          helm version --short
+
+      - name: package and attach chart
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p dist
+          helm package deploy/helm/levee --destination dist
+          pkg=$(ls dist/levee-*.tgz)
+          asset="dist/levee-chart_${version}.tgz"
+          cp "$pkg" "$asset"
+          gh release upload "$GITHUB_REF_NAME" "$asset" --clobber
 
   # Container image for Kubernetes (Helm chart) and containerized deployments.
   # A SEPARATE job on purpose: a registry outage or buildx failure must not

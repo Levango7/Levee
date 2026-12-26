@@ -15,8 +15,10 @@ for a GA decision:
   5. README 当前版本 points at it;
   6. the GitHub Release for it exists, is NOT a draft and NOT a
      prerelease (a GA candidate must be a real release);
-  7. the release carries the expected asset set (7: six platform
-     packages + checksums.txt).
+  7. the release carries the expected asset set: the six platform
+     packages, checksums.txt plus its keyless Sigstore bundle
+     (checksums.txt.sigstore.json), the Helm chart (levee-chart_<version>.tgz),
+     and one SPDX JSON SBOM per platform archive (*.sbom.json).
 - External evidence is declared in a JSON file (--evidence) that a
   human signs: every required item (A-4 real-environment install,
   A-5 multi-node soak, D-2 ops assets, design-partner pilots with
@@ -42,7 +44,14 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 REQUIRED_EXTERNAL = ("A-4", "A-5", "D-2", "PILOT")
-EXPECTED_ASSETS = 7
+PLATFORM_ARCHIVES = (
+    "linux_amd64.tar.gz",
+    "linux_arm64.tar.gz",
+    "darwin_amd64.tar.gz",
+    "darwin_arm64.tar.gz",
+    "windows_amd64.zip",
+    "windows_arm64.zip",
+)
 RELEASE = "https://github.com/Levango7/Levee/releases/tag"
 
 
@@ -122,7 +131,8 @@ def github_release(tag: str) -> dict:
                 "api",
                 f"repos/Levango7/Levee/releases/tags/{tag}",
                 "--jq",
-                "{draft: .draft, prerelease: .prerelease, assets: (.assets|length)}",
+                "{draft: .draft, prerelease: .prerelease, assets: (.assets|length), "
+                "assetNames: [.assets[].name]}",
             ]
         )
         if out:
@@ -132,6 +142,35 @@ def github_release(tag: str) -> dict:
                 pass
         _run(["sleep", "2"])
     return {}
+
+
+def required_release_assets(tag: str) -> list[str]:
+    """Asset names the release pipeline attaches beyond the six platforms."""
+    version = tag.lstrip("v")
+    return [
+        *(f"levee_{version}_{platform}" for platform in PLATFORM_ARCHIVES),
+        "checksums.txt",
+        "checksums.txt.sigstore.json",
+        f"levee-chart_{version}.tgz",
+    ]
+
+
+def release_asset_problems(tag: str, asset_names: list[str]) -> list[str]:
+    """Name-based asset check: exact count rots as supply-chain artifacts
+    (SBOMs, signatures, chart) are added, so require the named set instead."""
+    names = set(asset_names)
+    problems = [
+        f"GitHub Release for {tag} missing asset {name}"
+        for name in required_release_assets(tag)
+        if name not in names
+    ]
+    sboms = [name for name in names if name.endswith(".sbom.json")]
+    if len(sboms) < len(PLATFORM_ARCHIVES):
+        problems.append(
+            f"GitHub Release for {tag} carries {len(sboms)} SBOM file(s), "
+            f"expected at least {len(PLATFORM_ARCHIVES)} (*.sbom.json)"
+        )
+    return problems
 
 
 def validate_evidence(data: object) -> list[str]:
@@ -215,10 +254,7 @@ def main(argv: list[str] | None = None) -> int:
             blockers.append(
                 f"GitHub Release for {tag} is a prerelease — GA must flip prerelease=false"
             )
-        if release.get("assets") != EXPECTED_ASSETS:
-            blockers.append(
-                f"GitHub Release for {tag} has {release.get('assets')} assets, expected {EXPECTED_ASSETS}"
-            )
+        blockers.extend(release_asset_problems(tag, release.get("assetNames") or []))
 
     evidence_path = Path(args.evidence) if args.evidence else None
     evidence_owner = ""
