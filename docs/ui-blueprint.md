@@ -272,6 +272,6 @@ AI 对话   /conversation   ← 告警→诊断→建议→变更闭环
 | **`/m/approve/:id`、`/m/reject/:id`** | `MobileApprovalView`（481 行） | **蓝图未画**（§1 只列为独立链路） |
 | `/:pathMatch(.*)*` | `NotFoundView` | 未画 |
 
-**验证覆盖（当前真实状态）**：`browser-check` 4 腿（chrome/firefox × ubuntu/windows）覆盖 10 条主路由 + ticket 七段 + 空/失败/403 三档（仅 `/changes`）+ 双密度 + 768/1024/1280/1600 几何；**未覆盖** `/conversation`、`/login`、`/login/callback`、`/m/*`。前端单测 54 spec/411 用例（含 `ConversationView.spec.ts` 的推荐桥源码守卫），视图级用例多为源码正则守卫（**无组件 mount 测试**），无 a11y 自动检查、无视觉回归基线。
+**验证覆盖（当前真实状态）**：`browser-check` 4 腿（chrome/firefox × ubuntu/windows）覆盖 10 条主路由 + ticket 七段 + 空/失败/403 三档（仅 `/changes`）+ 双密度 + 768/1024/1280/1600 几何；**未覆盖** `/conversation`、`/login`、`/login/callback`、`/m/*`。前端单测 59 spec/444 用例（含 `ConversationView.spec.ts` 的推荐桥源码守卫）；**4 个叶子组件有真实 mount 测试 + axe-core a11y 门**（`StatusTag`/`HashCell`/`MetricCard`/`StateBlock` 的 `*.mount.spec.ts`，`web/src/test/mount.ts` 用 Vue `createApp` 挂进 jsdom、不引 @vue/test-utils；a11y 关 `color-contrast`（jsdom 无布局）并带无名称按钮负对照），视图级用例仍多为源码正则守卫（**视图级 mount 测试未做**），**无视觉回归基线**。
 
-**待办（与 GA 距离相关）**：① 蓝图补 ticket / 登录 / 移动审批三块线框；~~② Conversation 页接上后端「草稿→变更」桥~~（**2026-12-26 已接**：reviewing 态按钮 + 提升后 `/changes/<id>` 链接）；③ 关键页补浏览器断言与组件级测试；④ a11y 与视觉基线（可后置）。
+**待办（与 GA 距离相关）**：① 蓝图补 ticket / 登录 / 移动审批三块线框；~~② Conversation 页接上后端「草稿→变更」桥~~（**2026-12-26 已接**：reviewing 态按钮 + 提升后 `/changes/<id>` 链接）；③ 关键页补浏览器断言与组件级测试（叶子组件 4 个已补 mount 测试，视图级与关键页仍待）；④ a11y 与视觉基线（叶子组件 a11y 已入门，视图级 a11y 与视觉基线可后置）。
