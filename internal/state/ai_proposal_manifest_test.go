@@ -29,22 +29,22 @@ func manifestTestStore(t *testing.T) *SQLiteStore {
 
 func newManifestFixture(tenant, proposal string, revision int) *AIProposalManifest {
 	return &AIProposalManifest{
-		TenantID:          tenant,
-		ProposalID:        proposal,
-		Revision:          revision,
-		ChangeID:          "chg-1",
-		PlanHash:          "plan-hash-1",
-		ManifestDigest:    "digest-1",
-		TargetDigest:      "target-digest-1",
-		WorkflowDigest:    "workflow-digest-1",
-		RollbackDigest:    "rollback-digest-1",
-		EvidenceDigest:    "evidence-digest-1",
-		PolicyRiskLevel:   "high",
-		ApprovalTier:      "high",
-		MinApprovers:      2,
-		Approvers:         []string{"alice", "bob"},
-		TargetHosts:       []string{"web-1", "web-2"},
-		ExcludeInitiator:  true,
+		TenantID:         tenant,
+		ProposalID:       proposal,
+		Revision:         revision,
+		ChangeID:         "chg-1",
+		PlanHash:         "plan-hash-1",
+		ManifestDigest:   "digest-1",
+		TargetDigest:     "target-digest-1",
+		WorkflowDigest:   "workflow-digest-1",
+		RollbackDigest:   "rollback-digest-1",
+		EvidenceDigest:   "evidence-digest-1",
+		PolicyRiskLevel:  "high",
+		ApprovalTier:     "high",
+		MinApprovers:     2,
+		Approvers:        []string{"alice", "bob"},
+		TargetHosts:      []string{"web-1", "web-2"},
+		ExcludeInitiator: true,
 		// 固定而非 time.Now(): manifestConflict 会比较 ManifestExpiresAt
 		// (ai_proposal_manifest.go:170), 若每次 fixture 新造时间戳, 同
 		// revision 重放会因纳秒差被误判 Conflict —— CI 里就因此抖过。
