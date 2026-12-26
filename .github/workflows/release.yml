@@ -42,6 +42,13 @@ jobs:
     timeout-minutes: 30
     name: goreleaser
     needs: ci-gate
+    # Publication gate: the `release` environment is configured with the repo
+    # owner as required reviewer and a deployment branch policy that only
+    # allows tags matching `v*`. A tag push therefore pauses this job in
+    # "Waiting" until a human approves it in the Actions UI — a compromised or
+    # accidental tag push cannot publish/sign on its own. chart and image both
+    # run after this job, so one approval covers the whole publish path.
+    environment: release
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -122,6 +129,11 @@ jobs:
   # block the binary/archive release — the run still goes red so the missing
   # image is visible, but the GitHub release stays published.
   #
+  # It needs `goreleaser` (not ci-gate) so the `release` environment approval
+  # on that job gates the image push too: nothing publishes before the human
+  # reviewer approves. The binary/archive release is still unaffected by any
+  # image-side failure.
+  #
   # The image is the repo Dockerfile (node -> go -> scratch assets -> alpine
   # runtime, non-root user, /healthz HEALTHCHECK). Built multi-arch via QEMU
   # and pushed to GHCR; the version args feed the same ldflags as goreleaser
@@ -132,7 +144,7 @@ jobs:
   image:
     timeout-minutes: 60
     name: container image (ghcr.io)
-    needs: ci-gate
+    needs: goreleaser
     runs-on: ubuntu-latest
     permissions:
       contents: read

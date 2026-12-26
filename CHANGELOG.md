@@ -11,6 +11,12 @@
 - **可及性门带负对照**：`web/src/test/mount.spec.ts` 断言 axe 对无名称 `<button>` 必报 `button-name`，保证「空 violations = 干净」不是空转；四个叶子组件的 axe 断言对 `color-contrast` 之外规则零违规。
 - **验证**：`npm run test` **59 文件 / 444 用例**（原 54/411，+5 文件 +33）；`test:mock-wire` 225/225；`npm run build`（vue-tsc + vite）通过且 `internal/web/dist` 重建后 **0 行差异**（测试依赖不进生产包）；`npm audit`（npmjs）0 vulnerabilities。
 - **未做**：像素级视觉基线（需要提交跨平台 Chrome 渲染基线图 + 新依赖，且与 console-redesign 冻结面冲突），本轮只落 mount + axe；既有 browser-check 的断言式几何检查继续管布局。
+### 发布门禁（GitHub `release` environment 审批门：tag 推送须人工批准才发布）
+
+- **仓库设置**：创建 environment `release`（required reviewer = `Levango7`（用户 id 53509847），`prevent_self_review=false`，`wait_timer=0`）；deployment branch policy 为 custom、仅 type=`tag` name=`v*`（id 72667931）。`can_admins_bypass` 为 GitHub 默认 `true`（API 不可关）。
+- **`release.yml` 接线**：`goreleaser` job 增 `environment: release`——切 tag 后 `ci-gate` 通过即停在该 job 的 Waiting，须人在 Actions UI 批准才继续（发布 Release、SBOM、keyless 签名）；`chart` 已 `needs: goreleaser`，`image` 的 `needs` 由 `ci-gate` 改为 `goreleaser`，使一次审批覆盖整条发布路径（二进制发布仍不受镜像侧失败影响）。
+- **守卫**：新增 `scripts/test_release_environment_gate.py`（4 例：goreleaser 声明 `environment: release`、chart/image 均 `needs: goreleaser`、套件在 ci.yml release-gate 点名清单里）；已加入 ci.yml release-gate 套件清单。`CONTRIBUTING` §5.5 落地状态补记 environment 门。
+- **边界**：environment 设置是仓库 API 状态（非代码）；未在真 tag 上实测批准流（本地无法触发 tag 门禁）——下一次切 tag 是首次实跑，预期 goreleaser job 显示 "Waiting for approval"。
 
 ### 依赖与 CI 门（前端三条 advisory 清零 + npm audit 门 + CodeQL 加 JS/TS）
 
