@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 依赖与 CI 门（前端三条 advisory 清零 + npm audit 门 + CodeQL 加 JS/TS）
+
+- **前端依赖升到已修版本（`web/package.json` / `web/package-lock.json`）**：`axios` 1.21.0 → **1.22.0**（moderate，allowAbsoluteUrls 绕过重定向）、`parse5` 8.0.1 → **8.1.1**（high，低代理对 DoS，经 jsdom 传递）、`vite` 8.3.5 → **8.3.7**（critical，开发服务器被暴露时 RCE；rolldown 随 vite 8.3.7 到 1.2.19）。`npm audit --registry=https://registry.npmjs.org` 三条全消（0 vulnerabilities）；lockfile 新增条目的 resolved 归一为既有 npmmirror 主机约定，`npm ci`（默认镜像）干净通过。
+- **`internal/web/dist` 随新工具链重建并提交**：vite 8.3.7 产出的 chunk 哈希与旧版不同（构建产物哈希随之更新，非源码改动）；web `vitest` 54 文件 / 411 用例、mock↔wire 225/225、`vue-tsc`+build 通过。
+- **CI 新门：`dependency audit (npm audit, moderate+)`**（`.github/workflows/ci.yml` frontend job，npm ci 之后）：`npm audit --audit-level=moderate` 直接查 npmjs advisories（lockfile 钉的 npmmirror 对该 API 返回 404）。
+- **CodeQL 矩阵加 `javascript-typescript`**（`.github/workflows/codeql.yml`）：Go 保持 autobuild（setup-go/autobuild 加 `if: matrix.language == 'go'`），JS/TS 走源码分析（build-mode none）；新增 `.github/codeql/codeql-config.yml` 以 `paths-ignore: [internal/web/dist]` 排除生成的压缩产物（真源是 `web/src`，且 CI 有 dist 字节新鲜门）。`check_codeql_action_lockstep.py` 仍 OK（4 处同 SHA）。
+
 ### 修复/改进（凭据按 run 缓存、StartChange 停机收口、对话页一键生成变更）
 
 - **凭据解析按 run 缓存（`internal/wiring/exec.go`）**：`channelFor` 在通道已缓存时复用首次拨号时解析的 target 描述符（含展开后的凭据），不再每步重跑 Argon2id KDF（~194 MiB）；与 `design-engine-wiring` R3「凭据按 run 缓存」一致。测试 `internal/wiring/exec_cred_cache_test.go` 断言每 run 只解析一次。
