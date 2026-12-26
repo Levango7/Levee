@@ -68,6 +68,15 @@ python3 scripts/check_scope_freeze.py --base origin/master --labels "scope-freez
 `internal/grpc` 新增服务都在它的视野之外。它不是替代 review 的闸门，而是把「默认悄悄扩展」
 的成本提高一档。
 
+**测试/夹具豁免（2026-12-27 与 §2「测验/文档不需要额外批准」对齐）**：`console-redesign` 的
+`web/` 前缀下有五类路径本身不是控制台产品面，机器检查不再要求标签：
+`web/src/test/`（jsdom mount 助手与负对照）、`web/**/*.spec.ts|test.ts`（以及 `.js/.mjs` 变体）、
+`web/visual-baseline/`（像素基线 PNG+manifest）、`web/scripts/`（browser-check、mock gateway、
+visual-baseline 等测试工具）、`web/.browser-shots/`（运行截图）。这些路径的改动仍走 review，
+但不再消耗 `scope-freeze-approved` 标签——标签只留给真正碰 `web/src` 产品代码 / 内嵌
+`internal/web/dist` / `package.json` 的改动。判定在 `scripts/check_scope_freeze.py` 的
+`AREA_EXEMPT_PATTERNS`。
+
 **已登记的未留痕提交（2026-12-26 复核）**：2026-12-12 之后有若干提交落在本表路径索引或跨面
 （如 Resolution 持久 outbox 的 `internal/grpc`/`internal/state` 侧 #578、TLS 热加载），**没有**
 对应的 `scope-freeze-approved` 记录。检查器未报红只说明它们不在路径黑名单里，**不等于已批准**；
