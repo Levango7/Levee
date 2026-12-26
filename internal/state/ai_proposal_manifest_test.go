@@ -166,3 +166,37 @@ func TestPutAIProposalManifest_RejectsEmptyDigest(t *testing.T) {
 	require.Error(t, err, "空 manifest_digest 不是治理快照,必须拒")
 	assert.ErrorIs(t, err, ErrAIProposalManifestInvalid)
 }
+
+// R5 纵深(红队 2026-12-26): revision 由提案上游声明, 一旦某个 proposal
+// 出现过 revision=N, 更低的 revision 不得再插入 —— 否则治理链可以被
+// 倒回到审批人从未见过的旧快照。schema.sql 的
+// ai_manifest_revision_no_regression 触发器在 DB 层拦住这条路径。
+func TestPutAIProposalManifest_RevisionRegressionBlocked(t *testing.T) {
+	s := manifestTestStore(t)
+	ctx := context.Background()
+
+	require.NoError(t, s.PutAIProposalManifest(ctx, newManifestFixture("t1", "p1", 2)))
+
+	errs := s.PutAIProposalManifest(ctx, newManifestFixture("t1", "p1", 1))
+	require.Error(t, errs, "revision 倒退必须被 DB 层触发器拒绝")
+
+	// 库里仍是高 revision 快照。
+	got, gerr := s.GetAIProposalManifest(ctx, "t1", "p1", 2)
+	require.NoError(t, gerr)
+	require.NotNil(t, got)
+}
+
+// 同 revision 重放(幂等路径)不得被回归触发器误伤: 它走主键冲突→
+// 读回比内容, 不是新插入更低 revision。
+func TestPutAIProposalManifest_SameRevisionReplayStillIdempotent(t *testing.T) {
+	s := manifestTestStore(t)
+	ctx := context.Background()
+
+	first := newManifestFixture("t1", "p1", 1)
+	require.NoError(t, s.PutAIProposalManifest(ctx, first))
+	require.NoError(t, s.PutAIProposalManifest(ctx, newManifestFixture("t1", "p1", 1)),
+		"同 revision 同内容重放应幂等")
+
+	// 递增 revision 仍然允许(提案修订是正常路径)。
+	require.NoError(t, s.PutAIProposalManifest(ctx, newManifestFixture("t1", "p1", 2)))
+}

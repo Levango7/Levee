@@ -518,6 +518,25 @@ CREATE TABLE IF NOT EXISTS ai_proposal_manifests (
 
 CREATE INDEX IF NOT EXISTS idx_ai_manifests_change ON ai_proposal_manifests (tenant_id, change_id);
 
+-- R5 depth (red team 2026-12-26): proposal revisions are declared upstream,
+-- so a hostile write path could try to resurrect an OLD revision after a
+-- newer one was reserved — rewinding the governance chain to a snapshot the
+-- approver never saw. Once revision N exists for a proposal, inserting any
+-- lower revision must fail. Same-revision replay stays idempotent (it hits
+-- the PK conflict and the store reads back to compare content); higher
+-- revisions stay allowed because their bound is the acceptance record.
+CREATE TRIGGER IF NOT EXISTS ai_manifest_revision_no_regression
+BEFORE INSERT ON ai_proposal_manifests
+WHEN EXISTS (
+    SELECT 1 FROM ai_proposal_manifests p
+    WHERE p.tenant_id = NEW.tenant_id
+      AND p.proposal_id = NEW.proposal_id
+      AND p.revision > NEW.revision
+)
+BEGIN
+    SELECT RAISE(ABORT, 'ai_proposal_manifests: revision regression blocked');
+END;
+
 -- ai_change_outbox (v15): ChangeResolution delivery outbox (LEV-RES-P0-01).
 -- A terminal run enqueues its ChangeResolution (canonical JSON + content
 -- digest) as a pending row BEFORE any delivery attempt; the deliverer moves
