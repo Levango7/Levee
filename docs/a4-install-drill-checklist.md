@@ -74,3 +74,17 @@ helm test levee -n levee-drill        # templates/tests/test-healthz.yaml 健康
 - 环境快照：`kubectl get nodes -o wide`、`kubectl get all -n levee-drill`、宿主 `uname -a`
 
 **A-4 的边界提醒**（GA 裁决 §5/§7 原文）：WSL2/VM 用户态证据**不算**裸机安装证据；本检查表跑在云主机/物理机上的那一次，才计入 A-4。跑在 WSL2 里只算"检查表本身的可执行性验证"。
+
+## 5. GA 证据对齐（2026-12-26 增，对齐 `docs/ga-gate.md`）
+
+GA 入口门禁已把 A-4 列为四项必需外部证据之一（`A-4`/`A-5`/`D-2`/`PILOT`），由
+`scripts/check_ga_gate.py --evidence <signed-ga-evidence.json>` 验收。演练闭合后
+额外做三件事，否则演练记录无法进入 GA 证据链：
+
+1. **报告落点**：演练报告写入 `docs/platform-support-matrix.md §1`（`docs/ga-gate.md`
+   证据声明示例中 A-4 的指针位），含环境规格/安装步骤/结果/日期。
+2. **条目素材**：从演练记录抽出 GA 证据条目素材（schema `levee-ga-evidence/v1`）：
+   `{"id":"A-4","status":"closed","evidence":"<上述指针>","closed_at":"<完成日>"}`。
+3. **签署**：`signed-ga-evidence.json` 由 GA 决策负责人签署——门禁只验声明存在、
+   闭合、指针与日期，**内容真实性由指针指向的演练记录负责**（`docs/ga-gate.md`
+   「边界（不宣称）」），所以第 1 步的报告必须经得起独立复查。
