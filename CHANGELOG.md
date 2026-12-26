@@ -11,6 +11,14 @@
 - 新增 `web/src/views/NotFoundView.mount.spec.ts`（1 例）：404 文案 + 两按钮真实调用 `router.push('/')` / `router.back()`。
 - 验证：`npm run test` **61 文件 / 449 用例**（原 59/444，+2 文件 +5）；`npm run build`（vue-tsc+vite）通过且 `internal/web/dist` **0 行差异**（未改产品源码）。
 - 边界：其余视图（ChangesView / ApprovalView / ChangeDetail / Audit / Cluster / System 等）仍为源码守卫，未做 mount（依赖多、mock 面大）。
+### 前端测试（像素级视觉回归基线：6 屏、钉版 Chrome for Testing、pixelmatch 门）
+
+- **新脚本 `web/scripts/visual-baseline.mjs`**（`npm run test:visual`）：对 6 个稳定屏（`/changes`、`/changes/run-1000`、`/approval`、`/audit`、`/cluster`、`/conversation`）在 1440×900 / deviceScaleFactor=1 下截图并用 pixelmatch 与 `web/visual-baseline/*.png` 比对（threshold 0.1，允许 ≤100px 差异，可用 `VISUAL_MAX_DIFF_PIXELS` 调）。确定性装置：页面时钟冻结在 `FIXED_NOW`=2026-01-15T09:30:00Z（`evaluateOnNewDocument` 替换 `Date`）、CDP `Emulation.setTimezoneOverride` 钉 UTC、首脚本前注入禁动画/过渡 CSS、等 `.el-table__row` 等目标选择器 + 请求计数归零 + DOM 静默 400ms + `document.fonts.ready` + 两帧 rAF 后截图；`--update` 写基线并生成 `manifest.json`（chrome_version / viewport / timezone / fixed_now / targets）。
+- **新依赖**：`pixelmatch@8.0.0`、`pngjs@7.0.0`（devDependencies；`npm audit` 仍 0）；lockfile 新增条目归一 npmmirror 主机。
+- **CI 接线（`.github/workflows/ci.yml` browser-check job）**：只在 `chrome on ubuntu-latest` 一条腿装**钉版 Chrome for Testing 159.0.8154.112**（直接下 chrome-for-testing-public 固定 URL 到 `/tmp/chrome-for-testing`，不用浮动通道）并在同一 shell step（mock + vite dev 存活）里以 `CHROME_PATH=/tmp/chrome-for-testing/chrome-linux64/chrome VISUAL_BASELINE_REQUIRE=1 node scripts/visual-baseline.mjs` 跑比对；其余 3 条腿保持断言式 browser-check 不变。缺基线即判失败，但截图仍落到 `SHOT_DIR/visual/<name>.png`（`if: always()` 的截图 artifact 会带出，用于在规范环境 bootstrap 基线）。
+- **基线**：`web/visual-baseline/` 6 张 PNG + `manifest.json`（在 chrome-on-ubuntu-latest 规范腿、钉版 Chrome 159.0.8154.112 上实拍；本地 Windows Chrome 159.0.8154.113 实测同机二跑 diff 0–16px 验证确定性，跨机差异由基线环境钉死）。
+- **守卫**：新增 `scripts/test_visual_baseline_gate.py`（5 例：钉版 Chrome 安装步骤仅在规范腿且 URL 钉版本、视觉门仅在规范腿且用钉版路径 + REQUIRE、manifest 与 PNG 齐套且版本/时区/视口正确、脚本钉时钟+时区+pixelmatch、套件在 ci.yml 点名清单），已加入 release-gate 套件清单；`docs/ui-blueprint.md` 验证覆盖段同步。
+- **边界**：基线只在规范腿（chrome+ubuntu）比对；Firefox/Windows 腿不做像素比对（渲染差异不跨环境混用）；视觉变化属有意改动时按脚本头部说明 `--update` 重拍并提交；`/m/*`、`/login*` 不在基线范围。
 
 ### soak 工具 durable 长跑模式（-budget/-resume/-rate/-state；72h 实跑经 systemd 落地）
 
