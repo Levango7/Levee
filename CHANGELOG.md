@@ -6,7 +6,7 @@
 
 ## [v1.27.0-rc.6] - 2026-12-27
 
-> **发布状态：未切版。** tag `v1.27.0-rc.6` 尚未推送；Helm chart 的 `appVersion` / `values.image.tag` 仍指向已存在的 `v1.27.0-rc.5`（按 rc 流程在 tag 与 GHCR 镜像验证成功后由收尾提交升档）。本节共 **15** 个小节，覆盖 `v1.27.0-rc.5..74055836`（34 个提交）+ 本切版提交（schema v18/v17 升级迁移修复）。范围与验证见 [`docs/release-notes/v1.27.0-rc.6.md`](docs/release-notes/v1.27.0-rc.6.md)。
+> **发布状态：预发布（release candidate）。** 用于受控试点/POC，不是 GA；tag `v1.27.0-rc.6` 已推送，Helm 默认值已由 rc.5 升至 rc.6。本节共 **15** 个小节，覆盖 `v1.27.0-rc.5..74055836`（34 个提交）+ prep 提交（schema v18/v17 升级迁移修复）。范围与验证见 [`docs/release-notes/v1.27.0-rc.6.md`](docs/release-notes/v1.27.0-rc.6.md)。
 
 ### 修复（schema 升级迁移：revision-regression 触发器带给已升级库；SQLite v18 / PostgreSQL v17）
 

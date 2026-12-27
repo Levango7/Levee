@@ -1,6 +1,6 @@
 # LEVEE v1.27.0-rc 发布候选就绪清单
 
-**状态：当前发布候选为 v1.27.0-rc.5（2026-12-25 发布，预发布，非 GA），取代 v1.27.0-rc.4（2026-12-23）与其前 v1.27.0-rc.3（2026-12-21）及有已知 keyed 审计升级缺陷的 v1.27.0-rc.2（2026-12-20）；v1.27.0-rc.1（2026-12-05）为历史候选。** 下列 §1/§2 的基线、提交数与开放 PR 数是**写 rc.1 清单时（打 tag 前）的快照**，不是当前 master 的读数；发布后回读见 §1a/§1b/§1c/§1d。
+**状态：当前发布候选为 v1.27.0-rc.6（2026-12-27 发布，预发布，非 GA），取代 v1.27.0-rc.5（2026-12-25）与其前 v1.27.0-rc.4（2026-12-23）、v1.27.0-rc.3（2026-12-21）及有已知 keyed 审计升级缺陷的 v1.27.0-rc.2（2026-12-20）；v1.27.0-rc.1（2026-12-05）为历史候选。** 下列 §1/§2 的基线、提交数与开放 PR 数是**写 rc.1 清单时（打 tag 前）的快照**，不是当前 master 的读数；发布后回读见 §1a/§1b/§1c/§1d/§1e。
 本文件把“代码门禁已绿”和“可以对外交付”分开记账；它不替代 release notes，也不把未验证的外部环境写成已完成。
 
 - 候选代码基线（打 tag 前）：`origin/master` = `899fe2a8`（`fix(plugin): inherit host env in restart test`）
@@ -30,6 +30,14 @@
 - `v1.27.0-rc.5`（2026-12-25 22:09:32 +08:00 发布）：tag 对象 `597d485c6a47…` → 提交 `f2447c6b`（单父，代码基线 `68cabbb4` + README 指针提交；release notes prep 为 PR #664）；tag push CI run `51789610224` 第 3 次 attempt **success**（`test (macos-latest)` 前两次被 GitHub hosted runner 容量取消，非代码失败）；`release.yml` run `51789610139` 三段 **success**（首轮 ci-gate 在 CI 首 attempt 判红后失败，CI 重跑成功后重放整条 run）；GitHub Release `isDraft=false`、`isPrerelease=true`、资产 **7** 个；GHCR `manifests/v1.27.0-rc.5` `docker manifest inspect` 可见 `linux/amd64` + `linux/arm64`（对照 tag `v1.27.0-rc.99` `manifest unknown`）；Helm `appVersion`/`values.image.tag` 已升到 `1.27.0-rc.5`/`v1.27.0-rc.5`。
 - rc.5 真实升级演练（发布 tarball，keyed mode）：SQLite v1.26.1 schema v10→v17、PostgreSQL v10→v16，两库旧 3 条裸 HMAC 行逐字未变、新 3 条带 epoch 且 0 未封，新 run（SQLite `run-3d8d775d80a34642` / PG `run-0465e75d432f3bca`）均 `completed → rolled_back`、audit `Valid: true`；逐条见 `docs/release-notes/v1.27.0-rc.5.md` 与 `docs/xinchuang-vm-drill.md` §20。
 - rc.5 交付面验收（2026-12-25）：官方 `offline-baremetal-drill` run `51798783391` **success / `acceptance=PASS`**（`v1.26.1` → `v1.27.0-rc.5`）；`deploy/pilot-mysql` 用 rc.5 发布 tarball 跑通 `run-56cfc71e2f1bd5b0`（apply 后 `rollout_batch_columns=1 rows=2`、rollback 后 `0/2`、`rolled_back`、audit `Valid: true`、`PILOT_MYSQL_DEMO_PASS`）——即 rc.4 抓到的回滚误判回归已修复并经发布二进制复验。
+
+### §1e 2026-12-27 追加：v1.27.0-rc.6 回读
+
+- `v1.27.0-rc.6`（2026-12-27 02:58:24 UTC 发布，GitHub Release 创建于 02:15:11Z）：tag 对象 `8ed57bd625b8…` → 提交 `234924cb`（单父，父 `3a57ea10` 为 prep 合并提交；代码基线 `74055836`，`v1.27.0-rc.5..74055836` 共 34 提交 + prep #686：CHANGELOG 折入 + release notes + schema v18/v17 迁移修复）；tag push CI run `52043106719` 一次 **success**；master push CI run `52043106771` attempt 1 因 `browser-check (chrome on windows-latest)` 的 Vite HMR WebSocket `ERR_NO_BUFFER_SPACE` 偶发失败、attempt 2 **success**；`release.yml` run `52043106700` attempt 3 四段 **success**（ci-gate / goreleaser / chart / container image；attempt 1 在 tag CI 完成前失败，attempt 2 拾到 master push CI 的失败 attempt）；goreleaser 首跑成功并经 environment `release` 审批门（deployment `8873642040`，2026-12-27T02:52:39Z 批准）；GitHub Release `isDraft=false`、`isPrerelease=true`、资产 **15**（6 平台包 + `checksums.txt` + `checksums.txt.sigstore.json` + `levee-chart_1.27.0-rc.6.tgz` + 6 份 `*.sbom.json`）；`cosign verify-blob --bundle checksums.txt.sigstore.json`（identity-regexp `https://github.com/Levango7/Levee/`、issuer `https://token.actions.githubusercontent.com`）实测 **Verified OK**；SBOM 抽检 `levee_1.27.0-rc.6_linux_amd64.tar.gz.sbom.json` 为 SPDX-2.3（94 包）；linux_amd64 tarball 对 `checksums.txt` 校验 **OK**，其内二进制 `levee version` = `1.27.0-rc.6` / commit `234924cb8462` / go1.26.12；GHCR `manifests/v1.27.0-rc.6` 返回 **200**（`linux/amd64` `sha256:9f152185…`、`linux/arm64` `sha256:ae8207b4…`，另 2 条 unknown/unknown attestation）。
+- **chart 制品说明**：`release.yml` 的 chart job 在 tag 提交上打包，当时 `Chart.yaml`/`values.image.tag` 仍指 rc.5（升档在 tag 之后）；收尾提交升档后从 master 重建 `levee-chart_1.27.0-rc.6.tgz` 并 `gh release upload --clobber` 覆盖（内容 `appVersion: 1.27.0-rc.6` / `image.tag: v1.27.0-rc.6`）。
+- rc.6 GA 门实跑（收尾升档后）：`python scripts/check_ga_gate.py` 仅剩 **2** 个 blocker——`v1.27.0-rc.6` 仍是 prerelease、外部证据声明缺失；15 项资产按名核全过（6 平台包 + checksums + sigstore bundle + chart + 6 SBOM）。
+- rc.6 未重跑升级演练/离线 drill/MySQL pilot（schema 仅加触发器迁移步骤，由 `internal/state` 单测覆盖；v17/v16 已在 rc.5 实测）；72h soak 仍在跑（12-27 00:07 CST 起，预计 12-30 00:07 CST 完成并归档），不作为 A-5 证据。
+- Helm `appVersion`/`values.image.tag` 已升到 `1.27.0-rc.6`/`v1.27.0-rc.6`；`docs/ga-evidence-pubkey.ed25519`（GA 证据 Ed25519 公钥，私钥离线保管）随收尾提交入库。
 
 ## 1. 已经具备的代码门禁证据
 
