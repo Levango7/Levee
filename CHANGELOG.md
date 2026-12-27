@@ -9,6 +9,11 @@
 - **背景**：rc.6 收尾入库的 GA evidence Ed25519 公钥（`docs/ga-evidence-pubkey.ed25519` = `eX+DjZDo…`）对应私钥此前由 `keygen` **无口令**写出在 `C:\Users\winge\.levee-ga\ga-evidence-ed25519.key`（`-----BEGIN PRIVATE KEY-----`），本机同账户 agent 可读可自签——违背「私钥只由负责人离线保管」的威胁模型。**当时尚未签过任何 GA 证据**，轮换零成本。
 - **已做**：删除本机未加密私钥与 `.levee-ga/` 目录；`scripts/ga_evidence_signing.py` 的 `keygen` 强制要求 `GA_EVIDENCE_KEY_PASSWORD`（缺口令 exit 2，拒绝写明文私钥，产物为 `BEGIN ENCRYPTED PRIVATE KEY`）、`sign` 拒绝未加密私钥并要求口令解锁（缺口令/明文 key 均 exit 2）；`git rm docs/ga-evidence-pubkey.ed25519` 撤回旧公钥（在新公钥提交前 `check_ga_gate.py --evidence` 会 fail-closed 报 public key missing；无 `--evidence` 实跑仍为 rc.6 的 2 blocker 不变）。
 - **文档/测试**：`docs/ga-gate.md` 更新 keygen/sign 命令（带口令）、轮换说明与边界（口令保护落盘私钥，签名期进程内存仍需隔离会话）；`docs/release-candidate-v1.27.0.md` §1e 补轮换备注；`test_check_ga_gate.py` 增 3 例（私钥 PEM 必为加密形态、keygen 缺口令拒绝、sign 拒绝未加密私钥）且既有签名往返/篡改/错密钥用例改走口令加密路径。
+### 发布链修复（chart 资产按 tag 打包，不再 tag 时刻指上一版 chart）
+
+- **`release.yml` chart job 改为 `scripts/package_release_chart.py`**（新增脚本）：chart job 在 tag 推送时运行，而 Helm 升档（`Chart.yaml` `appVersion` / `values.yaml` `image.tag`）按 rc 流程在 tag **之后**的收尾提交才做——因为 `check_release_versions.py` 规则 2a/2b 要求 `values.image.tag`/`appVersion` 引用的 tag 必须已存在于 origin（rc.5/rc.6 都因此不能提前升档）。直接 `helm package deploy/helm/levee` 会把**上一版** chart 以新 tag 的文件名发到 Release（rc.6 即如此，需收尾后重建并 `gh release upload --clobber` 覆盖已发布资产）。新脚本拷贝 chart 到临时目录，把 `appVersion` 与 `image:` 块里的 `tag:` 改写成本次 tag，再 `helm package` 拷贝结果；不改仓库工作树。
+- **守卫**：`scripts/test_package_release_chart.py` 6 例（拷贝改写、保留其他 `tag:` 键、v 前缀可选、非法 tag 拒绝、缺 appVersion 拒绝、image 块内多 tag 拒绝、无 image 块拒绝、真实 repo chart 可改写、release.yml 接线、CI 点名）；ci.yml release-gate 点名表增 `test_package_release_chart`。
+- **边界**：rc.6 已发的 chart 资产在收尾后由 master 重建覆盖（已验证 `appVersion: 1.27.0-rc.6` / `image.tag: v1.27.0-rc.6`）；本修复从下一个 tag 起生效，首次实跑仍是下一条发布链。
 
 ## [v1.27.0-rc.6] - 2026-12-27
 

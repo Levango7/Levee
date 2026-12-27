@@ -118,10 +118,16 @@ jobs:
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
           mkdir -p dist
-          helm package deploy/helm/levee --destination dist
-          pkg=$(ls dist/levee-*.tgz)
+          # Package the chart with THIS tag's appVersion/image.tag. The
+          # chart job runs at tag time, BEFORE the post-tag finalize
+          # commit bumps Chart.yaml/values.yaml (that bump cannot happen
+          # earlier: check_release_versions.py rules 2a/2b require the
+          # referenced tag to already exist on origin), so packaging the
+          # repo tree verbatim would attach the PREVIOUS release's
+          # chart. scripts/package_release_chart.py overlays the tag on
+          # a copy and packages the copy.
+          python3 scripts/package_release_chart.py --tag "$GITHUB_REF_NAME" --out dist
           asset="dist/levee-chart_${version}.tgz"
-          cp "$pkg" "$asset"
           gh release upload "$GITHUB_REF_NAME" "$asset" --clobber
 
   # Container image for Kubernetes (Helm chart) and containerized deployments.
