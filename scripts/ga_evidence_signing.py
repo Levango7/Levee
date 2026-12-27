@@ -9,21 +9,26 @@ owner and must never be committed or shared with an agent: that separation is
 the point — a shared GitHub token cannot manufacture a closing declaration.
 
 Usage:
-    # one-time (owner, offline): generate a keypair; commit the public half
-    python scripts/ga_evidence_signing.py keygen --out ~/.levee-ga
+    # one-time (owner, on a trusted terminal): generate a PASSPHRASE-PROTECTED
+    # keypair; commit only the public half
+    GA_EVIDENCE_KEY_PASSWORD='<passphrase>' python scripts/ga_evidence_signing.py keygen --out ~/.levee-ga
     cp ~/.levee-ga/ga-evidence-pubkey.ed25519 docs/ga-evidence-pubkey.ed25519
 
     # when closing the evidence: edit the JSON, then sign its exact bytes
-    python scripts/ga_evidence_signing.py sign --key ~/.levee-ga/ga-evidence-ed25519.key \\
-        --evidence ga-evidence.json
+    GA_EVIDENCE_KEY_PASSWORD='<passphrase>' python scripts/ga_evidence_signing.py sign \\
+        --key ~/.levee-ga/ga-evidence-ed25519.key --evidence ga-evidence.json
 
     # standalone check (the same verification the gate runs)
     python scripts/ga_evidence_signing.py verify --pubkey docs/ga-evidence-pubkey.ed25519 \\
         --evidence ga-evidence.json --sig ga-evidence.json.sig
 
-Set GA_EVIDENCE_KEY_PASSWORD to encrypt the private key at rest (keygen) and
-to unlock it (sign). Without it the private key is written unencrypted (0600)
-and a warning is printed. Refuses to overwrite an existing key.
+The private key MUST be encrypted: `keygen` refuses to run without
+GA_EVIDENCE_KEY_PASSWORD (exit 2), and `sign` refuses keys whose PEM is not an
+ENCRYPTED PRIVATE KEY. An unencrypted key on a host that also runs agents is
+readable by them — the earlier rc.6 key was rotated for exactly that reason.
+The passphrase should be entered per invocation (or injected by a secret
+manager), not left in a persistent shell profile. Refuses to overwrite an
+existing key.
 
 Exit codes: 0 = ok; 1 = verification failed; 2 = usage / I/O error.
 """
@@ -62,8 +67,14 @@ def public_key_b64(private_key) -> str:
 
 
 def generate_keypair(out_dir: Path) -> tuple[Path, Path]:
-    """Generate an Ed25519 keypair. Refuses to overwrite existing files."""
+    """Generate a passphrase-encrypted Ed25519 keypair. Refuses to overwrite
+    existing files and refuses to write an unencrypted private key."""
     serialization, Ed25519PrivateKey, _pub, _inv = _crypto()
+    password = _password()
+    if password is None:
+        raise ValueError(
+            "keygen requires GA_EVIDENCE_KEY_PASSWORD: refusing to write an unencrypted private key"
+        )
     out_dir = out_dir.expanduser()
     out_dir.mkdir(parents=True, exist_ok=True)
     key_path = out_dir / "ga-evidence-ed25519.key"
@@ -73,10 +84,7 @@ def generate_keypair(out_dir: Path) -> tuple[Path, Path]:
             raise FileExistsError(f"refusing to overwrite existing key material: {path}")
 
     private_key = Ed25519PrivateKey.generate()
-    password = _password()
-    encryption = (
-        serialization.BestAvailableEncryption(password) if password else serialization.NoEncryption()
-    )
+    encryption = serialization.BestAvailableEncryption(password)
     pem = private_key.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, encryption
     )
@@ -97,7 +105,14 @@ def sign_evidence(key_path: Path, evidence_path: Path, sig_path: Path | None = N
     evidence_path = evidence_path.expanduser()
     sig_path = (sig_path or evidence_path.with_name(evidence_path.name + ".sig")).expanduser()
     password = _password()
-    key = serialization.load_pem_private_key(key_path.read_bytes(), password=password)
+    if password is None:
+        raise ValueError("sign requires GA_EVIDENCE_KEY_PASSWORD to unlock the encrypted private key")
+    pem = key_path.read_bytes()
+    if b"BEGIN ENCRYPTED PRIVATE KEY" not in pem:
+        raise ValueError(
+            "refusing to sign with an unencrypted private key; regenerate it with GA_EVIDENCE_KEY_PASSWORD set"
+        )
+    key = serialization.load_pem_private_key(pem, password=password)
     signature = key.sign(evidence_path.read_bytes())
     sig_path.write_text(base64.b64encode(signature).decode("ascii") + "\n", encoding="utf-8")
     return sig_path
@@ -145,14 +160,23 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "keygen":
-            key_path, pub_path = generate_keypair(Path(args.out))
             if _password() is None:
-                print("warning: GA_EVIDENCE_KEY_PASSWORD is not set; the private key is stored UNENCRYPTED (0600)")
-            print(f"private key: {key_path}  (keep offline; never commit)")
+                print(
+                    "error: keygen requires GA_EVIDENCE_KEY_PASSWORD "
+                    "(refusing to write an unencrypted private key)",
+                    file=sys.stderr,
+                )
+                return 2
+            key_path, pub_path = generate_keypair(Path(args.out))
+            print(f"private key: {key_path}  (encrypted; keep offline; never commit)")
             print(f"public key:  {pub_path}  (commit as docs/ga-evidence-pubkey.ed25519)")
             return 0
         if args.command == "sign":
-            sig = sign_evidence(Path(args.key), Path(args.evidence), Path(args.sig) if args.sig else None)
+            try:
+                sig = sign_evidence(Path(args.key), Path(args.evidence), Path(args.sig) if args.sig else None)
+            except ValueError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
             print(f"wrote signature: {sig}")
             return 0
         verify_signature(Path(args.pubkey), Path(args.evidence), Path(args.sig))

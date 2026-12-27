@@ -11,10 +11,12 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
@@ -147,6 +149,9 @@ class EvidenceSignatureTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.dir = Path(self.tmp.name)
+        self._env = mock.patch.dict(os.environ, {"GA_EVIDENCE_KEY_PASSWORD": "test-passphrase"})
+        self._env.start()
+        self.addCleanup(self._env.stop)
         self.key, self.pub = ga_evidence_signing.generate_keypair(self.dir / "keys")
         self.evidence = self.dir / "ga-evidence.json"
         self.evidence.write_text('{"schema":"levee-ga-evidence/v1"}\n', encoding="utf-8")
@@ -187,6 +192,39 @@ class EvidenceSignatureTest(unittest.TestCase):
     def test_keygen_refuses_to_overwrite_existing_key(self) -> None:
         with self.assertRaises(FileExistsError):
             ga_evidence_signing.generate_keypair(self.dir / "keys")
+
+    def test_private_key_is_encrypted_at_rest(self) -> None:
+        pem = self.key.read_text(encoding="utf-8")
+        self.assertIn("BEGIN ENCRYPTED PRIVATE KEY", pem)
+        self.assertNotIn("BEGIN PRIVATE KEY", pem)
+
+    def test_keygen_refuses_without_password_env(self) -> None:
+        with mock.patch.dict(os.environ):
+            os.environ.pop("GA_EVIDENCE_KEY_PASSWORD", None)
+            with self.assertRaises(ValueError) as ctx:
+                ga_evidence_signing.generate_keypair(self.dir / "nopass-keys")
+            self.assertIn("GA_EVIDENCE_KEY_PASSWORD", str(ctx.exception))
+            rc = ga_evidence_signing.main(["keygen", "--out", str(self.dir / "nopass-keys")])
+            self.assertEqual(rc, 2)
+            self.assertFalse((self.dir / "nopass-keys" / "ga-evidence-ed25519.key").exists())
+
+    def test_sign_refuses_unencrypted_private_key(self) -> None:
+        # A plaintext PKCS8 key — the shape the retired rc.6 keypair was stored
+        # in (readable by any process on the agent's host).
+        serialization, Ed25519PrivateKey, _pub, _inv = ga_evidence_signing._crypto()
+        plain = self.dir / "plain.key"
+        plain.write_bytes(
+            Ed25519PrivateKey.generate().private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption(),
+            )
+        )
+        with self.assertRaises(ValueError) as ctx:
+            ga_evidence_signing.sign_evidence(plain, self.evidence)
+        self.assertIn("unencrypted", str(ctx.exception))
+        rc = ga_evidence_signing.main(["sign", "--key", str(plain), "--evidence", str(self.evidence)])
+        self.assertEqual(rc, 2)
 
     def test_signing_tool_verify_subcommand_roundtrip(self) -> None:
         self.assertEqual(

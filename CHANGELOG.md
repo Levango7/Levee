@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 门禁加固（GA 证据签名密钥轮换：强制口令加密、拒绝明文私钥；撤回 rc.6 旧公钥）
+
+- **背景**：rc.6 收尾入库的 GA evidence Ed25519 公钥（`docs/ga-evidence-pubkey.ed25519` = `eX+DjZDo…`）对应私钥此前由 `keygen` **无口令**写出在 `C:\Users\winge\.levee-ga\ga-evidence-ed25519.key`（`-----BEGIN PRIVATE KEY-----`），本机同账户 agent 可读可自签——违背「私钥只由负责人离线保管」的威胁模型。**当时尚未签过任何 GA 证据**，轮换零成本。
+- **已做**：删除本机未加密私钥与 `.levee-ga/` 目录；`scripts/ga_evidence_signing.py` 的 `keygen` 强制要求 `GA_EVIDENCE_KEY_PASSWORD`（缺口令 exit 2，拒绝写明文私钥，产物为 `BEGIN ENCRYPTED PRIVATE KEY`）、`sign` 拒绝未加密私钥并要求口令解锁（缺口令/明文 key 均 exit 2）；`git rm docs/ga-evidence-pubkey.ed25519` 撤回旧公钥（在新公钥提交前 `check_ga_gate.py --evidence` 会 fail-closed 报 public key missing；无 `--evidence` 实跑仍为 rc.6 的 2 blocker 不变）。
+- **文档/测试**：`docs/ga-gate.md` 更新 keygen/sign 命令（带口令）、轮换说明与边界（口令保护落盘私钥，签名期进程内存仍需隔离会话）；`docs/release-candidate-v1.27.0.md` §1e 补轮换备注；`test_check_ga_gate.py` 增 3 例（私钥 PEM 必为加密形态、keygen 缺口令拒绝、sign 拒绝未加密私钥）且既有签名往返/篡改/错密钥用例改走口令加密路径。
+
 ## [v1.27.0-rc.6] - 2026-12-27
 
 > **发布状态：预发布（release candidate）。** 用于受控试点/POC，不是 GA；tag `v1.27.0-rc.6` 已推送，Helm 默认值已由 rc.5 升至 rc.6。本节共 **15** 个小节，覆盖 `v1.27.0-rc.5..74055836`（34 个提交）+ prep 提交（schema v18/v17 升级迁移修复）。范围与验证见 [`docs/release-notes/v1.27.0-rc.6.md`](docs/release-notes/v1.27.0-rc.6.md)。

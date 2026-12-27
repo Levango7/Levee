@@ -37,7 +37,7 @@
 - **chart 制品说明**：`release.yml` 的 chart job 在 tag 提交上打包，当时 `Chart.yaml`/`values.image.tag` 仍指 rc.5（升档在 tag 之后）；收尾提交升档后从 master 重建 `levee-chart_1.27.0-rc.6.tgz` 并 `gh release upload --clobber` 覆盖（内容 `appVersion: 1.27.0-rc.6` / `image.tag: v1.27.0-rc.6`）。
 - rc.6 GA 门实跑（收尾升档后）：`python scripts/check_ga_gate.py` 仅剩 **2** 个 blocker——`v1.27.0-rc.6` 仍是 prerelease、外部证据声明缺失；15 项资产按名核全过（6 平台包 + checksums + sigstore bundle + chart + 6 SBOM）。
 - rc.6 未重跑升级演练/离线 drill/MySQL pilot（schema 仅加触发器迁移步骤，由 `internal/state` 单测覆盖；v17/v16 已在 rc.5 实测）；72h soak 仍在跑（12-27 00:07 CST 起，预计 12-30 00:07 CST 完成并归档），不作为 A-5 证据。
-- Helm `appVersion`/`values.image.tag` 已升到 `1.27.0-rc.6`/`v1.27.0-rc.6`；`docs/ga-evidence-pubkey.ed25519`（GA 证据 Ed25519 公钥，私钥离线保管）随收尾提交入库。
+- Helm `appVersion`/`values.image.tag` 已升到 `1.27.0-rc.6`/`v1.27.0-rc.6`；`docs/ga-evidence-pubkey.ed25519`（GA 证据 Ed25519 公钥）随收尾提交入库。**后续轮换（2026-12-27）**：该公钥对应的私钥以无口令明文落在 agent 可读的本机用户目录（尚未签过任何证据），已删除本机私钥、从仓库撤回该公钥，并把 `keygen` 改为强制 `GA_EVIDENCE_KEY_PASSWORD`、`sign` 拒绝未加密私钥（见 CHANGELOG「门禁加固（GA 证据签名密钥轮换…）」）；待负责人用带口令 keygen 重新生成并提交新公钥。
 
 ## 1. 已经具备的代码门禁证据
 
