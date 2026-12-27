@@ -1,6 +1,6 @@
 # LEVEE GA 准入门（GA entry gate）
 
-状态：**未通过**（截至 2026-12-25，最新 tag `v1.27.0-rc.5` 是预发布，外部证据未闭合）。
+状态：**未通过**（截至 2026-12-27，最新 tag `v1.27.0-rc.6` 是预发布，外部证据未闭合——实跑仅剩 2 个 blocker）。
 
 本文件把「可以打 `v1.27.0` GA」从一次人工判断变成一条**可重复执行**的命令，
 并把机器能判的与必须由人签的分开：
@@ -34,17 +34,17 @@ python scripts/check_ga_gate.py --evidence <ga-evidence.json>    # 默认读 <ev
 `scripts/check_ga_gate.py` 当前对本仓输出（诚实红）：
 
 ```
-::error::GitHub Release for v1.27.0-rc.5 is a prerelease — GA must flip prerelease=false
-::error::GitHub Release for v1.27.0-rc.5 missing asset checksums.txt.sigstore.json
-::error::GitHub Release for v1.27.0-rc.5 missing asset levee-chart_1.27.0-rc.5.tgz
-::error::GitHub Release for v1.27.0-rc.5 carries 0 SBOM file(s), expected at least 6 (*.sbom.json)
+::error::GitHub Release for v1.27.0-rc.6 is a prerelease — GA must flip prerelease=false
 ::error::external evidence declaration missing (pass --evidence; a GA call is a human decision,
          the machine refuses to decide external facts)
-GA GATE FAILED: 5 blocker(s) — v1.27.0-rc.5 is not GA-ready
+GA GATE FAILED: 2 blocker(s) — v1.27.0-rc.6 is not GA-ready
 ```
 
-rc.5 是加供应链制品（SBOM / Sigstore 签名 / chart 包）之前的发布，所以资产名字面
-确实缺三样——这不是误报；下一个 tag 起 `release.yml` 会自动补齐。验签与验 SBOM：
+rc.5 是加供应链制品（SBOM / Sigstore 签名 / chart 包）之前的发布，当时资产项会缺三样；
+rc.6 起 `release.yml` 已自动补齐 15 件资产（6 平台包 + `checksums.txt` +
+`checksums.txt.sigstore.json` + `levee-chart_1.27.0-rc.6.tgz` + 6 份 `*.sbom.json`），
+资产按名核全部通过，只剩「仍是 prerelease」与「外部证据未声明」这 2 个诚实的 blocker。
+验签与验 SBOM：
 
 ```bash
 cosign verify-blob --bundle checksums.txt.sigstore.json \
