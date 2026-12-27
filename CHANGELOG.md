@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+### CI（macOS 腿自动重试：`test-macos` 拆出矩阵 + cancelled-only 重试链）
+
+- **问题（issue #680，慢性）**：hosted macOS runner 池是本仓最稀缺的 CI 资源。`test (macos-latest)` 排队 15–77 分钟后被 **CANCELLED 且从未分到 runner**（`steps: []`、`runner_name: ""`）——基础设施裁定，不是代码失败。实测 2026-12-16..27 的 100 个 push run 中 **34 次 macos 腿取消**（其中 22 次是 `steps=0` 的排队即杀），约 **三成** run 因此假红；此前靠人工 `gh run rerun --failed` 赌池释放（rc.4/rc.5 各需第 3 次 attempt，#681 需 4 次）。
+- **修复**：把 macOS 腿从 `test` 矩阵拆成独立 job `test-macos`（同一套 `go test -race` 覆盖），后接 **cancelled-only 自动重试链** `test-macos-retry-1/2/3`：上一 attempt 结论为 `cancelled` 才重跑测试；`success` 直接通过、`failure`（真测试失败）**不重试**并保持红色——重试只吸收基础设施裁定，不掩盖代码回归。每个 retry job 都 `if: always()`，保证链尾必有终态判定。
+- **接线**：`check (all jobs passed)` 的 `needs` 与聚合清单改由链尾 `test-macos-retry-3` 代表 macOS 判定（`test` 矩阵剩 ubuntu/windows）。聚合步骤对 `cancelled/skipped` 报 UNVERIFIED 的既有语义不变——链三次都取消时仍红色并提示重跑，回退路径与今天相同。
+- **守卫同步**：`test_ci_aggregate.py` 点名清单 14→15（含链尾 job）；`test_ci_build_matrix.py` 的 macOS 覆盖守卫改为断言独立 `test-macos` job 仍在（`runs-on: macos-latest` + `go test -race`）、重试链存在且为 cancelled-only、`check` 挂链尾；`test_ci_aggregate.py` 修一个替换顺序缺陷（`test` 是 `test-macos-retry-3` 的前缀，短名先替换会污染长 token）。
+- **边界**：不降低任何覆盖（原生 macOS `go test -race` 保留）；不放宽任何门（真失败仍红）。`build (macos-latest/*)` 早在 2026-12-11 已改 ubuntu 交叉编译，本次不动。hosted macOS 池容量本身是 GitHub 侧问题，本变更只消除人工重跑环节。
+
 ### 门禁加固（GA 证据签名密钥轮换：强制口令加密、拒绝明文私钥；撤回 rc.6 旧公钥）
 
 - **背景**：rc.6 收尾入库的 GA evidence Ed25519 公钥（`docs/ga-evidence-pubkey.ed25519` = `eX+DjZDo…`）对应私钥此前由 `keygen` **无口令**写出在 `C:\Users\winge\.levee-ga\ga-evidence-ed25519.key`（`-----BEGIN PRIVATE KEY-----`），本机同账户 agent 可读可自签——违背「私钥只由负责人离线保管」的威胁模型。**当时尚未签过任何 GA 证据**，轮换零成本。
