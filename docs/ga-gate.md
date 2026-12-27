@@ -16,7 +16,8 @@
   这些以一份 `--evidence` JSON 声明，每项 `closed`、证据指针必须**指向真实存在的仓库
   路径（或 URL）**、`closed_at` 为 ISO 日期，并且必须带一份**离线 Ed25519 私钥签名**
   （默认 `<evidence>.sig`，对文件原始字节签名，用仓库里提交的公钥
-  `docs/ga-evidence-pubkey.ed25519` 验证）；**缺声明/缺签名/验签失败/指针不存在都失败**
+  `docs/ga-evidence-pubkey.ed25519` 验证；该公钥 2026-12-27 已随密钥轮换撤回，待负责人
+  用带口令 keygen 重新提交）；**缺声明/缺签名/验签失败/指针不存在都失败**
   ——机器拒绝替人决定外部事实，也拒绝接受共享 GitHub token 下的自证 JSON。
 
 ## 运行
@@ -80,20 +81,33 @@ cosign verify-blob --bundle checksums.txt.sigstore.json \
 Ed25519 离线签名**，公钥提交在 `docs/ga-evidence-pubkey.ed25519`（base64 的 32 字节
 原始公钥），私钥只由 GA 决策负责人离线保管、**永不进仓库**：
 
-```bash
-# 1) 负责人一次性离线生成密钥对（拒绝覆盖已有密钥；可用 GA_EVIDENCE_KEY_PASSWORD 加密私钥）
-python scripts/ga_evidence_signing.py keygen --out ~/.levee-ga
-cp ~/.levee-ga/ga-evidence-pubkey.ed25519 docs/ga-evidence-pubkey.ed25519   # 提交公钥
+> **2026-12-27 密钥轮换**：rc.6 收尾曾入库一枚公钥（`eX+DjZDo…`），但其对应私钥是以
+> **无口令明文**形式写在 `C:\Users\winge\.levee-ga\`——本机 agent 可读、可自签。因尚未
+> 用它签过任何 GA 证据，已删除本机私钥并**撤回该公钥**（仓库现无
+> `docs/ga-evidence-pubkey.ed25519`）。`keygen` 现在**强制要求 `GA_EVIDENCE_KEY_PASSWORD`**
+> （无口令直接 exit 2，不再写明文私钥），`sign` 也**拒绝未加密的 `BEGIN PRIVATE KEY`**。
+> 负责人须在自己终端用带口令的 keygen 重新生成并把新公钥提交为
+> `docs/ga-evidence-pubkey.ed25519`；在此之前带 `--evidence` 运行会报
+> `GA evidence public key missing`（fail-closed）。
 
-# 2) 关闭证据时：编辑 JSON，然后对它的精确字节签名
-python scripts/ga_evidence_signing.py sign --key ~/.levee-ga/ga-evidence-ed25519.key \
-    --evidence ga-evidence.json      # 产出 ga-evidence.json.sig（base64 一行）
+```bash
+# 1) 负责人一次性在自己的终端生成「带口令加密」的密钥对（拒绝覆盖已有密钥；
+#    无 GA_EVIDENCE_KEY_PASSWORD 会 exit 2，不写明文私钥）
+GA_EVIDENCE_KEY_PASSWORD='<口令>' python scripts/ga_evidence_signing.py keygen --out ~/.levee-ga
+cp ~/.levee-ga/ga-evidence-pubkey.ed25519 docs/ga-evidence-pubkey.ed25519   # 只提交公钥
+
+# 2) 关闭证据时：编辑 JSON，然后对它的精确字节签名（每次手输口令，别常驻 shell profile）
+GA_EVIDENCE_KEY_PASSWORD='<口令>' python scripts/ga_evidence_signing.py sign \
+    --key ~/.levee-ga/ga-evidence-ed25519.key --evidence ga-evidence.json
+# 产出 ga-evidence.json.sig（base64 一行）
 
 # 3) 门禁或独立 verify 子命令用公钥验签
 ```
 
 任何一处被改动（JSON 重新序列化、改一个字、换一把密钥）都会使验签失败。门禁在公钥
-缺失、签名缺失、公钥/签名格式错误、验签不过时全部 fail-closed 并列出原因。
+缺失、签名缺失、公钥/签名格式错误、验签不过时全部 fail-closed 并列出原因。口令加密
+保护的是「落在磁盘上的私钥」：同账户进程在 `sign` 运行期间仍可能读到解密的进程内存，
+所以更稳的做法是在与 agent 隔离的会话/机器上签名，或把签名做成一次独立的人工步骤。
 
 ## 边界（不宣称）
 
