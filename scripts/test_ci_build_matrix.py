@@ -91,6 +91,7 @@ def _build_legs(job: str) -> list[dict[str, str]]:
 class BuildMatrixTest(unittest.TestCase):
     def setUp(self) -> None:
         text = CI_WORKFLOW.read_text(encoding="utf-8")
+        self.text = text
         self.build = _job(text, "build")
         self.test = _job(text, "test")
         self.legs = _build_legs(self.build)
@@ -154,15 +155,57 @@ class BuildMatrixTest(unittest.TestCase):
         )
 
     def test_native_macos_test_leg_survives(self) -> None:
+        """Native macOS coverage must survive — as its own job, not a matrix leg.
+
+        2026-12-28 (#680): the leg was split out of the `test` matrix into a
+        standalone `test-macos` job so a cancelled-only auto-retry chain can
+        hang off it. The coverage itself must not be dropped: the runner pool
+        flake is an infra problem, and removing the leg would trade away real
+        verification for CI convenience.
+        """
         m = re.search(r"^        os:\s*\[([^\]]+)\]", self.test, re.M)
         self.assertIsNotNone(m, "the test job has no OS matrix list")
         test_os = [item.strip() for item in m.group(1).split(",")]
-        self.assertIn(
+        self.assertNotIn(
             "macos-latest",
             test_os,
-            "test (macos-latest) is the remaining native macOS coverage — "
-            "removing it would trade away real verification for CI convenience",
+            "the macOS leg moved to its own job (test-macos) — a matrix leg "
+            "cannot carry its own retry chain",
         )
+        self.assertIn("ubuntu-latest", test_os)
+        self.assertIn("windows-latest", test_os)
+
+        macos = _job(self.text, "test-macos")
+        self.assertRegex(
+            macos,
+            re.compile(r"^    runs-on:\s*macos-latest$", re.M),
+            "test-macos must still run natively on a macOS runner",
+        )
+        self.assertIn(
+            "go test -race",
+            macos,
+            "test-macos must keep the race-detector leg (the native coverage)",
+        )
+        # The retry chain exists, is cancelled-only, and check consumes the
+        # chain head — so the aggregate gate still covers macOS.
+        for name, prev in (("test-macos-retry-1", "test-macos"),
+                           ("test-macos-retry-2", "test-macos-retry-1"),
+                           ("test-macos-retry-3", "test-macos-retry-2")):
+            retry = _job(self.text, name)
+            self.assertIn(f"needs: {prev}", retry,
+                          f"{name} must chain off {prev}")
+            self.assertRegex(retry, re.compile(r"^    if:\s*always\(\)$", re.M),
+                             f"{name} must always run so the chain ends with a verdict")
+            self.assertIn("needs." + prev + ".result != 'cancelled'", retry,
+                          f"{name} pass-through must only skip on a cancellation")
+            self.assertIn("needs." + prev + ".result == 'cancelled'", retry,
+                          f"{name} must re-run the tests only after a cancellation")
+            self.assertIn("go test -race", retry,
+                          f"{name} must re-run the same race leg")
+        check = _job(self.text, "check")
+        self.assertIn("test-macos-retry-3", check,
+                      "check must need the chain head so the macOS verdict "
+                      "still reddens the aggregate gate")
 
 
 if __name__ == "__main__":

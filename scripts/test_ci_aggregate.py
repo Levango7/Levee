@@ -2,7 +2,7 @@
 """test_ci_aggregate.py — CI 聚合门禁（`check (all jobs passed)`）的场景自测。
 
 Why: 那个步骤是整个流水线的"总闸"，也是 `release.yml` 等的那颗 check。它的实现是一段
-手写 bash：把 14 个 job 的结果拼成一个字符串再逐个裁决。今天它被两件事同时打中——
+手写 bash：把 15 个 job 的结果拼成一个字符串再逐个裁决。今天它被两件事同时打中——
 ① runner 排队超时让 4 个 job 以 `cancelled` 结束，聚合报 "did not pass"，读起来像代码回归，
 其实一条都没跑（实测：每个 job 都在排队 901 秒后被杀，steps=0）；② 这类"手抄清单 + 字符串
 解析"的脚本本身就容易被改坏。所以聚合逻辑必须在 CI 里有自己的用例。
@@ -28,8 +28,10 @@ YML = REPO / ".github" / "workflows" / "ci.yml"
 # 与 ci.yml 里 needs(...) 清单同序；改那边必须同步改这里——而聚合步骤自带的漂移守卫
 # 正是兜住这件事的那一道，本文件最后一个用例就在验它。
 # 2026-10-13: browser-check 加在 frontend 之后（与 ci.yml needs: 的顺序一致）。
-JOBS = ["release-gate", "vet", "lint", "frontend", "browser-check", "test", "integration", "proto",
-        "docs", "smoke", "delivery", "build", "gosec", "govulncheck", "trivy"]
+# 2026-12-28: test-macos-retry-3 加在 test 之后（macOS 腿拆出矩阵 + cancelled-only
+# 自动重试链，链尾 job 才是 check 的 macOS 判定入口）。
+JOBS = ["release-gate", "vet", "lint", "frontend", "browser-check", "test", "test-macos-retry-3",
+        "integration", "proto", "docs", "smoke", "delivery", "build", "gosec", "govulncheck", "trivy"]
 
 
 def extract_aggregate_script() -> str:
@@ -65,7 +67,9 @@ SCRIPT = extract_aggregate_script()
 class AggregateStepTests(unittest.TestCase):
     def run_case(self, results: dict[str, str], drop: tuple[str, ...] = ()):
         script = SCRIPT
-        for job in JOBS:
+        # Longest names first: `test` is a prefix of `test-macos-retry-3`,
+        # so replacing short names first would corrupt the longer token.
+        for job in sorted(JOBS, key=len, reverse=True):
             if job in drop:
                 script = re.sub(rf" ?\b{job}:RESULT_{job}", "", script, count=1)
             else:
