@@ -27,7 +27,7 @@ const baseSchemaVersion = 1
 // to migrations. It must always equal the version of the highest step (or
 // baseSchemaVersion when the list is empty), and schema.sql must be kept in
 // sync so that a fresh database built from it lands on this version.
-const currentSchemaVersion = 17
+const currentSchemaVersion = 18
 
 // ErrSchemaTooNew is returned when the database was migrated by a newer
 // binary. Opening it read-write would let this binary write through a schema
@@ -549,6 +549,27 @@ END`,
 		version: 17,
 		stmts: []string{
 			`CREATE INDEX IF NOT EXISTS idx_audit_unsealed ON audit (timestamp, id) WHERE curr_hash = ''`,
+		},
+	},
+	{
+		// DB-layer guard against proposal-revision regression (red team R5):
+		// schema.sql carries this trigger for fresh databases, but WITHOUT this
+		// forward step an upgraded v17 database (rc.5 and older) would never
+		// get it — only new installs would be protected. Idempotent; fresh
+		// databases land directly on v18 from schema.sql and skip this step.
+		version: 18,
+		stmts: []string{
+			`CREATE TRIGGER IF NOT EXISTS ai_manifest_revision_no_regression
+BEFORE INSERT ON ai_proposal_manifests
+WHEN EXISTS (
+    SELECT 1 FROM ai_proposal_manifests p
+    WHERE p.tenant_id = NEW.tenant_id
+      AND p.proposal_id = NEW.proposal_id
+      AND p.revision > NEW.revision
+)
+BEGIN
+    SELECT RAISE(ABORT, 'ai_proposal_manifests: revision regression blocked');
+END`,
 		},
 	},
 }

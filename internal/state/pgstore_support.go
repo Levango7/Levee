@@ -487,6 +487,33 @@ END $$`,
 			`CREATE INDEX IF NOT EXISTS idx_audit_unsealed ON audit (timestamp, id) WHERE curr_hash = ''`,
 		},
 	},
+	{
+		// PostgreSQL twin of SQLite v18: the manifest revision-regression
+		// trigger. pgschema.sql has it for fresh databases; this step carries
+		// it to an upgraded v16 database. OR REPLACE / DROP IF EXISTS /
+		// CREATE TRIGGER keeps the step safe to replay.
+		version: 17,
+		stmts: []string{
+			`CREATE OR REPLACE FUNCTION levee_ai_manifest_no_revision_regression() RETURNS TRIGGER AS $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM ai_proposal_manifests p
+        WHERE p.tenant_id = NEW.tenant_id
+          AND p.proposal_id = NEW.proposal_id
+          AND p.revision > NEW.revision
+    ) THEN
+        RAISE EXCEPTION 'ai_proposal_manifests: revision regression blocked';
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql`,
+			`DROP TRIGGER IF EXISTS ai_manifest_revision_no_regression ON ai_proposal_manifests`,
+			`CREATE TRIGGER ai_manifest_revision_no_regression
+    BEFORE INSERT ON ai_proposal_manifests
+    FOR EACH ROW
+    EXECUTE FUNCTION levee_ai_manifest_no_revision_regression()`,
+		},
+	},
 }
 
 // MigratePostgres applies the embedded PostgreSQL schema (pgschema.sql) and

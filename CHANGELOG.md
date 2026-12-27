@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+## [v1.27.0-rc.6] - 2026-12-27
+
+> **发布状态：未切版。** tag `v1.27.0-rc.6` 尚未推送；Helm chart 的 `appVersion` / `values.image.tag` 仍指向已存在的 `v1.27.0-rc.5`（按 rc 流程在 tag 与 GHCR 镜像验证成功后由收尾提交升档）。本节共 **15** 个小节，覆盖 `v1.27.0-rc.5..74055836`（34 个提交）+ 本切版提交（schema v18/v17 升级迁移修复）。范围与验证见 [`docs/release-notes/v1.27.0-rc.6.md`](docs/release-notes/v1.27.0-rc.6.md)。
+
+### 修复（schema 升级迁移：revision-regression 触发器带给已升级库；SQLite v18 / PostgreSQL v17）
+
+- **升级路径补口（`internal/state/migrate.go` v18、`pgstore_support.go` v17、`pgstore.go`）**：`ai_manifest_revision_no_regression` 触发器（red team R5，`43e37d4b`「state: block manifest revision regression at the DB layer」）此前只写进 `schema.sql` / `pgschema.sql`——只有**新装库**得到 DB 层防护，从 rc.5（SQLite v17 / PostgreSQL v16）升级上来的库没有（迁移阶梯没有新步骤、schema 版本也没动）。本提交把 `currentSchemaVersion` 17→**18**、`pgCurrentSchemaVersion` 16→**17**，追加前向迁移步骤：SQLite `CREATE TRIGGER IF NOT EXISTS ai_manifest_revision_no_regression ...`（复刻 schema.sql 定义），PostgreSQL `CREATE OR REPLACE FUNCTION levee_ai_manifest_no_revision_regression()` + `DROP TRIGGER IF EXISTS` + `CREATE TRIGGER ...`（复刻 pgschema.sql）。新装库仍由 schema.sql 一步建到 v18/v17（触发器已含在内）。
+- **测试**：新 `internal/state/manifest_trigger_migration_test.go`——模拟 rc.5 形状（删触发器 + ledger 压回 v17/v16）后重开存储：SQLite 断言 `sqlite_master` 触发器存在再写入 revision 2 → 插 revision 1 被拒；PostgreSQL 版（有 `LEVEE_PG_TEST_DSN` 时）断言 `pg_trigger` 存在。`TestMigrate_FreshAndUpgraded_SchemaShapesMatch` 等既有迁移形状测试保持通过。
+
 ### 门禁加固（GA 外部证据 Ed25519 签名 + 证据指针存在性；scope-freeze 测试/夹具豁免）
 
 - **GA 外部证据必须由负责人离线 Ed25519 私钥签名**（`scripts/check_ga_gate.py` + 新 `scripts/ga_evidence_signing.py`）：`--evidence` 默认读 `<evidence>.sig`（可选 `--evidence-sig`），用仓库提交的公钥 `docs/ga-evidence-pubkey.ed25519`（base64 原始 32 字节，可选 `--pubkey`）验签文件原始字节；公钥缺失/签名缺失/格式错/验签不过全部 fail-closed 并写明原因。`ga_evidence_signing.py` 提供 `keygen`（拒绝覆盖、`GA_EVIDENCE_KEY_PASSWORD` 可加密私钥）、`sign`、`verify` 三个子命令。理由：所有 agent 共用同一个 GitHub token，未签名 JSON 谁都能写成全 closed——签名私钥只由 GA 决策负责人离线保管，不进仓库。
