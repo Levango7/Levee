@@ -196,10 +196,20 @@ class BuildMatrixTest(unittest.TestCase):
                           f"{name} must chain off {prev}")
             self.assertRegex(retry, re.compile(r"^    if:\s*always\(\)$", re.M),
                              f"{name} must always run so the chain ends with a verdict")
-            self.assertIn("needs." + prev + ".result != 'cancelled'", retry,
-                          f"{name} pass-through must only skip on a cancellation")
-            self.assertIn("needs." + prev + ".result == 'cancelled'", retry,
-                          f"{name} must re-run the tests only after a cancellation")
+            # `abandoned` is what a QUEUE-cancelled job reports to its
+            # dependents (measured 2026-12-28); both spellings must re-run.
+            self.assertIn(
+                f"needs.{prev}.result == 'cancelled' || needs.{prev}.result == 'abandoned'",
+                retry,
+                f"{name} must re-run the tests after a cancellation "
+                "(cancelled or abandoned spelling)",
+            )
+            self.assertIn(
+                f"needs.{prev}.result != 'success' && needs.{prev}.result != 'cancelled' "
+                f"&& needs.{prev}.result != 'abandoned'",
+                retry,
+                f"{name} must stay red for any non-cancellation outcome",
+            )
             self.assertIn("go test -race", retry,
                           f"{name} must re-run the same race leg")
         check = _job(self.text, "check")

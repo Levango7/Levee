@@ -116,6 +116,15 @@ class AggregateStepTests(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("jobs with no verdict: vet gosec trivy", out)
 
+    def test_abandoned_bucket_is_unverified(self):
+        """`abandoned` is what a QUEUE-cancelled job reports to its
+        dependents (measured 2026-12-28 on the macOS retry chain) —
+        it must land in the UNVERIFIED bucket, not FAILED."""
+        rc, out = self.run_case({"test-macos-retry-3": "abandoned"})
+        self.assertEqual(rc, 1, out)
+        self.assertIn("UNVERIFIED, not failed", out)
+        self.assertIn("jobs with no verdict: test-macos-retry-3", out)
+
     def test_list_drift_from_needs_is_red(self):
         """聚合清单少抄一项（历史上真发生过：docs 在 needs 里却不在清单里）必须变红。"""
         rc, out = self.run_case({}, drop=("docs",))
