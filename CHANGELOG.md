@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### PostgreSQL HA 仿真（多节点 Docker：独立卷/网络隔离/流复制/并发 CRUD/断网切主后 schema 恢复）
+
+- 新增 `scripts/ha_lab_multinode.py`：起两个 `postgres:16-alpine` 容器（各独立 volume、专用 bridge、5432 不发布），用 `pg_basebackup -R` 做物理流复制并设定 `synchronous_standby_names='*'`；`pgbench` 并发 CRUD 后，`docker network disconnect` 隔离仍在运行的旧 primary，提升 standby，再运行真实的 `pg.schema_snapshot_db` / `pg.schema_restore_db` 路径。脚本在正常/失败退出时清理容器、卷、网络与临时 key。
+- 新增 `internal/executor/modules/pg/multinode_ha_lab_test.go`（`pgreplay` build tag，`TestRealPostgresMultiNodeHARestore`）：验证只读 standby 拒绝恢复、断网旧主仍 running、standby 提升，以及接管后 schema 恢复/目录断言/既有库拒绝。
+- 2026-12-28 本机实跑（head `2e089888`，PostgreSQL 16.16）：500,000 个账户、12 客户端/20s 并发 CRUD，8,411 事务、0 失败；断网切主后 `pgbench_accounts` 计数、余额汇总与 history/branches/tellers 逐项相等；`REAL_PG_HA_MULTINODE_REPLAY PASS`、`HA_LAB_MULTINODE PASS`。结果与证据定位见 `docs/ha-lab-multinode.md`。
+- 边界：这是单宿主机多容器的独立网络命名空间/volume 仿真，**不是**真实生产 HA 验收（真实生产故障域、凭据与变更窗口仍需 `docs/production-ha-acceptance.md`）；不宣称自动选主、fencing、双主防护或 SLO。
+
 ### CI（macOS 腿自动重试：`test-macos` 拆出矩阵 + cancelled-only 重试链）
 
 - **问题（issue #680，慢性）**：hosted macOS runner 池是本仓最稀缺的 CI 资源。`test (macos-latest)` 排队 15–77 分钟后被 **CANCELLED 且从未分到 runner**（`steps: []`、`runner_name: ""`）——基础设施裁定，不是代码失败。实测 2026-12-16..27 的 100 个 push run 中 **34 次 macos 腿取消**（其中 22 次是 `steps=0` 的排队即杀），约 **三成** run 因此假红；此前靠人工 `gh run rerun --failed` 赌池释放（rc.4/rc.5 各需第 3 次 attempt，#681 需 4 次）。

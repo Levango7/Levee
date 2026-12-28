@@ -2,7 +2,7 @@
 
 本文是 `pg.schema_snapshot_db` / `pg.schema_restore_db` 在**真实生产 HA 集群**上的验收程序。它把 D-5 剩余的唯一外部阻塞（生产 HA 验收）从「没有步骤」转成「窗口打开即可照单执行」。
 
-实验室级证据已落地：`docs/pg-schema-restore-2026-11.md` §12 的 `REAL_PG_HA_REPLAY`（一次性容器内 primary+standby 流复制，捕获→DROP DATABASE 流式传播→只读备库拒绝→停主提升备→提升节点恢复→目录断言与逐字节 dump 校验）。本文不重复该证据，只规定生产验收的执行口径。
+实验室级证据已落地：`docs/pg-schema-restore-2026-11.md` §12 的 `REAL_PG_HA_REPLAY`（一次性容器内 primary+standby 流复制，捕获→DROP DATABASE 流式传播→只读备库拒绝→停主提升备→提升节点恢复→目录断言与逐字节 dump 校验）。2026-12-28 又追加多节点容器仿真 `docs/ha-lab-multinode.md`（两个独立 PostgreSQL 容器、独立 volume、专用网络、断网切换、并发 CRUD 与接管后 schema 恢复）——仍是实验室级证据，不替代本文要求的真实生产 HA 验收。本文只规定生产验收的执行口径。
 
 ## 1. 验收什么、不验收什么
 
