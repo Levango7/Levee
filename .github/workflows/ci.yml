@@ -474,7 +474,10 @@ jobs:
     # always() so the chain produces a verdict even when the first
     # attempt was cancelled — the whole point of the chain.
     if: always()
-    runs-on: macos-latest
+    # A pass-through (previous attempt settled) only echoes a verdict,
+    # so it must NOT queue behind the scarce macOS pool; only a real
+    # re-run needs the native runner.
+    runs-on: ${{ (needs.test-macos.result == 'cancelled' || needs.test-macos.result == 'abandoned') && 'macos-latest' || 'ubuntu-latest' }}
     steps:
       - name: first attempt already produced a verdict
         if: needs.test-macos.result == 'success'
@@ -504,7 +507,9 @@ jobs:
     timeout-minutes: 90
     needs: test-macos-retry-1
     if: always()
-    runs-on: macos-latest
+    # Same runner rule as retry 1: pass-through on ubuntu,
+    # real re-run on macOS only.
+    runs-on: ${{ (needs.test-macos-retry-1.result == 'cancelled' || needs.test-macos-retry-1.result == 'abandoned') && 'macos-latest' || 'ubuntu-latest' }}
     steps:
       - name: previous attempt already produced a verdict
         if: needs.test-macos-retry-1.result == 'success'
@@ -530,7 +535,9 @@ jobs:
     timeout-minutes: 90
     needs: test-macos-retry-2
     if: always()
-    runs-on: macos-latest
+    # Same runner rule as retry 1: pass-through on ubuntu,
+    # real re-run on macOS only.
+    runs-on: ${{ (needs.test-macos-retry-2.result == 'cancelled' || needs.test-macos-retry-2.result == 'abandoned') && 'macos-latest' || 'ubuntu-latest' }}
     steps:
       - name: previous attempt already produced a verdict
         if: needs.test-macos-retry-2.result == 'success'
