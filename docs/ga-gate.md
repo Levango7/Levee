@@ -16,8 +16,8 @@
   这些以一份 `--evidence` JSON 声明，每项 `closed`、证据指针必须**指向真实存在的仓库
   路径（或 URL）**、`closed_at` 为 ISO 日期，并且必须带一份**离线 Ed25519 私钥签名**
   （默认 `<evidence>.sig`，对文件原始字节签名，用仓库里提交的公钥
-  `docs/ga-evidence-pubkey.ed25519` 验证；该公钥 2026-12-27 已随密钥轮换撤回，待负责人
-  用带口令 keygen 重新提交）；**缺声明/缺签名/验签失败/指针不存在都失败**
+  `docs/ga-evidence-pubkey.ed25519` 验证；该公钥 2026-12-27 已随密钥轮换撤回，
+  2026-12-28 负责人已用带口令 keygen 重新生成并提交新公钥）；**缺声明/缺签名/验签失败/指针不存在都失败**
   ——机器拒绝替人决定外部事实，也拒绝接受共享 GitHub token 下的自证 JSON。
 
 ## 运行
@@ -89,6 +89,10 @@ Ed25519 离线签名**，公钥提交在 `docs/ga-evidence-pubkey.ed25519`（bas
 > 负责人须在自己终端用带口令的 keygen 重新生成并把新公钥提交为
 > `docs/ga-evidence-pubkey.ed25519`；在此之前带 `--evidence` 运行会报
 > `GA evidence public key missing`（fail-closed）。
+>
+> **2026-12-28 完成**：负责人已在自己终端用带口令 keygen 重新生成密钥对
+> （私钥留在本机 `~/.levee-ga/`，加密形态），新公钥已随本提交入库，
+> `GA evidence public key missing` 不再出现。
 
 ```bash
 # 1) 负责人一次性在自己的终端生成「带口令加密」的密钥对（拒绝覆盖已有密钥；
