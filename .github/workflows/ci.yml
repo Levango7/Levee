@@ -441,7 +441,9 @@ jobs:
   # gate, so every occurrence costs a human a `gh run rerun --failed`
   # round (measured: rc.5 needed 3 attempts, #681 needed 4).
   #
-  # The retry chain below re-queues a CANCELLED leg automatically.
+  # The retry chain below re-queues a CANCELLED leg automatically
+  # (a job killed while still QUEUED reports `abandoned` to its
+  # dependents, so the chain accepts both spellings).
   # A real test `failure` is deliberately NOT retried — it is a code
   # verdict and must stay red; retrying it would mask a regression.
   # Each retry job always runs (so the chain always produces a final
@@ -475,24 +477,27 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: first attempt already produced a verdict
-        if: needs.test-macos.result != 'cancelled'
-        run: |
-          # A failure is a code verdict: propagate it red, do not retry it.
-          if [ "${{ needs.test-macos.result }}" != "success" ]; then
-            echo "::error::test-macos ended '${{ needs.test-macos.result }}' without a retryable cancellation — not retrying"
-            exit 1
-          fi
-          echo "test-macos passed on the first attempt — no retry needed"
+        if: needs.test-macos.result == 'success'
+        run: echo "test-macos passed on the first attempt — no retry needed"
+      # A job that was killed while still QUEUED reports its result
+      # to dependents as `abandoned`, not `cancelled` (measured
+      # 2026-12-28: retry 1 was queue-cancelled, retry 2 interpolated
+      # "abandoned"). Both spellings must re-run.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-        if: needs.test-macos.result == 'cancelled'
+        if: needs.test-macos.result == 'cancelled' || needs.test-macos.result == 'abandoned'
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
-        if: needs.test-macos.result == 'cancelled'
+        if: needs.test-macos.result == 'cancelled' || needs.test-macos.result == 'abandoned'
         with:
           go-version-file: go.mod
           cache: true
       - name: go test (race)
-        if: needs.test-macos.result == 'cancelled'
+        if: needs.test-macos.result == 'cancelled' || needs.test-macos.result == 'abandoned'
         run: go test -race -cover -coverprofile=coverage.out ./...
+      - name: any other outcome is a code verdict — stay red
+        if: needs.test-macos.result != 'success' && needs.test-macos.result != 'cancelled' && needs.test-macos.result != 'abandoned'
+        run: |
+          echo "::error::test-macos ended '${{ needs.test-macos.result }}' — not retrying a non-cancellation"
+          exit 1
 
   test-macos-retry-2:
     name: test (macos-latest) retry 2
@@ -502,23 +507,23 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: previous attempt already produced a verdict
-        if: needs.test-macos-retry-1.result != 'cancelled'
-        run: |
-          if [ "${{ needs.test-macos-retry-1.result }}" != "success" ]; then
-            echo "::error::test-macos retry chain ended '${{ needs.test-macos-retry-1.result }}' — not retrying further"
-            exit 1
-          fi
-          echo "test-macos chain settled without a second cancellation — no retry needed"
+        if: needs.test-macos-retry-1.result == 'success'
+        run: echo "test-macos chain settled without a second cancellation — no retry needed"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-        if: needs.test-macos-retry-1.result == 'cancelled'
+        if: needs.test-macos-retry-1.result == 'cancelled' || needs.test-macos-retry-1.result == 'abandoned'
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
-        if: needs.test-macos-retry-1.result == 'cancelled'
+        if: needs.test-macos-retry-1.result == 'cancelled' || needs.test-macos-retry-1.result == 'abandoned'
         with:
           go-version-file: go.mod
           cache: true
       - name: go test (race)
-        if: needs.test-macos-retry-1.result == 'cancelled'
+        if: needs.test-macos-retry-1.result == 'cancelled' || needs.test-macos-retry-1.result == 'abandoned'
         run: go test -race -cover -coverprofile=coverage.out ./...
+      - name: any other outcome is a code verdict — stay red
+        if: needs.test-macos-retry-1.result != 'success' && needs.test-macos-retry-1.result != 'cancelled' && needs.test-macos-retry-1.result != 'abandoned'
+        run: |
+          echo "::error::test-macos retry chain ended '${{ needs.test-macos-retry-1.result }}' — not retrying further"
+          exit 1
 
   test-macos-retry-3:
     name: test (macos-latest) retry 3
@@ -528,23 +533,23 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: previous attempt already produced a verdict
-        if: needs.test-macos-retry-2.result != 'cancelled'
-        run: |
-          if [ "${{ needs.test-macos-retry-2.result }}" != "success" ]; then
-            echo "::error::test-macos retry chain ended '${{ needs.test-macos-retry-2.result }}' — not retrying further"
-            exit 1
-          fi
-          echo "test-macos chain settled without a third cancellation — no retry needed"
+        if: needs.test-macos-retry-2.result == 'success'
+        run: echo "test-macos chain settled without a third cancellation — no retry needed"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-        if: needs.test-macos-retry-2.result == 'cancelled'
+        if: needs.test-macos-retry-2.result == 'cancelled' || needs.test-macos-retry-2.result == 'abandoned'
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
-        if: needs.test-macos-retry-2.result == 'cancelled'
+        if: needs.test-macos-retry-2.result == 'cancelled' || needs.test-macos-retry-2.result == 'abandoned'
         with:
           go-version-file: go.mod
           cache: true
       - name: go test (race)
-        if: needs.test-macos-retry-2.result == 'cancelled'
+        if: needs.test-macos-retry-2.result == 'cancelled' || needs.test-macos-retry-2.result == 'abandoned'
         run: go test -race -cover -coverprofile=coverage.out ./...
+      - name: any other outcome is a code verdict — stay red
+        if: needs.test-macos-retry-2.result != 'success' && needs.test-macos-retry-2.result != 'cancelled' && needs.test-macos-retry-2.result != 'abandoned'
+        run: |
+          echo "::error::test-macos retry chain ended '${{ needs.test-macos-retry-2.result }}' — not retrying further"
+          exit 1
 
   # ---------------------------------------------------------------------------
   # integration: tagged integration suite + e2e rollback drills + PostgreSQL-
@@ -1335,13 +1340,16 @@ jobs:
             echo "$job=$result"
             case "$result" in
               success) ;;
-              # A job that never got a runner reports cancelled / skipped / neutral /
-              # timed_out. That is NOT a code verdict: on a starved runner pool the
-              # whole run can expire in-queue (measured 2026-10-06: four jobs, each
-              # killed exactly 901s after being queued, steps=0 — none ever started).
-              # Saying "did not pass" sent a reader to look for a regression; say
-              # which of the two situations this is, and still refuse to be green.
-              cancelled|skipped|neutral|timed_out|stale)
+              # A job that never got a runner reports cancelled / abandoned /
+              # skipped / neutral / timed_out. That is NOT a code verdict: on a
+              # starved runner pool the whole run can expire in-queue (measured
+              # 2026-10-06: four jobs, each killed exactly 901s after being
+              # queued, steps=0 — none ever started). Saying "did not pass"
+              # sent a reader to look for a regression; say which of the two
+              # situations this is, and still refuse to be green.
+              # (`abandoned` is what a QUEUE-cancelled job reports to its
+              # dependents — measured 2026-12-28 on the macOS retry chain.)
+              cancelled|abandoned|skipped|neutral|timed_out|stale)
                 echo "::error::required job '$job' produced no verdict ($result) — UNVERIFIED, not failed. Re-run this workflow before reading it as a regression."
                 unverified="$unverified $job"
                 rc=1
