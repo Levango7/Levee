@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 证据（A-5 72h 单节点 soak 实跑归档）
+
+- 新增 `docs/soak/soak-72h-2026-12-30.json`：`tests/soak` durable 模式 72h 单节点 soak 的 `summary.json` 原样归档（按 `docs/soak/soak-72h-<date>.json` 约定，日期取完成日 2026-12-30 +08；启动于 2026-12-26T16:07:41Z，结束于 2026-12-29T16:07:08Z；`-budget 72h -rate 10 -writers 2 -preload 10000 -verify-interval 15m`，WSL2 Ubuntu-24.04 / SQLite）。`write.errors` 0、`verify.invalid` 0、`verify.errors` 0、`seal_failures` 0、`final_valid=true`、`final_count` 2,578,394、`final_unsealed` 0。
+- 该归档使 `docs/ga-evidence-2026-12.md` 的 A-5 证据指针 `docs/soak/soak-72h-*.json` 可解析。边界：单节点 SQLite、WSL2 虚拟化环境，**不是** 4–6 周真实多节点部署浸泡。
+
 ### GA 外部证据口径（工程级 / 实验室级证据，2026-12）
 
 - 新增 `docs/ga-evidence-2026-12.md`：**GA 决策负责人选定的「工程级口径」**——四项外部证据（A-4 / A-5 / D-2 / PILOT）每项以已跑过的仓库内证据为准并**写明与严格档的差距**：A-4 虚拟化五环境（非物理裸机、非 arm64 真机）；A-5 72h 单节点 soak + 2 节点 PostgreSQL 16 Docker HA 实验室（非 4–6 周真实多节点）；D-2 四场景脚本 + 容器靶场（无视频/品牌资产）；PILOT 试点包 + 指标口径 + 校验器（无签约设计伙伴、无外部试点数字）。严格档缺口列为「GA 后补课」；§3 给出对外表述口径（不写「生产验证完成」）。
