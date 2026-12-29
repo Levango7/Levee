@@ -1,0 +1,30 @@
+{
+  "schema": "levee-ga-evidence/v1",
+  "ga_decision_owner": "Levango7",
+  "items": [
+    {
+      "id": "A-4",
+      "status": "closed",
+      "evidence": "docs/platform-support-matrix.md §1",
+      "closed_at": "2026-12-30"
+    },
+    {
+      "id": "A-5",
+      "status": "closed",
+      "evidence": "docs/soak/soak-72h-2026-12-30.json",
+      "closed_at": "2026-12-30"
+    },
+    {
+      "id": "D-2",
+      "status": "closed",
+      "evidence": "deploy/lab/DEMOS.md",
+      "closed_at": "2026-12-30"
+    },
+    {
+      "id": "PILOT",
+      "status": "closed",
+      "evidence": "docs/pilot-metrics.md",
+      "closed_at": "2026-12-30"
+    }
+  ]
+}
