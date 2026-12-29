@@ -100,10 +100,12 @@ Windows 可见的 `F:\Nexus\levee-soak-evidence\`；换机器/重跑时把 state
   5 次校验全 valid；`final_count` 1618、`final_unsealed` 0、`seal_failures` 0；DB 9,961,999 字节。
   单机容器数据，不是生产容量。`-duration` 现在只算写负载窗口（此前把预加载算进去：PG 预加载
   2000 行约 13 秒，旧口径下 20s 只给写负载剩 ~6 秒）。
-- **72 小时长跑（2026-12-26 起，WSL2，durable 模式）**：`-budget 72h -rate 10 -writers 2 -preload 10000
+- **72 小时长跑（2026-12-26T16:07Z → 2026-12-29T16:07Z，WSL2，durable 模式）**：`-budget 72h -rate 10 -writers 2 -preload 10000
   -verify-interval 15m` 在 WSL2 Ubuntu-24.04 上以 systemd 服务运行（`deploy/soak/levee-soak-72h.service`），
-  状态/摘要落 `/root/levee-soak/state.json` 与 `/root/levee-soak/summary.json`。本轮完成后把
-  `summary.json` 归档为 `docs/soak/soak-72h-<date>.json`；运行中的实时进度看 `state.json`。
+  状态/摘要落 `/root/levee-soak/state.json` 与 `/root/levee-soak/summary.json`。2026-12-30（+08）干净收尾
+  （`done=true`、`verify_checks` 288、`verify_invalid` 0、`verify_errors` 0），`summary.json` 已归档为
+  `docs/soak/soak-72h-2026-12-30.json`；完整归档（含 `state.json`、`soak.log`）在
+  `/root/levee-soak/archive/<UTC stamp>/` 与 `F:\Nexus\levee-soak-evidence\`。
   当前 WSL 噪声下加锁后的单写者 benchmark 绝对值也不宜引用（见 ADR-012）。
 
 ## 与其它测试的关系

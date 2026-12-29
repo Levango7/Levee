@@ -1,0 +1,32 @@
+{
+  "started_at": "2026-12-26T16:07:41Z",
+  "duration_seconds": 38882.816191488,
+  "writers": 2,
+  "preload": 0,
+  "engine": "sqlite",
+  "write": {
+    "count": 383593,
+    "errors": 0,
+    "ops_per_sec": 9.86536052612295,
+    "mean_ms": 4.108937,
+    "p50_ms": 0.777319,
+    "p95_ms": 2.05571,
+    "p99_ms": 17.233215,
+    "max_ms": 55083.769457
+  },
+  "verify": {
+    "checks": 44,
+    "invalid": 0,
+    "errors": 0,
+    "p50_ms": 7966.126813,
+    "p95_ms": 34374.274788,
+    "p99_ms": 54999.707785,
+    "max_ms": 54999.707785,
+    "final_count": 2578394,
+    "final_unsealed": 0,
+    "final_valid": true,
+    "final_errors": 0
+  },
+  "seal_failures": 0,
+  "db_size_bytes": 1399456064
+}
