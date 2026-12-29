@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### GA 外部证据口径（工程级 / 实验室级证据，2026-12）
+
+- 新增 `docs/ga-evidence-2026-12.md`：**GA 决策负责人选定的「工程级口径」**——四项外部证据（A-4 / A-5 / D-2 / PILOT）每项以已跑过的仓库内证据为准并**写明与严格档的差距**：A-4 虚拟化五环境（非物理裸机、非 arm64 真机）；A-5 72h 单节点 soak + 2 节点 PostgreSQL 16 Docker HA 实验室（非 4–6 周真实多节点）；D-2 四场景脚本 + 容器靶场（无视频/品牌资产）；PILOT 试点包 + 指标口径 + 校验器（无签约设计伙伴、无外部试点数字）。严格档缺口列为「GA 后补课」；§3 给出对外表述口径（不写「生产验证完成」）。
+- 与 `docs/ga-gate.md` 配套：门禁只校验声明/指针存在/日期/签名，`closed` 的实质标准由本文件写死，避免各读各的。
+
 ### PostgreSQL HA 仿真（多节点 Docker：独立卷/网络隔离/流复制/并发 CRUD/断网切主后 schema 恢复）
 
 - 新增 `scripts/ha_lab_multinode.py`：起两个 `postgres:16-alpine` 容器（各独立 volume、专用 bridge、5432 不发布），用 `pg_basebackup -R` 做物理流复制并设定 `synchronous_standby_names='*'`；`pgbench` 并发 CRUD 后，`docker network disconnect` 隔离仍在运行的旧 primary，提升 standby，再运行真实的 `pg.schema_snapshot_db` / `pg.schema_restore_db` 路径。脚本在正常/失败退出时清理容器、卷、网络与临时 key。
