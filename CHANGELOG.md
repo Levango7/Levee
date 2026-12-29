@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+## [v1.27.0] - 2026-12-30
+
+> **发布状态：未切版。** tag `v1.27.0` 尚未推送；Helm chart 的 `appVersion` / `values.image.tag` 仍指向 `v1.27.0-rc.6`（按流程在 tag 与 GHCR 镜像验证成功后由收尾提交升档）。本节共 **6** 个小节，覆盖 `v1.27.0-rc.6..f34a86af` 的 15 个提交（含 GA 外部证据口径与签名、72h soak 归档、多节点 HA 实验室、macOS CI 自动重试链、证据签名密钥轮换、chart 按 tag 打包）。范围与验证见 [`docs/release-notes/v1.27.0.md`](docs/release-notes/v1.27.0.md)。
+
 ### 证据（A-5 72h 单节点 soak 实跑归档）
 
 - 新增 `docs/soak/soak-72h-2026-12-30.json`：`tests/soak` durable 模式 72h 单节点 soak 的 `summary.json` 原样归档（按 `docs/soak/soak-72h-<date>.json` 约定，日期取完成日 2026-12-30 +08；启动于 2026-12-26T16:07:41Z，结束于 2026-12-29T16:07:08Z；`-budget 72h -rate 10 -writers 2 -preload 10000 -verify-interval 15m`，WSL2 Ubuntu-24.04 / SQLite）。`write.errors` 0、`verify.invalid` 0、`verify.errors` 0、`seal_failures` 0、`final_valid=true`、`final_count` 2,578,394、`final_unsealed` 0。
