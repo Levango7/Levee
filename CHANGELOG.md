@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### CI 发布门（ci-gate 改以聚合 check 为判定，不再被 run 级 conclusion 挡住）
+
+- **问题**：`scripts/require_ci_release.py` 在 CI run 级 `conclusion != success` 时立即判红——而 `test (macos-latest)` 被 hosted runner 取消、retry 链自愈后 run 级 conclusion 仍是 `failure`（被取消的 attempt 计入 run 级），导致 v1.27.0 的 tag CI 必须 `rerun --failed` 把 attempt 补绿、Release run 整条重放才能过（与 rc.5 同形）；聚合 check `check (all jobs passed)` 其实已是 success。
+- **修复**：run 完成时直接读该 run 的聚合 check（`select_aggregate_check`）作为判定：聚合成功即通过（run 级 conclusion 非 success 时记一条 note 说明是取消 attempt 的账），聚合失败则按原样报 `aggregate check concluded …`；没有聚合 check 时才退回旧的 run-level 判据。真失败仍红（聚合 check 会失败）。
+- **测试**：`test_require_ci_release.py` 18 例（新增「run 级 failure + 聚合 success 应通过」「run 级 failure + 聚合 failure 仍失败」两例；既有 `test_failed_ci_run_fails` 补了空 check 列表夹具）。
+
 ## [v1.27.0] - 2026-12-30
 
 > **发布状态：已切版（GA）。** 附注 tag `v1.27.0`（tag 对象 `05cecf9b1e…`，指向提交 `d1fdf481`，单父）已推送；GitHub Release `isDraft=false`、`isPrerelease=false`、资产 15；GHCR `manifests/v1.27.0` 200（linux/amd64 + linux/arm64）；`cosign verify-blob` 对 `checksums.txt` **Verified OK**；Helm `appVersion`/`values.image.tag` 已升到 `1.27.0`/`v1.27.0`。**GA 依据「工程级 / 实验室级」外部证据口径**（[`docs/ga-evidence-2026-12.md`](docs/ga-evidence-2026-12.md)）：A-4 虚机五环境、A-5 72h 单节点 soak + 多节点 Docker HA 实验室、D-2 脚本 + 容器靶场、PILOT 试点包 + 指标口径——严格档缺口列为 GA 后补课项。本节共 **6** 个小节，覆盖 `v1.27.0-rc.6..f34a86af` 的 15 个提交（含 GA 外部证据口径与签名、72h soak 归档、多节点 HA 实验室、macOS CI 自动重试链、证据签名密钥轮换、chart 按 tag 打包）。范围与验证见 [`docs/release-notes/v1.27.0.md`](docs/release-notes/v1.27.0.md)。

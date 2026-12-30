@@ -151,16 +151,16 @@ def wait_for_release_ci(
             )
             if status != "completed":
                 log(f"CI run is still {status}")
-            elif conclusion != "success":
-                raise GateError(
-                    f"CI run {run_id} concluded {conclusion}, expected success"
-                )
             else:
                 checks = api.get(
                     f"repos/{api.repository}/commits/{sha}/check-runs?per_page=100"
                 )
                 check = select_aggregate_check(checks, run_id=run_id)
                 if check is None:
+                    if conclusion != "success":
+                        raise GateError(
+                            f"CI run {run_id} concluded {conclusion}, expected success"
+                        )
                     log(f"CI run succeeded; waiting for aggregate check {REQUIRED_CHECK_NAME!r}")
                 else:
                     check_id = int(check["id"])
@@ -178,6 +178,22 @@ def wait_for_release_ci(
                             f"{check_conclusion}, expected success"
                         )
                     else:
+                        # The aggregate check is the verdict. A CI run can read
+                        # `completed/failure` at the run level while the
+                        # aggregate check is success: when a hosted-pool
+                        # cancellation (test-macos) is recovered by the
+                        # cancelled-only retry chain, the cancelled attempt
+                        # still makes the run-level conclusion failure
+                        # (measured 2026-12-29, v1.27.0 tag CI; the same shape
+                        # as rc.5). Gate on the aggregate check, not the run
+                        # conclusion.
+                        if conclusion != "success":
+                            log(
+                                f"note: CI run {run_id} concluded {conclusion}, but the "
+                                f"aggregate check {REQUIRED_CHECK_NAME!r} succeeded "
+                                "— accepting (run-level conclusion includes cancelled "
+                                "attempts recovered by the retry chain)"
+                            )
                         log("PASS: exact tag CI run and aggregate check succeeded")
                         return
         if poll_seconds:
