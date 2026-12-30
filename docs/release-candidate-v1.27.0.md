@@ -149,3 +149,10 @@
 - **rc.5 代码/门禁侧结论与 §7 相同**：tag push CI `51789610224` success、`release.yml` run `51789610139` 三段 success、post-merge master CI `51811691981`（`84da9c7d`，26/26）success、SQLite/PG 升级演练与 offline drill `51798783391` + MySQL pilot `run-56cfc71e2f1bd5b0` 均通过——**代码与门禁侧具备 GA 条件**；GA 发布动作归发布线。
 - **GA 入口已是可执行命令**：`scripts/check_ga_gate.py` + `docs/ga-gate.md`（PR #667 合入）。它把「仓库侧前置（最新 tag、release notes、CHANGELOG 切版、Helm/README 指向、Release 非 prerelease、7 资产）」与「人签外部证据（A-4/A-5/D-2/PILOT 全部 closed 且带指针与日期）」分开判；当前对本仓**诚实红**（prerelease + 缺外部证据声明）。
 - **外部证据未闭合前不宣称 GA/通用商业交付**：A-4 云/信创裸机干净安装、A-5 多节点 4–6 周浸泡、D-2 运营层资产、设计伙伴试点指标（当前 0 家）——按 `docs/ga-gate.md` 的必需项逐条闭合后，GA 决策才由负责人签署。GA 是代码/门禁就绪，不是生产环境就绪。
+
+### §1f 2026-12-30 追加：v1.27.0 GA 发布回读
+
+- **v1.27.0（GA）已发布**：tag `v1.27.0`（tag 对象 `05cecf9b1e…` → 提交 `d1fdf481`，单父）；`release.yml` run `52618786552` 四段 success（environment `release` 审批 deployment `8943777265`）；GitHub Release `isDraft=false`、`isPrerelease=false`、资产 **15**、published 2026-12-29T22:29:42Z；GHCR `manifests/v1.27.0` **200**（linux/amd64 + linux/arm64）；`cosign verify-blob` **Verified OK**；chart 包内 `appVersion: 1.27.0` / `image.tag: v1.27.0`（`package_release_chart.py` 在 tag 时刻改写，首次实跑生效）。
+- **外部证据口径 = 工程级 / 实验室级**（[`docs/ga-evidence-2026-12.md`](ga-evidence-2026-12.md)）：负责人选定并签名的清单见 `docs/ga-evidence.json` + `.sig`（A-4 虚机五环境、A-5 72h 单节点 soak + 多节点 Docker HA 实验室、D-2 脚本 + 容器靶场、PILOT 试点包 + 指标口径）；**严格档缺口列为 GA 后补课**。
+- **`check_ga_gate.py --evidence docs/ga-evidence.json` 全绿**：`GA GATE PASSED: repo-side preconditions green for v1.27.0; external evidence A-4, A-5, D-2, PILOT closed and signed by Levango7`。
+- §7b 的「外部证据未闭合前不宣称 GA」按**工程级口径**解除：GA 的依据是已落库、可复检的工程级证据，**生产级外部验收（裸机、4–6 周多节点、设计伙伴试点、运营资产视频）仍是 GA 后补课项**，对外不写「生产验证完成」。
