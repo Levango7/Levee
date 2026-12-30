@@ -6,7 +6,7 @@
 
 ## [v1.27.0] - 2026-12-30
 
-> **发布状态：未切版。** tag `v1.27.0` 尚未推送；Helm chart 的 `appVersion` / `values.image.tag` 仍指向 `v1.27.0-rc.6`（按流程在 tag 与 GHCR 镜像验证成功后由收尾提交升档）。本节共 **6** 个小节，覆盖 `v1.27.0-rc.6..f34a86af` 的 15 个提交（含 GA 外部证据口径与签名、72h soak 归档、多节点 HA 实验室、macOS CI 自动重试链、证据签名密钥轮换、chart 按 tag 打包）。范围与验证见 [`docs/release-notes/v1.27.0.md`](docs/release-notes/v1.27.0.md)。
+> **发布状态：已切版（GA）。** 附注 tag `v1.27.0`（tag 对象 `05cecf9b1e…`，指向提交 `d1fdf481`，单父）已推送；GitHub Release `isDraft=false`、`isPrerelease=false`、资产 15；GHCR `manifests/v1.27.0` 200（linux/amd64 + linux/arm64）；`cosign verify-blob` 对 `checksums.txt` **Verified OK**；Helm `appVersion`/`values.image.tag` 已升到 `1.27.0`/`v1.27.0`。**GA 依据「工程级 / 实验室级」外部证据口径**（[`docs/ga-evidence-2026-12.md`](docs/ga-evidence-2026-12.md)）：A-4 虚机五环境、A-5 72h 单节点 soak + 多节点 Docker HA 实验室、D-2 脚本 + 容器靶场、PILOT 试点包 + 指标口径——严格档缺口列为 GA 后补课项。本节共 **6** 个小节，覆盖 `v1.27.0-rc.6..f34a86af` 的 15 个提交（含 GA 外部证据口径与签名、72h soak 归档、多节点 HA 实验室、macOS CI 自动重试链、证据签名密钥轮换、chart 按 tag 打包）。范围与验证见 [`docs/release-notes/v1.27.0.md`](docs/release-notes/v1.27.0.md)。
 
 ### 证据（A-5 72h 单节点 soak 实跑归档）
 
