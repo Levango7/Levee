@@ -96,9 +96,28 @@ class ReleaseGateTests(unittest.TestCase):
 
     def test_failed_ci_run_fails(self) -> None:
         with self.assertRaisesRegex(gate.GateError, "CI run 7001 concluded failure"):
-            self.wait(FakeAPI([
-                {"workflow_runs": [run_doc(7001, "completed", "failure")]}
-            ]))
+            self.wait(FakeAPI(
+                [{"workflow_runs": [run_doc(7001, "completed", "failure")]}],
+                [{"check_runs": []}],
+            ))
+
+    def test_cancelled_attempt_run_with_successful_aggregate_passes(self) -> None:
+        """v1.27.0 tag CI: a cancelled test-macos attempt (recovered by the
+        retry chain) leaves the run-level conclusion `failure` while the
+        aggregate `check (all jobs passed)` is success. The aggregate check
+        is the verdict — the release gate must not require a run-level
+        success that cancelled-attempt accounting makes impossible."""
+        self.wait(FakeAPI(
+            [{"workflow_runs": [run_doc(7001, "completed", "failure")]}],
+            [{"check_runs": [check_doc(8002, "completed", "success", 7001)]}],
+        ))
+
+    def test_failed_ci_run_with_failed_aggregate_still_fails(self) -> None:
+        with self.assertRaisesRegex(gate.GateError, "aggregate check concluded failure"):
+            self.wait(FakeAPI(
+                [{"workflow_runs": [run_doc(7001, "completed", "failure")]}],
+                [{"check_runs": [check_doc(8002, "completed", "failure", 7001)]}],
+            ))
 
     def test_failed_aggregate_check_fails(self) -> None:
         with self.assertRaisesRegex(gate.GateError, "aggregate check concluded failure"):
