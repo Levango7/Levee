@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### A-5 多节点浸泡驱动（container-lab 拓扑上的 4 周长跑，#706）
+
+- 新增 `deploy/lab/container-lab/soakdrive.py`：在 container-lab 的集群拓扑（PG + master + worker + 3 靶机）上反复跑完整变更闭环（new → plan → approve → 派发 → 完成），每 `SOAK_FAULT_EVERY` 轮注入一次 `kill -9 worker` → 等接管收敛 `interrupted` → 拉起 worker → 等目标机锁 TTL → REST retry → `completed`，反复磨租约锁/接管/围栏；状态写 `run/cluster/soak-state.json`（`levee-a5soak-state/v1`，原子重写，`started_at` 锚定预算、跨重启续跑、`done` 收尾），证据落 `run/cluster/evidence/soak/round-*`。
+- 配套文档：`docs/ha-capability-matrix.md` §4 与 `deploy/lab/container-lab/README.md` 增「A-5 多节点浸泡」一节（怎么起、看 state、边界仍是实验室级）。
+- 边界：这是「多节点部署（容器靶场）跑 4 周」的**实验室级**浸泡；严格档的「真实生产多节点」仍见 #706。
+
 ### 账本与 GA 后补课交叉引用（#706）
 
 - `docs/blocked-items.md` 的 A-4 / A-5 / D-2 / A-9（PILOT）四行补上指向 GA 后补课 issue #706 的说明：v1.27.0 GA 按工程级口径已借此 closed，严格档缺口（裸机/ARM、4–6 周多节点、视频/品牌资产、签约设计伙伴）由 #706 跟踪，避免账本与本 issue 各说各话。计数不变（23 项，A=10）。

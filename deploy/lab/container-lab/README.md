@@ -298,3 +298,23 @@ REST 响应、worker / master 日志）。
 - **恢复时延上界 = 目标机锁 TTL**（300s = exec_timeout）：硬杀后锁成孤儿
   （owner 是引擎临时执行 id，接管不碰它），TTL 内 retry 必被 `ErrLockHeld`
   挡——这是防物理双跑的安全网（锁过期 ⇒ 旧执行无在途步骤），不提前强抢。
+
+### 7.5 A-5 多节点浸泡（soakdrive.py，4–6 周）
+
+`soakdrive.py` 把 §7.2 的三个场景压成一个循环，在这套集群拓扑上长期跑：
+
+```bash
+python3 clusterdrive.py up            # 起拓扑（PG + master + worker + 3 靶机）
+SOAK_BUDGET_SECONDS=2419200 python3 soakdrive.py   # 4 周预算；可多次重启续跑
+python3 soakdrive.py --status         # 看 progress（rounds/completed/faults/errors/done）
+```
+
+- 每轮：`new → plan → approve(alice) → 派发 → completed`（完整变更闭环，经 worker 执行）；
+- 每 `SOAK_FAULT_EVERY`（默认 20）轮：注入一次 `kill -9 worker` → 等 leader 把在途 run
+  收敛 `interrupted` → 拉起 worker → 等目标机锁 TTL（300s）→ REST retry → `completed`，
+  反复磨租约锁/接管/围栏；
+- 状态：`run/cluster/soak-state.json`（`levee-a5soak-state/v1`，原子写，`started_at`
+  锚定预算 ⇒ 重启续跑，`done=true` 收尾）；证据：`run/cluster/evidence/soak/round-*`。
+
+边界：这是**多节点部署（容器靶场）**的实验室级长跑；严格档的「真实生产多节点 4–6 周」
+仍是 `docs/blocked-items.md` A-5 / GA 后补课 issue #706 的待办。
