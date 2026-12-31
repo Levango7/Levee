@@ -85,7 +85,7 @@
 | 审计链写入 | 增量封链后的 `Record` 为常数级；全链 `Verify` 仍随行数线性 | 单 SQLite 实测；见 ADR-012 | `docs/audit-chain-scale-design.md` |
 | SQLite 写并发 | 单写者（`BEGIN IMMEDIATE` 串行） | 单节点；集群需 PG | `internal/state/sqlite.go` |
 
-可复跑的写路径负载/浸泡驱动：`tests/soak`（`go run ./tests/soak -duration 60s -writers 4 -preload 10000`，或 `-pg-dsn` 走 PostgreSQL；见 `tests/soak/README.md`）。覆盖 `audit.Record` / `audit.Verify`，不是全系统；一次 8s 的 4 写者 SQLite 试跑抓出了并发封链分叉并已修复（见 ADR-012 的「同日事后更正」）。已另跑：60s SQLite（20,286 次写、6 次校验 valid、0 seal failures、final_unsealed 0）与 15s PostgreSQL 16 容器（1,118 次写、5 次校验 valid、0 seal failures、final_unsealed 0）。2026-12-28 追加多节点 Docker HA 仿真 `docs/ha-lab-multinode.md`（独立容器/volume/网络，流复制 + 并发 CRUD + 断网切主 + 接管后 schema 恢复；`python scripts/ha_lab_multinode.py`），仍属实验室证据。**没有**完成 72h 长跑，也没有生产 HA 验收。
+可复跑的写路径负载/浸泡驱动：`tests/soak`（`go run ./tests/soak -duration 60s -writers 4 -preload 10000`，或 `-pg-dsn` 走 PostgreSQL；见 `tests/soak/README.md`）。覆盖 `audit.Record` / `audit.Verify`，不是全系统；一次 8s 的 4 写者 SQLite 试跑抓出了并发封链分叉并已修复（见 ADR-012 的「同日事后更正」）。已另跑：60s SQLite（20,286 次写、6 次校验 valid、0 seal failures、final_unsealed 0）与 15s PostgreSQL 16 容器（1,118 次写、5 次校验 valid、0 seal failures、final_unsealed 0）。2026-12-28 追加多节点 Docker HA 仿真 `docs/ha-lab-multinode.md`（独立容器/volume/网络，流复制 + 并发 CRUD + 断网切主 + 接管后 schema 恢复；`python scripts/ha_lab_multinode.py`），仍属实验室证据。**2026-12-30 完成 72h 单节点 durable soak**（`docs/soak/soak-72h-2026-12-30.json`：288 次校验全 valid、final_count 2,578,394、0 seal failures）。**A-5 多节点 4 周长跑驱动**：`deploy/lab/container-lab/soakdrive.py`（container-lab 集群拓扑上反复变更闭环 + 周期性 `kill -9 worker` 接管，见该目录 README §7.5）；仍属实验室级，不替代生产 HA 验收。
 
 **未验证 / 不承诺**：
 
