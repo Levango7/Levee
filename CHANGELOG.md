@@ -4,6 +4,10 @@
 
 ## [Unreleased]
 
+### 账本与 GA 后补课交叉引用（#706）
+
+- `docs/blocked-items.md` 的 A-4 / A-5 / D-2 / A-9（PILOT）四行补上指向 GA 后补课 issue #706 的说明：v1.27.0 GA 按工程级口径已借此 closed，严格档缺口（裸机/ARM、4–6 周多节点、视频/品牌资产、签约设计伙伴）由 #706 跟踪，避免账本与本 issue 各说各话。计数不变（23 项，A=10）。
+
 ### CI 发布门（ci-gate 改以聚合 check 为判定，不再被 run 级 conclusion 挡住）
 
 - **问题**：`scripts/require_ci_release.py` 在 CI run 级 `conclusion != success` 时立即判红——而 `test (macos-latest)` 被 hosted runner 取消、retry 链自愈后 run 级 conclusion 仍是 `failure`（被取消的 attempt 计入 run 级），导致 v1.27.0 的 tag CI 必须 `rerun --failed` 把 attempt 补绿、Release run 整条重放才能过（与 rc.5 同形）；聚合 check `check (all jobs passed)` 其实已是 success。
