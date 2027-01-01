@@ -65,6 +65,62 @@ def ensure_template():
         pass
 
 
+def log(msg):
+    print("[%s] %s" % (utcnow(), msg), flush=True)
+
+
+def worker_running():
+    proc = cd.docker(["inspect", "-f", "{{.State.Running}}", cd.WORKER])
+    return proc.returncode == 0 and proc.stdout.strip() == b"true"
+
+
+def worker_active():
+    return cd.psql("SELECT status FROM cluster_nodes WHERE id='%s'" % cd.WORKER_ID,
+                   tolerate=True) == "active"
+
+
+def heal_worker():
+    """自愈：worker 容器不在运行时拉起来，等它在 cluster 里重新注册为 active。
+
+    2026-12-31 实测：docker/WSL 重启后 worker 容器停在 exited，dispatch 把每个
+    run 都放到 master(node-b)，而每轮 wait_dispatched(node-a) 超时。
+    """
+    if not worker_running():
+        log("self-heal: worker %s not running — starting it" % cd.WORKER)
+        cd.docker(["start", cd.WORKER])
+    try:
+        cd.wait_until(worker_active, 120, "worker %s active in cluster" % cd.WORKER_ID)
+        return True
+    except Exception as exc:
+        log("self-heal: worker %s not active: %s" % (cd.WORKER_ID, exc))
+        return False
+
+
+STUCK_ASSIGNMENT_SQL = (
+    "SELECT a.run_id FROM run_assignment a JOIN runs r ON r.id = a.run_id "
+    "WHERE a.state = 'executing' AND r.status = 'approved' "
+    "AND a.updated_at < now() - interval '10 minutes'")
+
+
+def heal_stuck_assignments():
+    """自愈：清掉「assignment 停在 executing 而 run 还是 approved」的僵尸行。
+
+    2026-12-31 实测（run-b6ecee61af6cd8b4）：worker claim 后没来得及把 run
+    推进就死了。这条行一直算 node-a 的 live load，dispatch 于是永远选 node-b，
+    每轮 wait_dispatched(node-a) 超时，空转了 160 轮。
+    """
+    rows = cd.psql(STUCK_ASSIGNMENT_SQL, tolerate=True) or ""
+    cleared = 0
+    for run_id in rows.split():
+        cd.psql("UPDATE run_assignment SET state='interrupted' "
+                "WHERE run_id='%s' AND state='executing'" % run_id, tolerate=True)
+        cd.psql("UPDATE runs SET status='interrupted' "
+                "WHERE id='%s' AND status='approved'" % run_id, tolerate=True)
+        log("self-heal: cleared stuck assignment %s (run approved -> interrupted)" % run_id)
+        cleared += 1
+    return cleared
+
+
 def one_round(round_no, fault):
     """一轮：new → plan → approve → 等待派发/完成；fault=True 时中途 kill worker 再 retry。"""
     ev = os.path.join(EVIDENCE, "round-%05d" % round_no)
@@ -138,6 +194,10 @@ def main():
             return 0
         rn = state["rounds"] + 1
         fault = fault_every > 0 and rn % fault_every == 0
+        # 每轮前自愈：worker 掉了就拉起来、僵尸 assignment 就清掉（12-31 事故），
+        # 否则 soak 会空转 —— 每轮 wait_dispatched(node-a) 超时但照样记 error 继续。
+        heal_worker()
+        heal_stuck_assignments()
         try:
             run_id, how = one_round(rn, fault)
             state["rounds"] = rn

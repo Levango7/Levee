@@ -315,6 +315,10 @@ python3 soakdrive.py --status         # 看 progress（rounds/completed/faults/e
   反复磨租约锁/接管/围栏；
 - 状态：`run/cluster/soak-state.json`（`levee-a5soak-state/v1`，原子写，`started_at`
   锚定预算 ⇒ 重启续跑，`done=true` 收尾）；证据：`run/cluster/evidence/soak/round-*`。
+- 自愈（每轮前）：worker 容器不在运行时 `docker start` 并等它在 `cluster_nodes` 回到
+  active；清掉「assignment 停在 executing 而 run 还是 approved」的僵尸行（置 interrupted）
+  ——两者都会让 node-a 的 live load 顶成 1、dispatch 永远选 node-b、每轮
+  `wait_dispatched(node-a)` 超时（2026-12-31 实测空转 160 轮）。
 
 边界：这是**多节点部署（容器靶场）**的实验室级长跑；严格档的「真实生产多节点 4–6 周」
 仍是 `docs/blocked-items.md` A-5 / GA 后补课 issue #706 的待办。
