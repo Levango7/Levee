@@ -450,7 +450,8 @@ jobs:
   # verdict for `check`), pass-through when the previous attempt
   # already settled, and re-runs the tests only after a cancellation.
   #
-  # The three jobs are intentionally separate (no matrix, no reuse)
+  # 2027-01-02 (#706): extended the chain from 3 to 4 retries; the retry
+  # jobs are intentionally separate (no matrix, no reuse)
   # because Actions cannot condition a matrix leg on another leg's
   # outcome; keep the step bodies in sync.
   # ---------------------------------------------------------------------------
@@ -556,6 +557,34 @@ jobs:
         if: needs.test-macos-retry-2.result != 'success' && needs.test-macos-retry-2.result != 'cancelled' && needs.test-macos-retry-2.result != 'abandoned'
         run: |
           echo "::error::test-macos retry chain ended '${{ needs.test-macos-retry-2.result }}' — not retrying further"
+          exit 1
+
+  test-macos-retry-4:
+    name: test (macos-latest) retry 4
+    timeout-minutes: 90
+    needs: test-macos-retry-3
+    if: always()
+    # Same runner rule as retry 1: pass-through on ubuntu,
+    # real re-run on macOS only.
+    runs-on: ${{ (needs.test-macos-retry-3.result == 'cancelled' || needs.test-macos-retry-3.result == 'abandoned') && 'macos-latest' || 'ubuntu-latest' }}
+    steps:
+      - name: previous attempt already produced a verdict
+        if: needs.test-macos-retry-3.result == 'success'
+        run: echo "test-macos chain settled without a fourth cancellation — no retry needed"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        if: needs.test-macos-retry-3.result == 'cancelled' || needs.test-macos-retry-3.result == 'abandoned'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        if: needs.test-macos-retry-3.result == 'cancelled' || needs.test-macos-retry-3.result == 'abandoned'
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: go test (race)
+        if: needs.test-macos-retry-3.result == 'cancelled' || needs.test-macos-retry-3.result == 'abandoned'
+        run: go test -race -cover -coverprofile=coverage.out ./...
+      - name: any other outcome is a code verdict — stay red
+        if: needs.test-macos-retry-3.result != 'success' && needs.test-macos-retry-3.result != 'cancelled' && needs.test-macos-retry-3.result != 'abandoned'
+        run: |
+          echo "::error::test-macos retry chain ended '${{ needs.test-macos-retry-3.result }}' — not retrying further"
           exit 1
 
   # ---------------------------------------------------------------------------
@@ -1321,7 +1350,7 @@ jobs:
     name: check (all jobs passed)
     timeout-minutes: 5
     runs-on: ubuntu-latest
-    needs: [release-gate, vet, lint, frontend, browser-check, test, test-macos-retry-3, integration, proto, docs, smoke, delivery, build, gosec, govulncheck, trivy]
+    needs: [release-gate, vet, lint, frontend, browser-check, test, test-macos-retry-4, integration, proto, docs, smoke, delivery, build, gosec, govulncheck, trivy]
     if: always()
     steps:
       - name: aggregate
@@ -1332,7 +1361,7 @@ jobs:
           # the bash variable, and there is no such needs entry. Hand each
           # result to bash as a literal name:value pair instead and check
           # them there.
-          status="release-gate:${{ needs.release-gate.result }} vet:${{ needs.vet.result }} lint:${{ needs.lint.result }} frontend:${{ needs.frontend.result }} browser-check:${{ needs.browser-check.result }} test:${{ needs.test.result }} test-macos-retry-3:${{ needs.test-macos-retry-3.result }} integration:${{ needs.integration.result }} proto:${{ needs.proto.result }} docs:${{ needs.docs.result }} smoke:${{ needs.smoke.result }} delivery:${{ needs.delivery.result }} build:${{ needs.build.result }} gosec:${{ needs.gosec.result }} govulncheck:${{ needs.govulncheck.result }} trivy:${{ needs.trivy.result }}"
+          status="release-gate:${{ needs.release-gate.result }} vet:${{ needs.vet.result }} lint:${{ needs.lint.result }} frontend:${{ needs.frontend.result }} browser-check:${{ needs.browser-check.result }} test:${{ needs.test.result }} test-macos-retry-4:${{ needs.test-macos-retry-4.result }} integration:${{ needs.integration.result }} proto:${{ needs.proto.result }} docs:${{ needs.docs.result }} smoke:${{ needs.smoke.result }} delivery:${{ needs.delivery.result }} build:${{ needs.build.result }} gosec:${{ needs.gosec.result }} govulncheck:${{ needs.govulncheck.result }} trivy:${{ needs.trivy.result }}"
           # Drift guard: hand-enumerating the pairs above is required by the
           # interpolation semantics, and it rots — `docs` sat in needs() but not
           # in this list, so a docs-regeneration failure could never redden the
