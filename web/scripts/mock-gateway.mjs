@@ -14,7 +14,15 @@
 // drifts, which is the point.
 import http from 'node:http'
 
-const now = Math.floor(Date.now() / 1000)
+// Pin the fixture clock when the caller asks (MOCK_NOW, an ISO instant — the
+// CI browser-check leg passes visual-baseline.mjs's FIXED_NOW so the pixel gate
+// is stable across days). Unset, fixtures stay relative to the wall clock so the
+// console still reads as fresh for local exploration. The approval screen's
+// time column is a fixture timestamp (createdAt = now - 3600*i): unpinned it
+// shifts every day and the pixel gate drifted over its 1500px budget on
+// 2027-01-01.
+const MOCK_NOW_MS = Date.parse(process.env.MOCK_NOW || '')
+const now = Math.floor((Number.isFinite(MOCK_NOW_MS) ? MOCK_NOW_MS : Date.now()) / 1000)
 
 // ---------------------------------------------------------------- fixtures --
 const statuses = [
@@ -651,7 +659,6 @@ const server = http.createServer(async (req, res) => {
   // resumed, so the browser check can assert the timeline reports the run's
   // CURRENT status rather than the moment of settlement.
   if (u === '/api/v1/system/takeover-events') {
-    const now = Math.floor(Date.now() / 1000)
     return send(res, {
       events: [
         { id: 'trc-tk-mock-2', run_id: 'run-1002', actor: 'cluster-takeover', timestamp: now - 7200, status: 'running' },

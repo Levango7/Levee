@@ -1155,7 +1155,11 @@ jobs:
         shell: bash
         run: |
           set -e
-          node scripts/mock-gateway.mjs &
+          # Pin the mock fixture clock to the same instant as visual-baseline.mjs
+          # FIXED_NOW (2026-01-15T09:30:00Z). Unpinned, the fixture timestamps are
+          # relative to Date.now() and the "approval" screen's time column moves
+          # every day — it drifted past the 1500px pixel budget on 2027-01-01.
+          MOCK_NOW=2026-01-15T09:30:00Z node scripts/mock-gateway.mjs &
           MOCK_PID=$!
           npm run dev -- --host 127.0.0.1 &
           DEV_PID=$!

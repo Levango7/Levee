@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 视觉基线去时间依赖（mock 夹具时钟钉到 FIXED_NOW）
+
+- `web/scripts/mock-gateway.mjs` 支持 `MOCK_NOW`（ISO 时刻）钉住夹具时钟（未设仍用 `Date.now()`）；CI 的 browser-check 步骤传 `MOCK_NOW=2026-01-15T09:30:00Z`，与 `visual-baseline.mjs` 的 `FIXED_NOW` 同一时刻。
+- 来历：approval 页的时间列是夹具时间戳（`createdAt = now - 3600*i`），每天都会漂；2027-01-01 它漂过 1500px 像素预算（1807/2030px），把 browser-check (chrome on ubuntu-latest) 挡住。基线截图随之刷新。
+
 ### A-5 多节点浸泡驱动（container-lab 拓扑上的 4 周长跑，#706）
 
 - 新增 `deploy/lab/container-lab/soakdrive.py`：在 container-lab 的集群拓扑（PG + master + worker + 3 靶机）上反复跑完整变更闭环（new → plan → approve → 派发 → 完成），每 `SOAK_FAULT_EVERY` 轮注入一次 `kill -9 worker` → 等接管收敛 `interrupted` → 拉起 worker → 等目标机锁 TTL → REST retry → `completed`，反复磨租约锁/接管/围栏；状态写 `run/cluster/soak-state.json`（`levee-a5soak-state/v1`，原子重写，`started_at` 锚定预算、跨重启续跑、`done` 收尾），证据落 `run/cluster/evidence/soak/round-*`。
