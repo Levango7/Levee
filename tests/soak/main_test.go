@@ -133,3 +133,40 @@ func TestPreloadRows(t *testing.T) {
 		})
 	}
 }
+
+func TestResumeAlreadyDone(t *testing.T) {
+	assert.False(t, resumeAlreadyDone(false, soakState{Done: true}), "a fresh run must not inherit done")
+	assert.False(t, resumeAlreadyDone(true, soakState{Done: false}), "an unfinished run must resume")
+	assert.True(t, resumeAlreadyDone(true, soakState{Done: true}), "a finished durable run must not start again")
+}
+
+func TestRunRefusesToOverwriteFinishedSummary(t *testing.T) {
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "state.json")
+	outPath := filepath.Join(dir, "summary.json")
+	dbPath := filepath.Join(dir, "soak.db")
+	require.NoError(t, writeJSONAtomic(statePath, soakState{
+		Schema: stateSchema, StartedAt: time.Now().UTC(), Done: true,
+		VerifyChecks: 288, VerifiedCount: 2578394,
+	}))
+	original := []byte("ARCHIVED 72H SUMMARY\n")
+	require.NoError(t, os.WriteFile(outPath, original, 0o600))
+
+	cfg := config{
+		duration: time.Second, writers: 1, preload: 0, verifyEvery: 0,
+		dbPath: dbPath, outPath: outPath, budget: 72 * time.Hour,
+		resume: true, statePath: statePath, progressEvery: 0,
+	}
+	require.NoError(t, run(cfg))
+
+	got, err := os.ReadFile(outPath)
+	require.NoError(t, err)
+	assert.Equal(t, original, got, "a completed run must not overwrite its archived summary")
+	_, st, err := loadStartedAt(statePath)
+	require.NoError(t, err)
+	assert.True(t, st.Done)
+	assert.Equal(t, 288, st.VerifyChecks)
+	assert.Equal(t, 2578394, st.VerifiedCount)
+	_, err = os.Stat(dbPath)
+	assert.True(t, os.IsNotExist(err), "guard should return before opening/creating the database: %v", err)
+}

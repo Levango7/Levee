@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### Soak 完成保护（72h 完成后不再每次 WSL 开机重跑/覆写归档）
+
+- **问题**：`levee-soak-72h.service` 完成后仍是 enabled 的 `WantedBy=multi-user.target`；WSL 每次重启会从 `state.done=true` 再跑一次只有 final verify 的空窗口，把 `summary.json` 覆写成 0 写入/1 次校验，同时 `OnSuccess=` 归档每次执行。实测 2026-12-30 至 2027-01-02 发生 4 次；仓库 PR #701 归档的原 summary（`docs/soak/soak-72h-2026-12-30.json`）未受影响，但本地 `F:\Nexus\levee-soak-evidence` 被覆写。
+- 修复：unit 增 `ExecCondition=/usr/local/bin/levee-soak-guard <state>`（新增 `deploy/soak/levee-soak-guard.sh`，`state.done=true` 时 exit 1，systemd 跳过 `ExecStart`；未完成/缺失 state 则放行以支持重启续跑）；`tests/soak` 的 `run()` 在 `-resume` 读到 `done=true` 时也在打开 DB 前拒绝并保持 summary 不变。归档脚本按 `state.started_at` 生成 `.archived-<run_key>` 幂等标记——systemd 对 condition-skipped unit 仍触发 `OnSuccess=`，二次归档直接 skip，不再复制或覆盖。
+- 测试/文档：`tests/soak/main_test.go` 覆盖 `resumeAlreadyDone` 与 summary/state/DB 不被改写；新增 `scripts/test_soak_done_guard.py`；更新 unit/README/archive 注释与安装步骤。WSL 实测：`Result=exec-condition / ConditionResult=no`（不执行 ExecStart），summary/state/log 哈希两次 start 前后不变；归档 marker 存在后第二次 start 日志 `already archived; skipping`。旧安装需先升级 unit/guard/archive，或完成时 `systemctl disable levee-soak-72h`。
+
 ### A-5 多节点浸泡驱动（container-lab 拓扑上的 4 周长跑，#706）
 
 - 新增 `deploy/lab/container-lab/soakdrive.py`：在 container-lab 的集群拓扑（PG + master + worker + 3 靶机）上反复跑完整变更闭环（new → plan → approve → 派发 → 完成），每 `SOAK_FAULT_EVERY` 轮注入一次 `kill -9 worker` → 等接管收敛 `interrupted` → 拉起 worker → 等目标机锁 TTL → REST retry → `completed`，反复磨租约锁/接管/围栏；状态写 `run/cluster/soak-state.json`（`levee-a5soak-state/v1`，原子重写，`started_at` 锚定预算、跨重启续跑、`done` 收尾），证据落 `run/cluster/evidence/soak/round-*`。

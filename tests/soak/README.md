@@ -56,6 +56,16 @@ soak -db /root/levee-soak/soak-72h.db -resume -budget 72h -rate 10 -writers 2 -p
 Windows 可见的 `F:\Nexus\levee-soak-evidence\`；换机器/重跑时把 state 与 db 路径换到新目录即可，
 `-budget` 不可与无 `-state` 组合——参数校验会 exit 2。）
 
+**完成后开机不再重跑**：unit 的 `ExecCondition=/usr/local/bin/levee-soak-guard /root/levee-soak/state.json`
+会在 `state.json` 已是 `done=true` 时以状态 1 退出，systemd 因而跳过 `ExecStart`（不再执行 soak 进程，
+不会重写 `summary.json`）；未完成的 state 仍返回 0，所以 WSL/机器重启后照旧 `-resume` 续跑。
+实测 systemd 对 condition-skipped unit **仍会触发 `OnSuccess=`**，因此归档脚本按 `state.started_at`
+生成 `.archived-<run_key>` 标记：同一轮归档过就直接 exit 0，不再复制覆盖本地或 Windows 归档。
+手工带 `-resume` 指向已完成 state 也会在打开数据库前拒绝并退出 0。新开一轮必须换新的 `-state`/`-db`
+（或清理旧 state 后再 enable）；不要把已完成 state 当成可重跑状态。旧安装没有这个 `ExecCondition`
+时，完成后请 `systemctl disable levee-soak-72h` 或先升级 unit、guard 脚本
+（`deploy/soak/levee-soak-guard.sh` → `/usr/local/bin/levee-soak-guard`）和归档脚本。
+
 ## 测什么
 
 - **写负载**：N 个 goroutine 并发调用生产路径 `audit.Record(ctx, store, audit)`（INSERT + `SealTail`）。

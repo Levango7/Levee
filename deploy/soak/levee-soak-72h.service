@@ -12,15 +12,19 @@
 #   sudo cp deploy/soak/levee-soak-72h.service /etc/systemd/system/
 #   sudo cp deploy/soak/levee-soak-72h-archive.service /etc/systemd/system/
 #   sudo cp deploy/soak/levee-soak-archive.sh /usr/local/bin/levee-soak-archive && sudo chmod 755 /usr/local/bin/levee-soak-archive
+#   sudo cp deploy/soak/levee-soak-guard.sh /usr/local/bin/levee-soak-guard && sudo chmod 755 /usr/local/bin/levee-soak-guard
 #   sudo mkdir -p /root/levee-soak && sudo cp <soak binary> /root/levee-soak/soak
 #   sudo systemctl daemon-reload && sudo systemctl enable --now levee-soak-72h
 #   systemctl status levee-soak-72h ; cat /root/levee-soak/state.json
 #
 # Restart=on-failure: a crash / OOM / SIGKILL restarts the process and it
 # resumes the remaining budget from state.json. A clean finish (budget spent)
-# sets done=true in state.json and exits 0, so the unit stays stopped — and
-# OnSuccess= runs the archive one-shot (summary/state/log copied to
-# /root/levee-soak/archive/<stamp>/ and F:\Nexus\levee-soak-evidence\).
+# sets done=true in state.json and exits 0; OnSuccess= runs the archive
+# one-shot (summary/state/log copied to /root/levee-soak/archive/<stamp>/ and
+# F:\Nexus\levee-soak-evidence\). While unfinished an enabled unit resumes on
+# boot; once done=true, ExecCondition= makes systemd skip ExecStart on later
+# boots. (systemd still fires OnSuccess= for a condition-skipped unit, so the
+# archive script is idempotent per started_at and no-ops on repeats.)
 [Unit]
 Description=LEVEE 72h audit-chain soak (tests/soak durable mode)
 After=local-fs.target
@@ -29,6 +33,7 @@ OnSuccess=levee-soak-72h-archive.service
 [Service]
 Type=simple
 WorkingDirectory=/root/levee-soak
+ExecCondition=/usr/local/bin/levee-soak-guard /root/levee-soak/state.json
 ExecStart=/root/levee-soak/soak -db /root/levee-soak/soak-72h.db -resume -budget 72h -rate 10 -writers 2 -preload 10000 -verify-interval 15m -state /root/levee-soak/state.json -out /root/levee-soak/summary.json -progress-interval 30s
 Restart=on-failure
 RestartSec=10

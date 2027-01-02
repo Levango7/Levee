@@ -248,6 +248,14 @@ func preloadRows(resume, dbExists bool, preload int) int {
 	return preload
 }
 
+// resumeAlreadyDone reports whether -resume points at a state file from a
+// finished budget. Starting the writers again would append nothing useful and
+// the final verification would overwrite the archived summary with an empty
+// segment (the WSL reboot bug: done=true was ignored at startup).
+func resumeAlreadyDone(resume bool, prev soakState) bool {
+	return resume && prev.Done
+}
+
 func run(cfg config) error { //nolint:gocyclo // orchestration flow: setup, load, verify, summary and exit policy in one place for a single-run CLI
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -256,6 +264,10 @@ func run(cfg config) error { //nolint:gocyclo // orchestration flow: setup, load
 	prevStarted, prevState, err := loadStartedAt(cfg.statePath)
 	if err != nil {
 		return err
+	}
+	if resumeAlreadyDone(cfg.resume, prevState) {
+		fmt.Printf("soak: %s is done=true; refusing to rerun and overwrite the finished summary (use a fresh -state and -db for a new run)\n", cfg.statePath)
+		return nil
 	}
 	started := now
 	if cfg.resume && !prevStarted.IsZero() {
