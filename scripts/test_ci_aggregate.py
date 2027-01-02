@@ -2,7 +2,7 @@
 """test_ci_aggregate.py — CI 聚合门禁（`check (all jobs passed)`）的场景自测。
 
 Why: 那个步骤是整个流水线的"总闸"，也是 `release.yml` 等的那颗 check。它的实现是一段
-手写 bash：把 15 个 job 的结果拼成一个字符串再逐个裁决。今天它被两件事同时打中——
+手写 bash：把 16 个 job 的结果拼成一个字符串再逐个裁决。今天它被两件事同时打中——
 ① runner 排队超时让 4 个 job 以 `cancelled` 结束，聚合报 "did not pass"，读起来像代码回归，
 其实一条都没跑（实测：每个 job 都在排队 901 秒后被杀，steps=0）；② 这类"手抄清单 + 字符串
 解析"的脚本本身就容易被改坏。所以聚合逻辑必须在 CI 里有自己的用例。
@@ -28,9 +28,10 @@ YML = REPO / ".github" / "workflows" / "ci.yml"
 # 与 ci.yml 里 needs(...) 清单同序；改那边必须同步改这里——而聚合步骤自带的漂移守卫
 # 正是兜住这件事的那一道，本文件最后一个用例就在验它。
 # 2026-10-13: browser-check 加在 frontend 之后（与 ci.yml needs: 的顺序一致）。
-# 2026-12-28: test-macos-retry-3 加在 test 之后（macOS 腿拆出矩阵 + cancelled-only
-# 自动重试链，链尾 job 才是 check 的 macOS 判定入口）。
-JOBS = ["release-gate", "vet", "lint", "frontend", "browser-check", "test", "test-macos-retry-3",
+# 2026-12-28: macOS 腿拆出矩阵 + cancelled-only 自动重试链（链尾 job 才是
+# check 的 macOS 判定入口）。
+# 2027-01-02: 重试链 3→4（#706），链尾 job 改为 test-macos-retry-4。
+JOBS = ["release-gate", "vet", "lint", "frontend", "browser-check", "test", "test-macos-retry-4",
         "integration", "proto", "docs", "smoke", "delivery", "build", "gosec", "govulncheck", "trivy"]
 
 
@@ -67,7 +68,7 @@ SCRIPT = extract_aggregate_script()
 class AggregateStepTests(unittest.TestCase):
     def run_case(self, results: dict[str, str], drop: tuple[str, ...] = ()):
         script = SCRIPT
-        # Longest names first: `test` is a prefix of `test-macos-retry-3`,
+        # Longest names first: `test` is a prefix of `test-macos-retry-4`,
         # so replacing short names first would corrupt the longer token.
         for job in sorted(JOBS, key=len, reverse=True):
             if job in drop:
@@ -120,10 +121,10 @@ class AggregateStepTests(unittest.TestCase):
         """`abandoned` is what a QUEUE-cancelled job reports to its
         dependents (measured 2026-12-28 on the macOS retry chain) —
         it must land in the UNVERIFIED bucket, not FAILED."""
-        rc, out = self.run_case({"test-macos-retry-3": "abandoned"})
+        rc, out = self.run_case({"test-macos-retry-4": "abandoned"})
         self.assertEqual(rc, 1, out)
         self.assertIn("UNVERIFIED, not failed", out)
-        self.assertIn("jobs with no verdict: test-macos-retry-3", out)
+        self.assertIn("jobs with no verdict: test-macos-retry-4", out)
 
     def test_list_drift_from_needs_is_red(self):
         """聚合清单少抄一项（历史上真发生过：docs 在 needs 里却不在清单里）必须变红。"""

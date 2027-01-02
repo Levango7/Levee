@@ -125,6 +125,7 @@ class BuildMatrixTest(unittest.TestCase):
     def test_runs_on_uses_the_separate_runner_field(self) -> None:
         m = re.search(r"^    runs-on:\s*(.+)$", self.build, re.M)
         self.assertIsNotNone(m, "build has no runs-on line")
+        assert m is not None
         self.assertEqual(
             m.group(1).strip(),
             "${{ matrix.runner }}",
@@ -165,6 +166,7 @@ class BuildMatrixTest(unittest.TestCase):
         """
         m = re.search(r"^        os:\s*\[([^\]]+)\]", self.test, re.M)
         self.assertIsNotNone(m, "the test job has no OS matrix list")
+        assert m is not None
         test_os = [item.strip() for item in m.group(1).split(",")]
         self.assertNotIn(
             "macos-latest",
@@ -190,7 +192,8 @@ class BuildMatrixTest(unittest.TestCase):
         # chain head — so the aggregate gate still covers macOS.
         for name, prev in (("test-macos-retry-1", "test-macos"),
                            ("test-macos-retry-2", "test-macos-retry-1"),
-                           ("test-macos-retry-3", "test-macos-retry-2")):
+                           ("test-macos-retry-3", "test-macos-retry-2"),
+                           ("test-macos-retry-4", "test-macos-retry-3")):
             retry = _job(self.text, name)
             self.assertIn(f"needs: {prev}", retry,
                           f"{name} must chain off {prev}")
@@ -213,7 +216,7 @@ class BuildMatrixTest(unittest.TestCase):
             self.assertIn("go test -race", retry,
                           f"{name} must re-run the same race leg")
         check = _job(self.text, "check")
-        self.assertIn("test-macos-retry-3", check,
+        self.assertIn("test-macos-retry-4", check,
                       "check must need the chain head so the macOS verdict "
                       "still reddens the aggregate gate")
 
